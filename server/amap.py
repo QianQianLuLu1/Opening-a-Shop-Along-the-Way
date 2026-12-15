@@ -1,13 +1,14 @@
 """Small, request-scoped AMap REST and Streamable HTTP MCP clients.
 
 Never put upstream request URLs (which include the service key) in user errors.
-The only state shared by calls is the clock used for process-wide rate limiting.
+Only the rate limiter and the number of dispatched requests are process-wide.
 """
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
+import os
 import threading
 import time
 from typing import Any
@@ -77,6 +78,37 @@ class NetworkError(ProviderError):
 
 _pace_lock = threading.Lock()
 _next_slot = 0.0
+_request_count = 0
+
+
+def process_call_count() -> int:
+    """Count all REST and MCP HTTP attempts in this process, excluding JS proxy calls."""
+    with _pace_lock:
+        return _request_count
+
+
+def _test_limit() -> int:
+    try:
+        return max(0, int(os.getenv("AMAP_TEST_MAX_CALLS", "0")))
+    except ValueError:
+        return 0
+
+
+def remaining_calls(job_remaining: int) -> int:
+    """Estimate budget for optional work. The hard check is atomic at dispatch."""
+    limit = _test_limit()
+    return min(job_remaining, max(0, limit - process_call_count())) if limit else job_remaining
+
+
+def _count_dispatch() -> None:
+    # Reserve immediately before dispatch, after the cancellable QPS wait.
+    # A shared lock covers concurrent jobs, including distinct ASGI event loops.
+    global _request_count
+    with _pace_lock:
+        limit = _test_limit()
+        if limit and _request_count >= limit:
+            raise BudgetError("高德联调已达进程请求上限（AMAP_TEST_MAX_CALLS），本次未发出请求。")
+        _request_count += 1
 
 
 async def _pace(qps: int) -> None:
@@ -93,7 +125,7 @@ def _check_http(response: httpx.Response, *, mcp: bool = False) -> None:
         raise Throttled("高德请求过于频繁，稍后再试。")
     if response.status_code in {401, 403}:
         if mcp:
-            raise ProviderError("高德 MCP 授权不可用，请检查工具权限。")
+            raise AuthError("高德 MCP 授权失败，请检查 Web 服务 Key 及工具权限。", field="webKey")
         raise AuthError("高德 Web 服务授权失败，请检查 Key、IP 白名单及服务权限。", field="webKey")
     if not response.is_success:
         raise NetworkError(f"高德服务暂不可用（HTTP {response.status_code}），请检查网络后重试。")
@@ -160,7 +192,7 @@ class AMap:
         self.key = config.web
         if not self.key:
             raise ConfigError("尚未配置 AMAP_WEB_KEY，无法请求实时高德数据。", field="webKey")
-        self.remaining = config.options.maxRequests
+        self.limit = self.remaining = config.options.maxRequests
         self.qps = config.options.qps
         self.tools: list[str] = []
         self._session: str | None = None
@@ -168,11 +200,20 @@ class AMap:
         self._version = "2025-06-18"
         self._available: dict[str, dict] | None = None
 
+    @property
+    def calls(self) -> int:
+        return self.limit - self.remaining
+
     async def _reserve(self) -> None:
         if self.remaining <= 0:
             raise BudgetError("本次高德调用已达预算上限，请减少点位或调整 AMAP_MAX_REQUESTS。")
         self.remaining -= 1
-        await _pace(self.qps)
+        try:
+            await _pace(self.qps)
+            _count_dispatch()
+        except (asyncio.CancelledError, BudgetError):
+            self.remaining += 1
+            raise
 
     def record(self, name: str) -> None:
         if name not in self.tools:
@@ -235,9 +276,11 @@ class AMap:
                         await self._reserve()
         except (TimeoutError, httpx.HTTPError, UnicodeError, json.JSONDecodeError):
             raise NetworkError("高德 MCP 连接超时或响应格式异常。") from None
+        if isinstance(result, dict) and str(result.get("status")) == "0":
+            _check_rest(result)
         if (not isinstance(result, dict) or result.get("id") != self._sequence
                 or "error" in result or not isinstance(result.get("result"), dict)
-                or result["result"].get("isError")):
+                or (result["result"].get("isError") and method != "tools/call")):
             raise ProviderError("高德 MCP 未完成请求，请核对工具权限或重试。")
         return result["result"]
 
@@ -245,7 +288,7 @@ class AMap:
         init = await self._rpc("initialize", {
             "protocolVersion": self._version,
             "capabilities": {},
-            "clientInfo": {"name": "shunlu-store", "version": "3.0.0"},
+            "clientInfo": {"name": "shunlu-store", "version": "4.0.0"},
         })
         version = init.get("protocolVersion")
         if version not in {"2025-03-26", "2025-06-18", "2025-11-25"}:
@@ -284,7 +327,11 @@ class AMap:
                 value = json.loads(raw)
             except json.JSONDecodeError:
                 value = raw
+        # Tool errors can carry a structured AMap infocode. Preserve fatal
+        # authorization/quota failures instead of retrying via another product.
         if isinstance(value, dict) and str(value.get("status", "1")) == "0":
+            _check_rest(value)
+        if result.get("isError"):
             raise ProviderError(f"高德工具 {name} 暂时不可用。")
         self.record(f"MCP · {name}")
         return value

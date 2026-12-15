@@ -7,14 +7,15 @@ import math
 import os
 import re
 from collections.abc import Awaitable, Callable, Iterable
+from itertools import zip_longest
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
-from .amap import AMap, AuthError, BudgetError, ProviderError, Throttled
+from .amap import AMap, AuthError, BudgetError, ProviderError, Throttled, remaining_calls
 from .models import POI_ID_PATTERN, Network, OnlineOptions, Point, Settings, Industry
-from .profiles import PROFILES
+from .profiles import POI_TYPES, PROFILES
 from .amap_config import current
 
 Progress = Callable[[str], Awaitable[None]]
@@ -76,9 +77,41 @@ def _city(item: dict) -> str:
 
 def _same_city(item: dict, requested: str) -> bool:
     if requested.isdecimal():
-        return requested in (item.get("citycode"), item.get("adcode"))
+        code = str(item.get("citycode", ""))
+        adcode = str(item.get("adcode", ""))
+        if len(requested) < 6:
+            return code.isdecimal() and requested.lstrip("0") == code.lstrip("0")
+        if len(adcode) != 6 or not adcode.isdecimal():
+            return False
+        # A city-level adcode query also covers its constituent districts.
+        if requested.endswith("0000"):
+            return requested[:2] == adcode[:2]
+        if requested.endswith("00"):
+            return requested[:4] == adcode[:4]
+        return requested == adcode
     actual = _city(item)
     return bool(actual) and actual.removesuffix("市") == requested.removesuffix("市")
+
+
+def _wrong_city(row: dict, city: str) -> bool:
+    """Check explicit contradictions even with region and city_limit enabled."""
+    if city.isdecimal():
+        known = row.get("adcode" if len(city) == 6 else "citycode")
+    else:
+        known = _city(row)
+    return bool(known) and not _same_city(row, city)
+
+
+def _matches_type(row: dict, keyword: str) -> bool:
+    # Providers sometimes omit typecode, particularly for station children.
+    codes = re.findall(r"(?<![0-9])[0-9]{6}(?![0-9])", _text(row.get("typecode")))
+    if not codes:
+        return True
+    for group in POI_TYPES[keyword].split("|"):
+        prefix = group[:2] if group.endswith("0000") else group[:4] if group.endswith("00") else group
+        if any(code.startswith(prefix) for code in codes):
+            return True
+    return False
 
 
 def _query(city: str, keywords: str) -> tuple[str, str]:
@@ -103,7 +136,7 @@ async def search(city: str, keywords: str) -> list[dict]:
         poi_id, name, xy = _text(item.get("id")), _text(item.get("name")), _coord(item.get("location"))
         if not re.fullmatch(POI_ID_PATTERN, poi_id) or poi_id in seen or not name or not xy:
             continue
-        if _city(item) and not _same_city(item, city):
+        if _wrong_city(item, city):
             continue
         seen.add(poi_id)
         results.append(dict(poiId=poi_id, name=name, lng=xy[0], lat=xy[1], city=_city(item),
@@ -119,6 +152,28 @@ def _commercial(row: dict) -> dict:
                   hours=_text(business.get("opentime_today"), 160) or _text(business.get("opentime_week"), 160),
                   brand=_text(business.get("brand"), 80))
     return {k:v for k,v in fields.items() if v}
+
+
+def _indoor(row: dict) -> dict:
+    """Only return an actual building ID. Missing/disabled floors stay unknown."""
+    data = row.get("indoor")
+    if not isinstance(data, dict) or str(data.get("indoor_map")) != "1":
+        return {}
+    cpid = _text(data.get("cpid"))
+    if not re.fullmatch(POI_ID_PATTERN, cpid):
+        return {}
+    result = {"cpid": cpid}
+    floor = str(data.get("floor", "")).strip()
+    if re.fullmatch(r"-?[0-9]{1,4}", floor):
+        result["floor"] = int(floor)
+    if label := _text(data.get("truefloor"), 32):
+        result["truefloor"] = label
+    return {"indoor": result}
+
+
+def _navigation(row: dict, field: str = "entr_location") -> Coord | None:
+    nav = row.get("navi")
+    return _coord(nav.get(field)) if isinstance(nav, dict) else None
 
 
 def _cross(a: Coord, b: Coord, c: Coord) -> float:
@@ -160,7 +215,7 @@ async def explore(city: str, keywords: str, types: str, page: int, size: int,
                   center: Coord | None, radius: int, polygon: list[Coord]) -> dict:
     """One deliberate page request. Never assume that count is the total result set."""
     params = dict(region=city, keywords=keywords, page_num=page, page_size=size,
-                  show_fields="navi,business", city_limit="true")
+                  show_fields="navi,business,indoor", city_limit="true")
     path = "text"
     if not keywords:
         params.pop("keywords")
@@ -181,7 +236,7 @@ async def explore(city: str, keywords: str, types: str, page: int, size: int,
     items, seen = [], set()
     for row in rows[:size]:
         name, coord = _text(row.get("name")), _coord(row.get("location"))
-        if not name or not coord or (_city(row) and not _same_city(row,city)):
+        if not name or not coord or _wrong_city(row, city):
             continue
         if center and _distance(center,coord) > radius:
             continue
@@ -194,20 +249,19 @@ async def explore(city: str, keywords: str, types: str, page: int, size: int,
         if key in seen:
             continue
         seen.add(key)
-        nav = row.get("navi")
-        entry = _coord(nav.get("entr_location")) if isinstance(nav,dict) else None
         items.append(dict(name=name, lng=coord[0], lat=coord[1], poiId=poi_id or None, city=_city(row),
                           address=_text(row.get("address"),500),category=_text(row.get("type")),
-                          entrance=entry, **_commercial(row)))
+                          entrance=_navigation(row), **_commercial(row), **_indoor(row)))
     if center:
         items.sort(key=lambda p:_distance(center,(p["lng"],p["lat"])))
     return dict(items=items, page=page, more=len(rows)>=size, service=f"v5/place/{path}")
 
 
-async def _place_by_id(api: AMap, poi_id: str) -> dict:
+async def _place_by_id(api: AMap, poi_id: str, *, extended: bool = False) -> dict:
     if not re.fullmatch(POI_ID_PATTERN, poi_id):
         raise ProviderError("高德地点标识无效，请重新选择。")
-    response = await api.rest("v5/place/detail", id=poi_id, show_fields="navi")
+    response = await api.rest("v5/place/detail", id=poi_id,
+                              show_fields="navi,indoor,business" if extended else "navi")
     for item in _list(response.get("pois")):
         if item.get("id") == poi_id:
             return item
@@ -223,18 +277,21 @@ async def _reverse(api: AMap, xy: Coord) -> tuple[str, dict]:
     return _text(geo.get("formatted_address"), 500), region if isinstance(region, dict) else {}
 
 
-async def detail(poiId: str | None, lng: float, lat: float) -> dict:
+async def detail(poiId: str | None, lng: float, lat: float, *, extended: bool = False) -> dict:
     """Fetch a POI by its original ID or reverse geocode a custom pin."""
     async with _client() as client:
         api = AMap(client)
         if poiId:
-            item = await _place_by_id(api, poiId)
+            item = await _place_by_id(api, poiId, extended=extended)
             result = dict(name=_text(item.get("name")), address=_text(item.get("address"), 500),
                           city=_city(item), district=_text(item.get("adname")), category=_text(item.get("type")))
-            nav = item.get("navi")
-            entry = _coord(nav.get("entr_location")) if isinstance(nav, dict) else None
-            if entry:
+            if entry := _navigation(item):
                 result["entrance"] = _xy(entry)
+            if extended:
+                result.update(_indoor(item))
+                result.update(_commercial(item))
+                if departure := _navigation(item, "exit_location"):
+                    result["exit"] = _xy(departure)
             return result
         address, region = await _reverse(api, (lng, lat))
         if not address:
@@ -247,7 +304,7 @@ async def _verified_center(api: AMap, item: dict, city: str) -> Coord | None:
     xy = _coord(item.get("location"))
     if not xy or _same_city(item, city):
         return xy
-    if not _city(item):
+    if not _wrong_city(item, city):
         _, region = await _reverse(api, xy)
         if _same_city(region, city):
             return xy
@@ -286,61 +343,87 @@ async def _center(api: AMap, city: str, area: str, warnings: list[str]) -> Coord
     raise ProviderError("未能在指定城市定位该商圈，请填写更具体的地标或街道。")
 
 
-async def _nearby(api: AMap, center: Coord, keyword: str, radius: int, warnings: list[str]) -> list[dict]:
-    response = await api.rest("v5/place/around", location=_xy(center), keywords=keyword,
-                              radius=radius, sortrule="distance", page_size=25,
-                              show_fields="navi,children" if keyword == "地铁站" else "navi")
-    rows = _list(response.get("pois"))
+async def _around(api: AMap, city: str, center: Coord, keyword: str, radius: int,
+                  *, types_only: bool = False) -> list[dict]:
+    fields = "navi,indoor,children" if keyword == "地铁站" else "navi,indoor,business"
+    response = await api.rest("v5/place/around", location=_xy(center), region=city, city_limit="true",
+                              types=POI_TYPES[keyword], radius=radius, sortrule="distance",
+                              page_num=1, page_size=25, show_fields=fields,
+                              **({} if types_only else {"keywords": keyword}))
+    if (not isinstance(response.get("pois"), list)
+            or (response["pois"] and not _list(response["pois"]))):
+        raise ProviderError(f"「{keyword}」周边检索缺少地点列表，请稍后重试。")
+    return _list(response["pois"])[:25]
+
+
+async def _nearby(api: AMap, city: str, center: Coord, keyword: str, radius: int,
+                  warnings: list[str], *, types_only: bool = False) -> list[dict]:
+    rows = await _around(api, city, center, keyword, radius, types_only=types_only)
     if len(rows) >= 25:
         warnings.append(f"「{keyword}」仅抽取周边查询首屏的 25 个结果。")
-    return rows[:25]
+    return [row for row in rows if not _wrong_city(row, city) and _matches_type(row, keyword)]
 
 
-def _entrances(stations: list[dict]) -> Iterable[dict]:
-    # Prefer individually named exits. Never silently turn a station's centroid
-    # into a verified street-level exit.
+def _interleave(groups: Iterable[list]) -> Iterable:
+    for row in zip_longest(*groups):
+        yield from (item for item in row if item is not None)
+
+
+def _entrances(stations: list[dict], city: str) -> Iterable[dict]:
+    # Round-robin stations before taking multiple exits from the same station.
+    # The station's centroid is not a street-level exit.
+    groups, fallback = [], []
     for station in stations:
         name = _text(station.get("name"))
+        exits = []
         for item in _list(station.get("children")):
             title = _text(item.get("name")) or _text(item.get("subtype"))
-            if "口" in title:
-                yield {**item, "name": title if name in title else f"{name} · {title}"}
-        if re.search(r"出入口|出口|[A-Za-z0-9]号?口", name):
-            yield station
-    for station in stations:
-        nav = station.get("navi")
-        if isinstance(nav, dict) and _coord(nav.get("exit_location")):
-            yield {**station, "name": f"{station.get('name', '地铁站')} · 导航出口",
-                   "location": nav["exit_location"]}
+            if "口" in title and not _wrong_city(item, city):
+                exits.append({**item, "name": title if name in title else f"{name} · {title}"})
+        if re.search(r"出入口|出口|[A-Za-z0-9]号?口", name) or station.get("typecode") == "150501":
+            exits.append(station)
+        if exits:
+            groups.append(exits)
+        if departure := _navigation(station, "exit_location"):
+            fallback.append({**station, "name": f"{name or '地铁站'} · 导航出口",
+                             "location": _xy(departure)})
+    yield from _interleave(groups)
+    yield from fallback
 
 
 def _sample(rows: Iterable[dict], prefix: str, limit: int, center: Coord,
-            options: OnlineOptions, warnings: list[str]) -> list[Point]:
-    coords, ids, points = [], set(), []
-    fallback = 0
+            options: OnlineOptions, warnings: list[str], exclude: Iterable[Point] = ()) -> list[Point]:
+    """Deduplicate access points, then spread the first-page sample around the centre."""
+    excluded = list(exclude)
+    coords = [(p.lng, p.lat) for p in excluded]
+    ids = {p.poiId for p in excluded if p.poiId}
+    groups: dict[tuple[bool, bool] | None, list[dict]] = {}
     for row in rows:
         name, poi_id = _text(row.get("name")), _text(row.get("id"))
         if not re.fullmatch(POI_ID_PATTERN, poi_id):
             poi_id = None
         if not name or poi_id in ids:
             continue
-        nav = row.get("navi")
-        entry = _coord(nav.get("entr_location")) if isinstance(nav, dict) and prefix != "M" else None
+        entry = _navigation(row) if prefix in {"O", ""} else None
         xy = entry or _coord(row.get("location"))
         if not xy or _distance(xy, center) > options.radius or any(_distance(xy, other) < 15 for other in coords):
             continue
-        if not entry and prefix in {"O", ""}:
-            fallback += 1
         coords.append(xy)
         if poi_id:
             ids.add(poi_id)
-        code = f"{prefix}{len(coords)}" if prefix else chr(64 + len(coords))
-        points.append(Point(id=code, name=name, lng=xy[0], lat=xy[1], rent=options.rent if not prefix else 0,
-                            poiId=poi_id, address=_text(row.get("address"), 500) or None,
-                            category=_text(row.get("type")) or None))
+        anchor = {"M": "exit", "T": "stop"}.get(prefix, "entrance" if entry else "poi")
+        group = (xy[0] >= center[0], xy[1] >= center[1]) if prefix in {"O", ""} else None
+        groups.setdefault(group, []).append(dict(name=name, lng=xy[0], lat=xy[1], anchor=anchor, poiId=poi_id,
+            rent=options.rent if not prefix else 0, address=_text(row.get("address"), 500) or None,
+            category=_text(row.get("type")) or None, **_indoor(row), **_commercial(row)))
+    points = []
+    for i, item in enumerate(_interleave(groups.values()), 1):
+        code = f"{prefix}{i}" if prefix else chr(64 + i)
+        points.append(Point(id=code, **item))
         if len(points) >= limit:
             break
-    if fallback:
+    fallback = sum(p.anchor == "poi" for p in points)
+    if fallback and prefix in {"O", ""}:
         label = "目的地" if prefix == "O" else "候选点"
         warnings.append(f"{fallback} 个{label}缺少导航入口，按 POI 坐标估算，需现场复核。")
     return points
@@ -353,61 +436,63 @@ async def _matrix(api: AMap, net: Network, progress: Progress) -> Network:
     times = {p.id: {} for p in net.exits + sites}
     if not net.exits or not net.offices or not net.candidates:
         raise ProviderError("顺路分析至少需要一个出发点、一个目的地和一个候选点。")
-    destinations = []
+    # Group identical coordinates before budgeting. A destination may be both
+    # a store entrance and an office, or two business IDs may use one door.
+    columns: dict[str, dict[str, list[tuple[str, str]]]] = {}
+    office_locations = {locations[p.id] for p in net.offices}
     for dest in sites + net.offices:
         starts = net.exits if dest in sites else net.exits + sites
-        required = []
         for point in starts:
+            origin, destination = locations[point.id], locations[dest.id]
             prior = net.times.get(point.id, {})
-            if point.id in same and dest.id in same and prior.get(dest.id) is not None:
+            if origin == destination:
+                times[point.id][dest.id] = 0
+            elif point.id in same and dest.id in same and prior.get(dest.id) is not None:
                 times[point.id][dest.id] = prior[dest.id]
             else:
-                required.append(point)
-        if required:
-            destinations.append((dest, required))
-    if len(destinations) > api.remaining:
-        raise BudgetError(f"步行矩阵需要 {len(destinations)} 次请求，本轮预算还剩 {api.remaining} 次。"
-                          f"请至少减少 {len(destinations)-api.remaining} 个目的地，或在高级设置中提高每次分析请求上限。")
-    missing = failures = 0
+                times[point.id][dest.id] = None
+                if _distance((point.lng, point.lat), (dest.lng, dest.lat)) <= 5000:
+                    targets = columns.setdefault(destination, {})
+                    targets.setdefault(origin, []).append((point.id, dest.id))
+    remaining = remaining_calls(api.remaining)
+    if len(columns) > remaining:
+        reason = ("已接近联调进程上限（AMAP_TEST_MAX_CALLS）。" if remaining < api.remaining else
+                  f"请至少减少 {len(columns)-remaining} 个目的地，或在高级设置中提高每次分析请求上限。")
+        raise BudgetError(f"步行矩阵需要 {len(columns)} 次请求，本轮预算还剩 {remaining} 次。{reason}")
+    failures = 0
     failed_direct: ProviderError | None = None
 
-    async def measure(i: int, task: tuple[Point, list[Point]]) -> None:
-        nonlocal missing, failures, failed_direct
-        dest, starts = task
-        if i == 1 or i % 5 == 0 or i == len(destinations):
-            await progress(f"高德步行矩阵 · 正在核对第 {i}/{len(destinations)} 个目的地")
+    async def measure(i: int, dest: str) -> None:
+        nonlocal failures, failed_direct
+        if i == 1 or i % 5 == 0 or i == len(columns):
+            await progress(f"高德步行矩阵 · 正在核对第 {i}/{len(columns)} 个目的地")
         # One destination per REST call; site->office is not office->site.
-        eligible = []
-        for point in starts:
-            same = _xy(point) == _xy(dest)
-            times[point.id][dest.id] = 0 if same else None
-            if not same and _distance((point.lng, point.lat), (dest.lng, dest.lat)) <= 5000:
-                eligible.append(point)
-        if eligible:
-            try:
-                data = await api.rest("v3/distance", type=3, origins="|".join(map(_xy, eligible)), destination=_xy(dest))
-                for item in _list(data.get("results")):
-                    idx = str(item.get("origin_id", ""))
-                    if (not idx.isdecimal() or len(idx) > 3 or not 1 <= int(idx) <= len(eligible)
-                            or str(item.get("code", "")) not in {"", "0"}
-                            or str(item.get("info", "ok")).lower() not in {"ok", ""}):
-                        continue
-                    seconds = _number(item.get("duration"))
-                    if seconds is not None and seconds > 0:
-                        times[eligible[int(idx) - 1].id][dest.id] = seconds
-            except (BudgetError, Throttled):
+        origins = columns[dest]
+        cells = list(origins.values())
+        try:
+            data = await api.rest("v3/distance", type=3, origins="|".join(origins), destination=dest)
+            for item in _list(data.get("results")):
+                idx = str(item.get("origin_id", ""))
+                if (not idx.isdecimal() or len(idx) > 3 or not 1 <= int(idx) <= len(cells)
+                        or str(item.get("code", "")) not in {"", "0"}
+                        or str(item.get("info", "ok")).lower() not in {"ok", ""}):
+                    continue
+                seconds = _number(item.get("duration"))
+                if seconds is not None and seconds > 0:
+                    for source_id, dest_id in cells[int(idx) - 1]:
+                        times[source_id][dest_id] = seconds
+        except (BudgetError, Throttled):
+            raise
+        except ProviderError as error:
+            failures += 1
+            if failures >= 3:
                 raise
-            except ProviderError as error:
-                failures += 1
-                if failures >= 3:
-                    raise
-                if dest in net.offices:
-                    failed_direct = error
-        missing += sum(times[point.id][dest.id] is None for point in starts)
+            if dest in office_locations:
+                failed_direct = error
 
     # Each worker writes a separate column. AMap.rest still reserves every
     # request (including retries) against the same budget and global QPS limit.
-    pending = enumerate(destinations, start=1)
+    pending = enumerate(columns, start=1)
     stopped = False
 
     async def worker() -> None:
@@ -424,7 +509,7 @@ async def _matrix(api: AMap, net: Network, progress: Progress) -> Network:
 
     try:
         async with asyncio.TaskGroup() as group:
-            for _ in range(min(4, len(destinations))):
+            for _ in range(min(4, len(columns))):
                 group.create_task(worker())
     except* ProviderError as errors:
         # Preserve the typed error expected by the streaming API.
@@ -440,7 +525,8 @@ async def _matrix(api: AMap, net: Network, progress: Progress) -> Network:
         warnings.append(f"未知步行时间共 {missing} 段，可能超出测距范围、无路或请求失败，未按零时长计算。")
     return Network.model_validate({
         **net.model_dump(exclude={"times", "warnings", "tools"}), "times": times,
-        "tools": list(dict.fromkeys(net.tools + api.tools)), "warnings": warnings,
+        "tools": list(api.tools), "historyTools": list(dict.fromkeys(net.historyTools + net.tools)),
+        "warnings": warnings,
         "measured": locations, "sampled": {k:v for k,v in net.sampled.items() if k in same},
         "clipped": {k:v for k,v in net.clipped.items() if k in same},
         "calls": current().options.maxRequests-api.remaining,
@@ -466,21 +552,28 @@ async def discover(city: str, area: str, stores: list[Point], candidates: list[P
             await progress("通过高德 MCP 检索与核对商圈中心")
             center = await _center(api, city, area, warnings)
 
-        async def nearby(keyword: str) -> list[dict]:
-            return await _nearby(api, center, keyword, options.radius, warnings)
+        async def nearby(keyword: str, *, types_only: bool = False) -> list[dict]:
+            if types_only:
+                warnings.append(f"关键词未提供可用点位，按「{keyword}」分类码在同城半径内补查。")
+            return await _nearby(api, city, center, keyword, options.radius, warnings, types_only=types_only)
 
-        await progress(f"检索 {options.radius} 米内的出发点、{profile['target']}和{profile['name']}竞品")
-        exits = _sample(_entrances(await nearby("地铁站")), "M", options.exits, center, options, warnings)
+        await progress(f"检索 {options.radius} 米内的出发点和{profile['target']}")
+        exits = _sample(_entrances(await nearby("地铁站"), city), "M", options.exits, center, options, warnings)
         if not exits:
-            exits = _sample(_entrances(await nearby("地铁出入口")), "M", options.exits, center, options, warnings)
+            exits = _sample(_entrances(await nearby("地铁出入口", types_only=True), city),
+                            "M", options.exits, center, options, warnings)
         if industry != "coffee":
-            stops = _sample(await nearby("公交站"), "T", options.exits, center, options, warnings)
-            exits = exits[:max(1, options.exits//2)] + stops[:max(0,options.exits-max(1,options.exits//2))] if exits and stops else exits or stops
+            # Allocate space to both modes, backfilling a shortfall from the other.
+            stops = _sample(await nearby("公交站"), "T", options.exits, center, options, warnings, exclude=exits)
+            metro = min(len(exits), max(1, options.exits // 2, options.exits - len(stops)))
+            exits = exits[:metro] + stops[:options.exits - metro]
         if not exits:
             raise ProviderError("缺少可识别的地铁出口或交通站点，请换用靠近公共交通的地标。")
         groups = [await nearby(key) for key in profile["destinations"]]
-        rows = [g[i] for i in range(max(map(len,groups))) for g in groups if i < len(g)]
-        offices = _sample(rows, "O", options.offices, center, options, warnings)
+        offices = _sample(_interleave(groups), "O", options.offices, center, options, warnings)
+        if not offices:
+            fallback = await nearby(profile["destinations"][0], types_only=True)
+            offices = _sample(fallback, "O", options.offices, center, options, warnings)
         if not offices:
             raise ProviderError(f"附近没有可定位的{profile['target']}，请换一个更匹配的商圈。")
         competitors = [] if preview else _sample(await nearby(profile["rival"]), "K", options.competitors, center, options, warnings)
@@ -490,10 +583,15 @@ async def discover(city: str, area: str, stores: list[Point], candidates: list[P
             await progress("寻找可实勘的商业入口，租赁状态需另行确认")
             rows, notes = [], []
             for keyword in ("商业街", "商业广场", "沿街商铺", "购物中心"):
-                rows.extend(await nearby(keyword))
+                # The mall category is also a destination of tea customers.
+                # Query it without a keyword if no named commercial site remains.
+                if keyword == "购物中心" and candidates and keyword in profile["destinations"]:
+                    rows.extend(groups[profile["destinations"].index(keyword)])
+                else:
+                    rows.extend(await nearby(keyword, types_only=keyword == "购物中心" and not candidates))
                 notes.clear()
-                candidates = _sample([row for row in rows if not any(_text(row.get("id")) and
-                    row.get("id")==p.poiId for p in offices+stores)], "", options.candidates, center, options, notes)
+                candidates = _sample(rows, "", options.candidates, center, options, notes,
+                                     exclude=offices + stores + exits)
                 if len(candidates) >= options.candidates:
                     break
             if not candidates:
@@ -501,6 +599,8 @@ async def discover(city: str, area: str, stores: list[Point], candidates: list[P
             warnings.extend(notes)
             rent = f"{options.rent:,.2f}".rstrip("0").rstrip(".")
             warnings.append(f"自动候选仅用作周边实勘参照，不代表可租铺位。月租按每处 {rent} 元假设，需填入实际报价。")
+        warnings.append(f"首屏按同城和类别筛选后取 {len(exits)} 个起点、{len(offices)} 个目的地。"
+                        "地铁出口按站轮取，目的地和自动候选按方位轮取，同类相距不足 15 米合并。")
         net = Network(city=city, area=area, source="live", industry=industry, center=center, centerPoiId=centerPoiId,
                       exits=exits, offices=offices,
                       stores=stores, candidates=candidates, competitors=competitors, warnings=warnings)
@@ -543,50 +643,59 @@ async def _surroundings(api: AMap, net: Network, progress: Progress) -> Network:
     groups.update({k:[p for p in net.amenities if p.group==k] for k in profile["amenities"]})
     clipped = {k:list(v) for k,v in net.clipped.items()}
     failed = set()
+    stop: ProviderError | None = None
     for key, keyword in checks:
         targets = [p for p in net.candidates if key not in sampled[p.id]]
         if not targets:
             continue
-        if api.remaining < len(targets):
+        if remaining_calls(api.remaining) < len(targets):
             warnings.append("周边核验额度不足，跳过其余类别，保留已有路径与计算结果。")
             break
         await progress(f"周边核验 · 在 {len(targets)} 个点位 500 米内查找{keyword}")
         items = groups[key]
         cap = limit if key=="competition" else 10
 
-        async def collect(point):
+        async def collect(point: Point):
             try:
-                data = await api.rest("v5/place/around", location=_xy(point), keywords=keyword, radius=500,
-                                      page_size=25, page_num=1, show_fields="business,navi")
-            except AuthError:
-                raise
+                rows = await _around(api, net.city, (point.lng, point.lat), keyword, 500)
             except (Throttled, BudgetError):
                 raise
             except ProviderError:
                 failed.add(keyword)
                 return
-            if not isinstance(data.get("pois"),list):
-                failed.add(keyword)
-                return
-            rows = _list(data["pois"])
             matches = []
+            valid = False
+            seen = set()
             for row in rows:
                 xy, name = _coord(row.get("location")), _text(row.get("name"))
-                if not xy or not name or (_city(row) and not _same_city(row, net.city)):
+                if not xy or not name or _wrong_city(row, net.city) or not _matches_type(row, keyword):
                     continue
                 d = _distance(xy,(point.lng,point.lat))
-                if d<=500:
-                    matches.append((d,row,xy,name))
-            if rows and not matches:
+                if d > 500:
+                    continue
+                valid = True
+                poi_id = _text(row.get("id"))
+                if poi_id and poi_id in seen:
+                    continue
+                if key == "competition" and any(poi_id and poi_id == p.poiId for p in net.stores):
+                    continue
+                if any(name == title and _distance(xy, other) < 15 for _, _, other, title in matches):
+                    continue
+                seen.add(poi_id)
+                matches.append((d, row, xy, name))
+            if rows and not valid:
                 failed.add(keyword)
                 return
-            if len(rows)>=25 or len(matches)>cap:
-                clipped.setdefault(point.id, []).append(key)
-            sampled[point.id].append(key)
-            return sorted(matches,key=lambda x:x[0])[:cap]
+            return sorted(matches, key=lambda x: x[0])[:cap], len(rows) >= 25 or len(matches) > cap
 
-        def merge(point, matches):
-            for _,row,xy,name in matches or []:
+        def merge(point, result):
+            if result is None:
+                return
+            matches, truncated = result
+            sampled[point.id].append(key)
+            if truncated:
+                clipped.setdefault(point.id, []).append(key)
+            for _,row,xy,name in matches:
                 poi_id = _text(row.get("id"))
                 if not re.fullmatch(POI_ID_PATTERN,poi_id):
                     poi_id = None
@@ -600,16 +709,27 @@ async def _surroundings(api: AMap, net: Network, progress: Progress) -> Network:
                 items.append(Point(id="pending", name=name, lng=xy[0], lat=xy[1], group=key,
                                    sampledBy=[point.id],
                                    poiId=poi_id, category=_text(row.get("type")) or keyword,
-                                   address=_text(row.get("address"),120) or None, **_commercial(row)))
+                                   address=_text(row.get("address"),120) or None,
+                                   anchor="poi", **_commercial(row), **_indoor(row)))
 
-        try:
-            for i in range(0,len(targets),4):
+        for i in range(0, len(targets), 4):
+            try:
                 async with asyncio.TaskGroup() as group:
                     jobs = [(point,group.create_task(collect(point))) for point in targets[i:i+4]]
-                for point,job in jobs:
+            except* ProviderError as errors:
+                stop = next((e for e in errors.exceptions if isinstance(e, AuthError)), errors.exceptions[0])
+            if isinstance(stop, AuthError):
+                raise stop
+            # A completed response and its provenance must be committed together,
+            # even if a sibling hits a quota limit or gets cancelled.
+            for point, job in jobs:
+                if not job.cancelled() and job.exception() is None:
                     merge(point, job.result())
-        except* ProviderError as errors:
-            raise errors.exceptions[0] from None
+            if stop:
+                break
+        if stop:
+            warnings.append(f"周边核验在「{keyword}」中止，已保留步行矩阵和完成的采样。{stop}")
+            break
     if clipped:
         categories = [word for key,word in checks if any(key in v for v in clipped.values())]
         warnings.append("周边核验按各点首屏抽样并取并集，部分地点已截断，数量为观测下限（"+"、".join(categories)+"）。")
@@ -626,7 +746,7 @@ async def _surroundings(api: AMap, net: Network, progress: Progress) -> Network:
         "competitors":compact(groups.pop("competition"), "K"),
         "amenities":compact([p for g in groups.values() for p in g], "P"),
         "calls":current().options.maxRequests-api.remaining,
-        "tools":list(dict.fromkeys(net.tools+api.tools)), "warnings":warnings})
+        "tools":list(api.tools), "warnings":warnings})
 
 
 async def refresh(net: Network, progress: Progress, enhance: bool = False) -> Network:
@@ -642,15 +762,7 @@ async def refresh(net: Network, progress: Progress, enhance: bool = False) -> Ne
 
 
 async def _optional_context(api, net, progress):
-    net = _active_samples(net)
-    try:
-        return await _surroundings(api,net,progress)
-    except AuthError:
-        raise
-    except (BudgetError, Throttled) as exc:
-        net.warnings.append(f"周边核验中止，已保留步行矩阵。{exc}")
-        net.calls = current().options.maxRequests-api.remaining
-        return net
+    return await _surroundings(api, _active_samples(net), progress)
 
 
 def _walk_info(result: Any) -> tuple[dict, float | None]:
@@ -666,24 +778,73 @@ def _walk_info(result: Any) -> tuple[dict, float | None]:
     return first, _number(time)
 
 
-_CROSSINGS = {"1":"人行横道","3":"地下通道","4":"过街天桥","5":"地铁通道","8":"扶梯",
-              "9":"直梯","12":"建筑穿行","20":"阶梯","21":"斜坡","22":"桥","23":"隧道","30":"轮渡"}
+_CROSSINGS = {
+    "1": "人行横道", "3": "地下通道", "4": "过街天桥", "5": "地铁通道", "6": "公园", "7": "广场",
+    "8": "扶梯", "9": "直梯", "10": "索道", "11": "空中通道", "12": "建筑穿行", "13": "行人通道",
+    "14": "游船路线", "15": "观光车路线", "16": "滑道", "18": "扩路", "19": "道路附属连接线",
+    "20": "阶梯", "21": "斜坡", "22": "桥", "23": "隧道", "30": "轮渡",
+}
 
 
-def _walk_shape(leg):
-    segment, instructions, checks = [], [], []
-    for step in _list(leg.get("steps")):
-        if step.get("instruction"):
-            instructions.append(str(step["instruction"]))
-        navi = step.get("navi")
-        kind = _CROSSINGS.get(str(navi.get("walk_type") if isinstance(navi,dict) else step.get("walk_type")))
-        if kind:
-            checks.append(kind)
-        for xy in str(step.get("polyline", "")).split(";"):
-            coord = _coord(xy)
-            if coord and (not segment or segment[-1] != coord):
-                segment.append(coord)
-    return segment, instructions, list(dict.fromkeys(checks))
+def _walk_segment(step: dict) -> dict:
+    """Keep each step's own geometry so a map highlight cannot span another road."""
+    path: list[Coord] = []
+    line = step.get("polyline")
+    for raw in line.split(";") if isinstance(line, str) else []:
+        xy = _coord(raw)
+        if xy and (not path or path[-1] != xy):
+            path.append(xy)
+    navi = step.get("navi") or {}
+    code = str(navi.get("walk_type", step.get("walk_type"))) if isinstance(navi, dict) else ""
+    cost = step.get("cost") or {}
+    seconds = cost.get("duration") if isinstance(cost, dict) else None
+    extra = dict(road=_text(step.get("road_name")) or None,
+                 walkType=code if code.isdecimal() and len(code) <= 3 else None,
+                 label=_CROSSINGS.get(code), seconds=_number(seconds),
+                 meters=_number(step.get("step_distance", step.get("distance")), 200000))
+    return dict(path=path, instruction=_text(step.get("instruction"), 500),
+                **{key: value for key, value in extra.items() if value is not None})
+
+
+def _walk_option(raw: dict) -> dict | None:
+    seconds = _number((raw["cost"].get("duration") if isinstance(raw.get("cost"), dict)
+                       else raw.get("duration")))
+    meters = _number(raw.get("distance"), 200000)
+    if seconds is None or meters is None:
+        return None
+    path, checks, segments = [], [], []
+    for step in _list(raw.get("steps")):
+        segment = _walk_segment(step)
+        segments.append(segment)
+        shape = segment["path"]
+        if shape:
+            path.extend(shape[1:] if path and path[-1] == shape[0] else shape)
+        if segment.get("label") and segment["label"] not in checks:
+            checks.append(segment["label"])
+    if len(path) < 2:
+        return None
+    return dict(path=path, seconds=seconds, meters=meters, checks=checks, segments=segments)
+
+
+async def _walk_leg(api: AMap, a: Point, b: Point, label: str) -> dict:
+    # IDs refer only to real POIs. A hand-placed pin has no origin_id or destination_id.
+    params = dict(origin=_xy(a), destination=_xy(b), show_fields="cost,navi,polyline",
+                  alternative_route=3, isindoor=int(bool(a.indoor or b.indoor)))
+    if a.poiId:
+        params["origin_id"] = a.poiId
+    if b.poiId:
+        params["destination_id"] = b.poiId
+    raw = await api.rest("v5/direction/walking", **params)
+    body = raw.get("route", raw)
+    paths = _list(body.get("paths")) if isinstance(body, dict) else []
+    options = []
+    for path in paths[:3]:
+        choice = _walk_option(path)
+        if choice and all(other["path"] != choice["path"] for other in options):
+            options.append(choice)
+    if not options:
+        raise ProviderError(f"{label}缺少完整步行用时、距离或路线几何，无法复核。")
+    return {**options[0], "alternatives": options[1:]}
 
 
 async def route(points: list[Point], compare_direct=False) -> dict:
@@ -694,51 +855,46 @@ async def route(points: list[Point], compare_direct=False) -> dict:
     mcp_seconds = None
     async with _client() as client:
         api = AMap(client)
+        # The two via-store legs and the direct baseline take priority over
+        # the optional MCP cross-check, which needs at least four HTTP calls.
         for i, (a, b) in enumerate(zip(points, points[1:])):
-            params = {"origin": _xy(a), "destination": _xy(b)}
-            if params["origin"] == params["destination"]:
+            if _xy(a) == _xy(b):
                 continue
-            if i == 0:
-                try:
-                    _, mcp_seconds = _walk_info(await api.mcp("maps_direction_walking", **params))
-                    if mcp_seconds is None:
-                        warnings.append("MCP 未返回首段用时，以 Web 路线为准。")
-                except (BudgetError, Throttled):
-                    raise
-                except ProviderError:
-                    warnings.append("MCP 步行复核未完成，以 Web 路线为准。")
-            response = await api.rest("v5/direction/walking", **params, show_fields="cost,navi,polyline")
-            leg, duration = _walk_info(response)
-            distance = _number(leg.get("distance"), 200000)
-            if duration is None or distance is None:
-                raise ProviderError(f"第 {i+1} 段没有可用步行方案。")
-            if i == 0 and mcp_seconds is not None and abs(mcp_seconds - duration) > 30:
-                warnings.append("首段 MCP 与 Web 用时差超过 30 秒，建议实走核实。")
-            seconds += duration
-            meters += distance
-            segment, instructions, checks = _walk_shape(leg)
-            steps.extend(instructions)
-            legs.append(dict(path=segment, seconds=duration, meters=distance, checks=checks))
-            if len(segment) < 2:
-                raise ProviderError(f"第 {i+1} 段缺少步行路线几何，无法绘制。")
+            leg = await _walk_leg(api, a, b, f"第 {i+1} 段")
+            legs.append(leg)
+            seconds += leg["seconds"]
+            meters += leg["meters"]
+            steps.extend(s["instruction"] for s in leg["segments"] if s["instruction"])
+            segment = leg["path"]
             path.extend(segment[1:] if path and path[-1] == segment[0] else segment)
         if not path:
             raise ProviderError("起点和终点重合，请选择不同的位置。")
+        allow_mcp = _xy(points[0]) != _xy(points[1])
         if compare_direct:
             try:
-                raw = await api.rest("v5/direction/walking",origin=_xy(points[0]),destination=_xy(points[-1]),
-                                     show_fields="cost,navi,polyline")
-                leg, sec = _walk_info(raw)
-                shape, _, checks = _walk_shape(leg)
-                if sec is None or len(shape) < 2:
-                    raise ProviderError("直达路线数据不完整。")
-                direct = dict(path=shape,seconds=sec,meters=_number(leg.get("distance"),200000),checks=checks)
+                direct = await _walk_leg(api, points[0], points[-1], "直达路线")
             except AuthError:
                 raise
             except ProviderError as exc:
+                if isinstance(exc, (BudgetError, Throttled)):
+                    allow_mcp = False
                 warnings.append(f"直达路线复核未完成。{exc}")
+        if allow_mcp and remaining_calls(api.remaining) >= 4:
+            try:
+                result = await api.mcp("maps_direction_walking", origin=_xy(points[0]), destination=_xy(points[1]))
+                _, mcp_seconds = _walk_info(result)
+                if mcp_seconds is None:
+                    warnings.append("MCP 未返回首段用时，以 Web 路线为准。")
+                elif abs(mcp_seconds - legs[0]["seconds"]) > 30:
+                    warnings.append("首段 MCP 与 Web 用时差超过 30 秒，建议实走核实。")
+            except AuthError:
+                raise
+            except ProviderError as exc:
+                warnings.append(f"MCP 步行复核未完成，以 Web 路线为准。{exc}")
+        elif allow_mcp:
+            warnings.append("余量不足以发起 MCP 交叉核验，本次只采用 Web 步行路线。")
         return dict(path=[list(pair) for pair in path], seconds=seconds, meters=meters, legs=legs, direct=direct,
-                    steps=steps, tools=api.tools, warnings=warnings, mcpFirstLegSeconds=mcp_seconds)
+                    steps=steps, tools=api.tools, calls=api.calls, warnings=warnings, mcpFirstLegSeconds=mcp_seconds)
 
 
 def _links(value: Any) -> Iterable[str]:
