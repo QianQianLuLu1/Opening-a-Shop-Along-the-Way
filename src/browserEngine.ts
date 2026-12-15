@@ -1,0 +1,269 @@
+/** Browser-only counterpart of server/engine.py. No network requests or storage. */
+import type { Network, Plan, Point, Result, Route, Settings, Context } from './types'
+
+// Python round(x) and NumPy's decimal rounding use ties-to-even.
+function even(x:number) {
+  const lo=Math.floor(x)
+  return x-lo===.5 ? lo+(lo%2===0?0:1) : Math.round(x)
+}
+function rounded(x:number, digits:number) {
+  // Only exact binary half-steps need special handling before toFixed.
+  if (Number.isInteger(x*2**(digits+1))) return even(x*10**digits)/10**digits
+  return Number(x.toFixed(digits))
+}
+const round8=(x:number)=>even(x*1e8)/1e8
+const cents=(x:number)=>Math.round((x+Number.EPSILON*Math.abs(x))*100)
+const round6=(x:number)=>Math.round(x*1e6)/1e6
+function coverageGap(routes:Route[],plan:Plan,singles:Plan[],s:Settings):Result['gap']{
+  const origins=new Map<string,{id:string,count:number,weight:number}>()
+  const served=new Set(plan.covered),missed=new Set<string>()
+  let unknown=0
+  for(const row of routes){
+    if(row.old||served.has(row.id)||row.weight<=0)continue
+    if(row.unknown||plan.ids.some(id=>row.via[id]==null)){unknown++;continue}
+    missed.add(row.id)
+    const entry=origins.get(row.exit)??{id:row.exit,count:0,weight:0}
+    entry.count++;entry.weight+=row.weight
+    origins.set(row.exit,entry)
+  }
+  const options=singles.flatMap(p=>{
+    const covered=p.covered.filter(id=>missed.has(id))
+    if(!covered.length)return []
+    const hits=new Set(covered)
+    const weight=routes.reduce((n,row)=>n+(hits.has(row.id)?row.weight:0),0)
+    return [{id:p.ids[0],covered,weight,rent:p.rent,extraSlots:Number(plan.ids.length>=s.count),
+      extraBudget:Math.max(0,cents(p.rent)+cents(plan.rent)-cents(s.budget))/100}]
+  })
+  return {missed:[...missed].sort(),unknown,
+    origins:[...origins.values()].sort((a,b)=>b.weight-a.weight||b.count-a.count||(a.id<b.id?-1:1)),
+    options:options.sort((a,b)=>b.weight-a.weight||a.rent-b.rent||(a.id<b.id?-1:1))}
+}
+function evidence(n:Network,s:Settings,eligible:Point[]):Context {
+  const groups={coffee:['商务园区','公交站'],tea:['餐厅','休闲娱乐'],convenience:['社区服务','快递站']}[n.industry]
+  const known=(p:Point,k:string)=>n.source==='demo'||n.sampled[p.id]?.includes(k)
+  const hasAmenities=eligible.every(p=>groups.every(k=>known(p,k)))
+  const hasRivals=eligible.every(p=>known(p,'competition'))
+  const w=s.priorities,weights=[w.coverage,hasAmenities?w.amenities:0,hasRivals?w.competition:0]
+  if(!weights.some(Boolean))weights[0]=1
+  const notes=[],sites:Context['sites']={}
+  if(!hasAmenities)notes.push('部分点位缺少配套检索结果，本轮所有点位均不计配套权重。')
+  if(!hasRivals)notes.push('部分点位缺少竞品检索结果，本轮所有点位均不计竞争权重。')
+  for(const p of n.candidates) {
+    const dist=(q:Point)=>Math.round(111195*Math.hypot(p.lat-q.lat,(p.lng-q.lng)*Math.cos((p.lat+q.lat)*Math.PI/360)))
+    const counts=Object.fromEntries(groups.map(k=>[k,known(p,k)?n.amenities.filter(a=>a.group===k&&dist(a)<=500).length:null]))
+    const amenities=Object.values(counts).includes(null)?null:Object.values(counts).filter(Boolean).length/groups.length
+    const ds=n.competitors.filter(x=>!x.observed).map(dist).filter(d=>d<=500)
+    const relief=known(p,'competition')?500/(500+ds.reduce((v,d)=>v+500-d,0)):null
+    const factor=round6((weights[0]+weights[1]*(amenities??0)+weights[2]*(relief??0))/weights.reduce((a,b)=>a+b))
+    const walks=n.exits.filter(e=>!s.closed.includes(e.id)).map(e=>n.times[e.id]?.[p.id]).filter((t):t is number=>t!=null)
+    sites[p.id]={counts,amenities,rivals:relief==null?null:ds.length,nearest:relief==null||!ds.length?null:Math.min(...ds),
+      walking:walks.length?Math.min(...walks):null,competition:relief==null?null:round6(relief),factor}
+  }
+  return {notes,weights,sites,balancedValue:0,coverageValue:0}
+}
+const xy=(p:Point)=>[rounded((p.lng-120.201)/.000023,4),rounded((30.258-p.lat)/.000020,4)]
+function walk(a:Point,b:Point) {
+  const [x,y]=xy(a), [u,v]=xy(b)
+  const vertical=(x<500)===(u<500)?Math.abs(y-v):Math.min(...[230,460,650].map(k=>Math.abs(y-k)+Math.abs(v-k)))
+  const seconds=even((Math.abs(x-u)+vertical)*1.65)
+  return seconds<=86400?seconds:null
+}
+
+export function refreshDemo(n:Network):Network {
+  if(n.source!=='demo') throw Error('合成路网只能用于演示')
+  const sites=[...n.stores,...n.candidates]
+  const row=(a:Point,targets:Point[])=>Object.fromEntries(targets.map(b=>[b.id,walk(a,b)]))
+  const times=Object.fromEntries([
+    ...n.exits.map(a=>[a.id,row(a,[...n.offices,...sites])]),
+    ...sites.map(a=>[a.id,row(a,n.offices)])
+  ])
+  return {...n,times}
+}
+
+function combinations(n:number,count:number){
+  const all:number[][]=[]
+  function collect(group:number[],start:number,remaining:number){
+    if(!remaining) {all.push(group);return}
+    for(let i=start;i<=n-remaining;i++) collect([...group,i],i+1,remaining-1)
+  }
+  for(let size=1;size<=Math.min(n,Math.max(count,1));size++) collect([],0,size)
+  all.push([])
+  return all
+}
+
+type Score = {
+  ix:number, group:number[], rent:number, weight:number, avg:number,
+  added:number[], delays:number[]
+}
+type Selection = {ix:number, weight:number, avg:number, rent:number, gain:number}
+const compare=(a:Omit<Selection,'gain'>,b:Omit<Selection,'gain'>)=>
+  b.weight-a.weight || a.rent-b.rent || a.avg-b.avg || a.ix-b.ix
+
+export function solve(n:Network,s:Settings):Result {
+  if(n.candidates.length>20 || !Number.isInteger(s.count) || s.count<0 || s.count>4)
+    throw Error('最多 20 个候选点，每次可新增 0 至 4 家店。')
+  const candidates=n.candidates.filter(p=>!s.exclude.includes(p.id)).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0)
+  const sites=[...candidates,...n.stores]
+  const rents=candidates.map(p=>cents(s.rents[p.id]??p.rent))
+  const budget=cents(s.budget), size=candidates.length
+  const groups=combinations(size,s.count)
+  const ids=(ix:number)=>groups[ix].map(j=>candidates[j].id)
+  const routes:Route[]=[]
+  const detours:number[][]=[], straight:number[][]=[], walking:number[][]=[]
+  let missing=0,inconsistent=0
+  for(const a of n.exits) {
+    if(s.closed.includes(a.id)) continue
+    for(const b of n.offices) {
+      const direct=n.times[a.id]?.[b.id]
+      if(direct==null) {missing++;continue}
+      if(direct>900) continue
+      const first=sites.map(p=>n.times[a.id]?.[p.id]??NaN)
+      const extra=sites.map((p,i)=>{
+        const sum=first[i]+(n.times[p.id]?.[b.id]??NaN)
+        if(sum<direct-1) {inconsistent++;return NaN}
+        return Math.max(sum-direct,0)
+      })
+      straight.push(sites.map(p=>111195*Math.hypot(a.lat-p.lat,(a.lng-p.lng)*Math.cos((a.lat+p.lat)*Math.PI/360))))
+      walking.push(first)
+      detours.push(extra)
+      const old=extra.slice(size).some(t=>t<=s.limit)
+      routes.push({
+        id:a.id+'-'+b.id,exit:a.id,office:b.id,direct,old,weight:s.weights[a.id]??1,
+        unknown:!old && extra.slice(size).some(Number.isNaN),
+        via:Object.fromEntries(sites.map((p,i)=>[p.id,Number.isNaN(extra[i])?null:extra[i]]))
+      })
+    }
+  }
+  const unknown=routes.filter((r,i)=>r.unknown||detours[i].slice(0,size).some(Number.isNaN)).length
+  const costs=groups.map(group=>group.reduce((v,j)=>v+rents[j],0))
+  function scores(matrix:number[][],limit:number):Score[] {
+    const available=matrix.map(row=>!row.slice(size).some(t=>Number.isNaN(t)||t<=limit))
+    return groups.map((group,ix)=>{
+      let w=0, time=0
+      const added:number[]=[], delays:number[]=[]
+      for(let i=0;i<routes.length;i++){
+        if(!available[i])continue
+        let min=Infinity
+        for(const j of group) if(matrix[i][j]<min)min=matrix[i][j]
+        if(min>limit)continue
+        w+=routes[i].weight
+        time+=min*routes[i].weight
+        added.push(i);delays.push(min)
+      }
+      return {ix,group,rent:costs[ix],weight:round8(w),avg:round8(time/(w||1)),added,delays}
+    })
+  }
+  const table=scores(detours,s.limit)
+  const empty=table[table.length-1]
+  const order=[...table].sort(compare)
+  const feasible=order.filter(t=>t.group.length<=s.count && t.rent<=budget)
+  const ranked=feasible.filter(t=>t.weight>0)
+  const first=ranked[0]??empty
+  function plan(t:Score):Plan {
+    let upper=0,overlap=0,duplicate=0
+    routes.forEach((route,i)=>{
+      const times=t.group.map(j=>detours[i][j])
+      const hits=times.filter(v=>v<=s.limit).length
+      if(!route.old && (hits>0||times.some(Number.isNaN))) upper++
+      if(route.old && hits>0) overlap++
+      if(hits>1) duplicate++
+    })
+    return {ids:ids(t.ix),rent:t.rent/100,gain:t.added.length,upper,weight:t.weight,
+      detour:rounded(t.avg,1),overlap,duplicate,covered:t.added.map(i=>routes[i].id)}
+  }
+  const singleRows=order.filter(t=>t.group.length===1)
+  const picks:number[]=[]
+  let cost=0
+  for(const t of singleRows) {
+    if(picks.length>=s.count)break
+    if(t.weight>0 && cost+t.rent<=budget) {picks.push(t.group[0]);cost+=t.rent}
+  }
+  const baseline=table.find(t=>t.group.length===picks.length && t.group.every(j=>picks.includes(j)))!
+  function threshold(j:number) {
+    const rival=feasible.find(t=>!t.group.includes(j))!
+    let max=-1
+    for(const t of table) {
+      if(t.group.length>s.count || !t.group.includes(j) || t.weight<=0 || t.weight<rival.weight)continue
+      const loses=t.avg>rival.avg || (t.avg===rival.avg && t.ix>rival.ix)
+      const cap=t.weight===rival.weight?Math.min(budget,rival.rent-Number(loses)):budget
+      max=Math.max(max,cap-t.rent+rents[j])
+    }
+    return max<0?null:Math.floor(max/100)
+  }
+  const perDay=(cents(s.price)-cents(s.variable))*s.days
+  const fixed=cents(s.fixed), contribution=s.orders*perDay
+  const finance=candidates.map((p,j)=>{
+    const overhead=fixed+rents[j]
+    return {id:p.id,rent:rents[j]/100,threshold:threshold(j),
+      breakEven:perDay>0?Math.ceil(overhead/perDay):null,
+      maxRent:(contribution-fixed)/100,conservative:(even(contribution*4/5)-overhead)/100,
+      base:(contribution-overhead)/100,optimistic:(even(contribution*6/5)-overhead)/100}
+  })
+  // Re-evaluate costs or weights without recomputing a walking matrix.
+  function select(rows:Score[], cap=budget, raise=-1, exit='', close=false):Selection {
+    let winner:Selection={ix:empty.ix,weight:0,avg:0,rent:0,gain:0}
+    for(const t of rows){
+      if(t.group.length>s.count || !t.added.length)continue
+      const rent=t.rent+(raise>=0 && t.group.includes(raise)?even(rents[raise]*1.2)-rents[raise]:0)
+      if(rent>cap)continue
+      let weight=t.weight,avg=t.avg,gain=t.added.length
+      if(exit){
+        let w=0,time=0
+        for(let i=0;i<t.added.length;i++){
+          const route=routes[t.added[i]]
+          if(close && route.exit===exit){gain--;continue}
+          const priority=route.weight*(route.exit===exit?2:1)
+          w+=priority;time+=priority*t.delays[i]
+        }
+        weight=round8(w);avg=round8(time/(w||1))
+      }
+      const item={ix:t.ix,weight,avg,rent,gain}
+      if(weight>0 && (winner.weight===0 || compare(item,winner)<0))winner=item
+    }
+    return winner
+  }
+  const stability:Result['stability']=[]
+  function add(label:string,choice:Selection){
+    stability.push({label,ids:ids(choice.ix),gain:choice.gain,weight:choice.weight})
+  }
+  for(const limit of [Math.max(0,s.limit-60),Math.min(3600,s.limit+60)])
+    if(limit!==s.limit)add('绕行 '+limit+' 秒',select(scores(detours,limit)))
+  add('预算减少 20%',select(table,even(budget*.8)))
+  add('预算增加 20%',select(table,even(budget*1.2)))
+  for(const j of first.group) add(candidates[j].id+' 月租上涨 20%',select(table,budget,j))
+  for(const p of n.exits) {
+    if(!routes.some(r=>r.exit===p.id))continue
+    add('关闭 '+p.id+' 出口',select(table,budget,-1,p.id,true))
+    add(p.id+' 权重翻倍',select(table,budget,-1,p.id))
+  }
+  function method(label:string,ix:number) {
+    return {label,ids:ids(ix),gain:table[ix].added.length,rent:costs[ix]/100}
+  }
+  const methods=[method('直线距离',select(scores(straight,300)).ix),
+    method('入口步行',select(scores(walking,240)).ix),method(n.industry==='coffee'?'通勤绕行':'顺路绕行',first.ix)]
+  const warnings=[...n.warnings]
+  if(missing) warnings.push(missing+' 条直达路线缺失，未纳入 15 分钟样本。')
+  if(inconsistent) warnings.push(inconsistent+' 个经过门店的用时比直达少超过 1 秒，已按未知处理，请核对导航入口。')
+  if(unknown) warnings.push(unknown+' 条样本存在未核实路段，按确定新增下界排序。')
+  if(!ranked.length) warnings.push('当前约束下没有可确认新增覆盖的可行组合，建议暂缓开店。')
+  if(perDay<=0) warnings.push('单均贡献不为正，当前经营假设无法通过增加单量保本。')
+  const plans=ranked.slice(0,10).map(plan)
+  const context=evidence(n,s,candidates),factors=candidates.map(p=>context.sites[p.id].factor)
+  let balanced=first
+  for(const row of ranked){
+    let value=0
+    for(const i of row.added){
+      let max=0
+      for(const j of row.group)if(detours[i][j]<=s.limit)max=Math.max(max,factors[j])
+      value+=even(max*routes[i].weight*1e8)
+    }
+    value/=1e8
+    if(row===first)context.coverageValue=value
+    if(value>context.balancedValue){context.balancedValue=value;balanced=row}
+  }
+  const best=plan(first),other=plan(balanced),singles=singleRows.map(plan)
+  const gap=coverageGap(routes,s.strategy==='balanced'?other:best,singles,s)
+  return {best,balanced:other,context,gap,second:plans[1]??null,baseline:plan(baseline),singles,
+    plans,total:routes.length,existing:routes.filter(r=>r.old).length,checked:feasible.length-1,
+    uncertain:unknown,routes,finance,stability,methods,warnings}
+}

@@ -1,0 +1,461 @@
+import {create} from 'zustand'
+import {beforeLocalWork,presentation} from './timing'
+import type {Data,Settings,Network,View,Module,Point,Message,Config,TipKind,OnlineInput,Industry,Footfall} from './types'
+import {profiles} from './types'
+import {OnlineError,testMap} from './amap'
+import type {HeatScope} from './mapScene'
+
+async function responseError(res:Response){
+  const failure=await res.json().catch(()=>null)
+  const detail=failure?.detail
+  if(typeof detail==='string'&&detail)return new OnlineError(detail,failure.code,failure.field)
+  return new Error(res.status===422?'输入数据有误，请检查后重试':'分析服务暂时不可用，请稍后重试')
+}
+
+// The self-contained judging edition never sends user input to a remote service.
+export const standAlone=Boolean((window as any).__SHUNLU_CASE__)
+const offlineConfig:Config={live:false,web:false,jsKey:'',llm:false,model:'本地规则'}
+function headers(config?:Config){
+  const h=new Headers({'content-type':'application/json'})
+  if(config?.amap?.revision)h.set('X-AMap-Revision',config.amap.revision)
+  return h
+}
+async function readJSON<T>(path:string,init:RequestInit):Promise<T>{
+  const res=await fetch('/api/'+path,init)
+  if(!res.ok)throw await responseError(res)
+  return res.json()
+}
+export async function api<T>(path:string,body?:unknown,signal?:AbortSignal):Promise<T>{
+  signal?.throwIfAborted()
+  if(standAlone){
+    const paintPending=path!=='status'&&useApp.getState().task!=='init'
+    const [{offline}]=await Promise.all([import('./browserApi'),paintPending?beforeLocalWork(signal):undefined])
+    signal?.throwIfAborted()
+    return offline(path,body) as T
+  }
+  return readJSON<T>(path,body===undefined?{signal}:{
+    method:'POST',headers:headers(),body:JSON.stringify(body),signal
+  })
+}
+
+// Keep short-lived requests (route, POI, trip) bound to their original session.
+export async function onlineApi<T>(path:string,body:unknown,signal?:AbortSignal):Promise<T>{
+  const {config,mapEpoch}=useApp.getState()
+  if(standAlone)throw new Error('离线版本仅支持合成演示。')
+  try{
+    const data=await readJSON<T>(path,{method:'POST',headers:headers(config),body:JSON.stringify(body),signal})
+    signal?.throwIfAborted()
+    const state=useApp.getState()
+    if(state.config!==config||state.mapEpoch!==mapEpoch)throw new DOMException('请求已取消','AbortError')
+    if(path==='amap/search'||path==='trip'||path==='route'){
+      const tools=(data as {tools?:string[]}).tools
+      const stamp=checkedAt()
+      ui({checks:{...state.checks,...(path==='amap/search'?{web:stamp,poi:stamp}:{}),
+        ...(path==='route'?{walking:stamp}:{}),...(path==='trip'||tools?.some(t=>t.startsWith('MCP · maps_'))?{mcp:stamp}:{})}})
+    }
+    return data
+  }catch(e){
+    const state=useApp.getState()
+    if(!signal?.aborted&&state.config===config&&state.mapEpoch===mapEpoch&&e instanceof OnlineError&&e.needsConfig)fallback(e)
+    if(e instanceof TypeError||e instanceof SyntaxError)throw new OnlineError(err(e))
+    throw e
+  }
+}
+
+function mapIntent(q:string,data:Data):Partial<State>{
+  const topic:Topic|undefined=/双方案|两套方案|两种策略|方案差异/.test(q)?'delta':
+   /竞品|竞争|同行|对手/.test(q)?'rivals':/配套|周边/.test(q)?'amenities':
+   /未覆盖|缺口|盲区|补点|热力|人流|客流/.test(q)?'heat':/需求流|流向/.test(q)?'flow':/区位|点位价值/.test(q)?'value':undefined
+  if(!topic)return {}
+  const m=q.toUpperCase().match(/(?<![A-Z0-9])[A-T](?![A-Z0-9]|口)/)
+  const point=data.network.candidates.find(p=>p.id===m?.[0]||q.includes(p.name))
+  const site=point&&['rivals','amenities','value','heat'].includes(topic)?{id:point.id,site:point.id}:undefined
+  const heatScope:HeatScope=/未覆盖|缺口|盲区|补点/.test(q)?'gap':/已覆盖/.test(q)?'covered':'all'
+  return {topic,focus:site,heatScope,deltaAgainst:'other',mode:'pan'}
+}
+
+const checkedAt=()=> '已验证 · '+new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})
+type Mode='add'|'box'|'pan'
+type Task='init'|'restore'|'analyze'|'chat'|'simulate'
+type TaskSource='city'|'import'|'add'|'move'|'reset'|'edit'|'slider'
+// One active writer. Keep the locks used by the controls derived from its identity.
+function activity(task?:Task,taskSource?:TaskSource){
+  return {task,taskSource,busy:!!task&&task!=='simulate',pending:task==='simulate'}
+}
+export type Topic='overview'|'heat'|'value'|'rivals'|'flow'|'delta'|'amenities'
+export type Leg={path:[number,number][],seconds:number,meters:number|null,checks:string[]}
+type State={
+  topic:Topic,heatScope?:HeatScope,tally?:Footfall,deltaAgainst?:'baseline'|'other',focus?:{id:string,site?:string,group?:string},preview?:Data,industryChoice?:Industry,
+  switchIndustry:(id:Industry)=>Promise<boolean>,
+  // data is a complete, committed calculation. Only controls read the draft.
+  data?:Data, draft?:Settings, pending:boolean, defaults?:Settings, config?:Config,
+  opening?:Data,mapEpoch:number,checking:boolean,onlineError:string,onlineField?:string,
+  onlineTarget?:Pick<OnlineInput,'city'|'area'|'centerPoiId'>,
+  checks:Partial<Record<'web'|'js'|'poi'|'walking'|'mcp',string>>,
+  connect:(input:OnlineInput,start:boolean)=>Promise<boolean>,clearOnline:()=>Promise<void>,returnDemo:()=>void,
+  mapReady:(epoch:number,error?:OnlineError)=>void,
+  view:View,panel:'chat'|'map'|'result',modal?:Module, mode:Mode,
+  place?:{city:string,area:string},evidence?:{direct?:Leg|null,legs?:Leg[],seconds:number,meters:number,mcpFirstLegSeconds?:number,steps:string[],warnings:string[],tools:string[]},routeError?:string,
+  active?:string,hovered?:string,routeId?:string,temp?:Point,visible?:string[], messages:Message[],
+  task?:Task,taskSource?:TaskSource,tip:string,tipKind:TipKind,tipId:number,progress:string,busy:boolean,failure:string,
+  routeAttempt:number,retryRoute:()=>void,
+  init:()=>Promise<void>,run:(network?:Network,city?:string,area?:string,centerPoiId?:string,industry?:Industry)=>Promise<boolean>,
+  change:(patch:Partial<Settings>,successMessage?:string)=>void,ask:(q:string)=>Promise<boolean>,
+  goto:(view:View)=>void,show:(modal?:Module,active?:string)=>void,traceRoute:(routeId:string,siteId:string)=>void,
+  toast:(s:string,kind?:TipKind)=>void
+}
+let request:AbortController|undefined,timer=0,hide=0,simulationStart=0
+let lastDemo:{data:Data,messages:Message[]}|undefined
+export const compactLayout=window.matchMedia('(max-width:1000px)')
+export function chatVisible({modal,view,panel}:Pick<State,'modal'|'view'|'panel'>,mobile=compactLayout.matches){
+  return !modal&&view==='desk'&&(!mobile||panel==='chat')
+}
+
+// One writer for the current calculation. Abort also invalidates delayed
+// callbacks and offline imports which can't be cancelled at the transport.
+function begin(){
+  clearTimeout(timer)
+  request?.abort()
+  request=new AbortController()
+  return request.signal
+}
+const err=(e:unknown)=>e instanceof DOMException&&e.name==='TimeoutError'?'连接服务超时，请检查网络后重试':
+  e instanceof TypeError?'连接分析服务失败，请检查网络后重试':
+  e instanceof SyntaxError?'分析响应不完整，请重试':e instanceof Error&&e.message?e.message:'请求失败，请重试'
+const clearSelection={
+  modal:undefined,active:undefined,hovered:undefined,routeId:undefined,evidence:undefined,
+  routeError:undefined,place:undefined,mode:'pan',temp:undefined,visible:undefined
+} as const
+
+async function analyze(
+  network:Network|undefined,settings:Settings,city:string|undefined,area:string|undefined,
+  signal:AbortSignal,progress:(stage:string)=>void,centerPoiId?:string,industry?:Industry
+):Promise<Data>{
+  if(standAlone)return api<Data>('analyze',{network,settings},signal)
+  const source=network?.source??'live'
+  const res=await fetch('/api/analyze',{
+    method:'POST',headers:headers(source==='live'?useApp.getState().config:undefined),signal,
+    body:JSON.stringify({network,settings,source,city,area,centerPoiId,industry})
+  })
+  if(!res.ok)throw await responseError(res)
+  const interrupted='分析中断，保留上一次结果'
+  if(!res.body)throw new Error(interrupted)
+  const reader=res.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer='',result:Data|undefined
+  try{
+    while(true){
+      const {done,value}=await reader.read()
+      signal.throwIfAborted()
+      buffer+=value??''
+      const lines=buffer.split('\n')
+      buffer=done?'':lines.pop()!
+      for(const line of lines){
+        if(!line.trim())continue
+        const event=JSON.parse(line)
+        if(event.error)throw new OnlineError(event.error,event.code,event.field)
+        if(event.stage)progress(event.stage)
+        if(event.preview?.network?.source==='live'&&event.preview?.result?.best&&!signal.aborted)ui({preview:event.preview})
+        if(event.data)result=event.data
+      }
+      if(done)break
+    }
+  }finally{
+    void reader.cancel().catch(()=>{})
+    reader.releaseLock()
+  }
+  if(result?.network?.source!==source||!result.settings||!result.result)throw new Error(interrupted)
+  return result
+}
+
+function freshMap(epoch:number){
+  return {mapEpoch:epoch+1,heatScope:undefined,tally:undefined}
+}
+function backToDemo(message='',keepDialog=false){
+  const state=useApp.getState()
+  const snapshot=state.data?.network.source==='demo'?{data:state.data,messages:state.messages.filter(m=>m.a)}:lastDemo
+  begin()
+  clearTimeout(hide)
+  ui({...clearSelection,...snapshot,...activity(),panel:'map',view:'desk',tip:'',progress:'',draft:undefined,
+    checking:false,opening:undefined,topic:"overview",focus:undefined,preview:undefined,industryChoice:undefined,defaults:snapshot?defaultsFor(snapshot.data.network.industry,state.defaults):state.defaults,...freshMap(state.mapEpoch),onlineError:message,onlineField:undefined,
+    ...(keepDialog&&state.modal==='city'?{modal:'city' as const,place:state.place}:{})})
+  if(!snapshot)void state.init()
+}
+
+function fallback(e:OnlineError){
+  const state=useApp.getState()
+  const message=e.message+(state.data?.network.source==='demo'?' 当前仍为合成演示。':' 已返回合成演示。')
+  backToDemo(message,true)
+  ui({checks:{},onlineField:e.field})
+  // An expired or replaced session must be re-read before the next explicit attempt.
+  if(e.code==='config'){
+    const signal=request!.signal
+    void api<Config>('status',undefined,signal).catch(()=>offlineConfig).then(config=>{
+      if(!signal.aborted)ui({config})
+    })
+  }
+}
+
+function verified(current:State['checks'],network:Network){
+  const stamp=checkedAt()
+  const ran=(part:string)=>network.tools.some(name=>name.includes(part))
+  return {...current,
+    ...(ran('Web · ')?{web:stamp}:{}),...(ran('place/around')?{poi:stamp}:{}),
+    ...(ran('v3/distance')?{walking:stamp}:{}),...(ran('MCP · maps_')?{mcp:stamp}:{})}
+}
+
+function defaultsFor(kind:Industry,base?:Settings){
+  return base?{...base,...profiles[kind].finance,days:30,closed:[],exclude:[],rents:{},weights:{},strategy:'coverage' as const,priorities:{coverage:60,amenities:20,competition:20}}:base
+}
+export const useApp=create<State>((set,get)=>({
+  topic:'overview',view:'desk',panel:'map',mode:'pan',messages:[],tip:'',tipId:0,tipKind:'info',
+  checking:false,onlineError:'',checks:{},mapEpoch:0,
+  progress:'',...activity(),failure:'',routeAttempt:0,
+  async init(){
+    const {data:previous,messages}=get()
+    if(get().task==='init'||get().task==='restore')return
+    const signal=begin()
+    const restore=previous?presentation(600,signal):undefined
+    clearTimeout(hide)
+    set({...clearSelection,...activity(previous?'restore':'init'),draft:undefined,tip:'',failure:'',checking:false,opening:undefined,
+      progress:previous?'正在恢复杭州示例':'',messages:messages.filter(m=>m.a)})
+    try{
+      const [data,config]=await Promise.all([api<Data>('demo',undefined,signal),
+        api<Config>('status',undefined,standAlone?signal:AbortSignal.any([signal,AbortSignal.timeout(4000)])).catch(()=>undefined)])
+      if(restore)await restore()
+      if(signal.aborted)return
+      lastDemo={data,messages:[]}
+      set({...clearSelection,data,config:config??offlineConfig,defaults:data.settings,preview:undefined,topic:'overview',focus:undefined,industryChoice:undefined,progress:'',...activity(),
+        onlineError:config?'':'未能读取在线配置。已加载合成演示，可在演示模式中重新配置。',
+        checks:config?.amap?.revision===get().config?.amap?.revision?get().checks:{},
+        ...freshMap(get().mapEpoch),onlineTarget:undefined,
+        messages:[],panel:'map',view:'desk'})
+      if(previous)get().toast('已恢复杭州通勤示例','success')
+    }catch(e){
+      if(signal.aborted)return
+      const message=err(e)
+      set({progress:'',...activity(),failure:previous?'':message})
+      if(previous)get().toast('未能恢复示例，已保留原方案。'+message,'error')
+    }
+  },
+  async switchIndustry(industry){
+    const {data,busy,pending,checking}=get()
+    if(!data||busy||pending||checking||data.network.industry===industry)return false
+    const {network,settings}=data
+    if(network.source==='live'){
+      set({industryChoice:industry})
+      get().show('city')
+      return true
+    }
+    const signal=begin()
+    set({...clearSelection,...activity('restore'),progress:'正在切换'+profiles[industry].name+'场景'})
+    try{
+      const next=await api<Data>('demo?industry='+industry,undefined,signal)
+      const defaults=next.settings
+      next.settings={...defaults,budget:settings.budget,count:settings.count,strategy:settings.strategy}
+      next.result=await api<Data['result']>('simulate',{network:next.network,settings:next.settings},signal)
+      signal.throwIfAborted()
+      lastDemo={data:next,messages:[]}
+      set({...clearSelection,...activity(),data:next,defaults,messages:[],progress:'',focus:undefined,topic:'overview',view:'desk',panel:'map',...freshMap(get().mapEpoch)})
+      return true
+    }catch(e){
+      if(!signal.aborted){set({...activity(),progress:''});get().toast(err(e),'error')}
+      return false
+    }
+  },
+  returnDemo(){backToDemo()},
+  async clearOnline(){
+    if(standAlone||get().checking||get().busy||get().pending)return
+    const signal=begin()
+    set({checking:true,onlineError:''})
+    try{
+      const config=await readJSON<Config>('amap/config',{method:'DELETE',headers:headers(get().config),signal})
+      if(signal.aborted)return
+      set({config,checks:{},onlineTarget:undefined})
+      backToDemo('',true)
+      get().toast(config.live?'会话配置已清除，可使用服务端默认配置':'会话配置已清除','success')
+    }catch(e){
+      if(!signal.aborted){
+        if(e instanceof OnlineError&&e.needsConfig)fallback(e)
+        else set({checking:false,onlineError:err(e)})
+      }
+    }
+  },
+  async connect(input,start){
+    if(standAlone||get().checking||get().busy||get().pending)return false
+    const {city,area,centerPoiId,options,webKey,jsKey,securityCode}=input
+    const oldKey=get().config?.jsKey
+    const signal=begin()
+    set({checking:true,onlineError:'',onlineField:undefined,tip:''})
+    try{
+      let config=get().config
+      if(webKey||jsKey||securityCode||!config?.live||!config.amap||
+          Object.entries(options).some(([k,v])=>config?.amap?.options[k as keyof typeof options]!==v)){
+        config=await readJSON<Config>('amap/config',{method:'POST',headers:headers(config),
+          body:JSON.stringify({webKey,jsKey,securityCode,options}),signal})
+        signal.throwIfAborted()
+        set({config,checks:{}})
+      }
+      if(!config.live||!config.jsKey)throw new OnlineError('请补全高德 Web 服务 Key、JS API Key 和安全密钥。','config')
+      if(start){
+        set({checking:false})
+        return get().run(undefined,city,area,centerPoiId,input.industry)
+      }
+      await onlineApi('amap/test',{city,area},signal)
+      signal.throwIfAborted()
+      set({checks:{...get().checks,web:checkedAt(),poi:checkedAt()}})
+      await testMap(config.jsKey,signal)
+      signal.throwIfAborted()
+      set({checking:false,checks:{...get().checks,js:checkedAt()},
+        ...(get().data?.network.source==='live'&&oldKey!==config.jsKey?freshMap(get().mapEpoch):{})})
+      get().toast('Web 服务、地点搜索和 JS 地图已通过核验','success')
+      return true
+    }catch(e){
+      if(!signal.aborted){
+        if(e instanceof OnlineError&&(e.needsConfig||e.code==='map'))fallback(e)
+        else set({checking:false,onlineError:err(e)})
+      }
+      return false
+    }
+  },
+  mapReady(epoch,error){
+    const state=get()
+    if(state.mapEpoch!==epoch||state.task==='restore')return
+    if(error){fallback(error);return}
+    const opened=state.opening
+    const checks={...state.checks,js:checkedAt()}
+    if(!opened){set({checks});return}
+    set({...clearSelection,data:opened,opening:undefined,topic:"overview",preview:undefined,focus:undefined,industryChoice:undefined,defaults:defaultsFor(opened.network.industry,state.defaults),messages:[],progress:'',...activity(),
+      onlineError:'',checks:verified(checks,opened.network)})
+    const mcpWarning=opened.network.warnings.find(item=>item.includes('MCP')&&item.includes('改用'))
+    if(mcpWarning)get().toast('已进入在线演示。'+mcpWarning,'warning')
+    else get().toast('已切换到在线演示，地图与步行数据已更新','success')
+  },
+  toast(tip,tipKind='info'){
+    clearTimeout(hide)
+    const tipId=get().tipId+1
+    set({tip,tipKind,tipId})
+    hide=window.setTimeout(()=>{if(get().tipId===tipId)set({tip:''})},4200)
+  },
+  goto(view){
+    if(get().opening)return
+    set({...clearSelection,view,panel:'map',tip:''})
+  },
+  show(modal,active){
+    const {temp,visible}=get()
+    if(get().checking){
+      begin()
+      set({checking:false})
+    }
+    set({...clearSelection,modal,active,tip:'',industryChoice:modal==='city'?get().industryChoice:undefined,temp:modal==='add'?temp:undefined,
+      visible:modal==='comparison'||modal==='site'?visible:undefined})
+  },
+  traceRoute(routeId,active){set({...clearSelection,view:'desk',panel:'map',routeId,active,modal:'route',tip:'',routeAttempt:get().routeAttempt+1})},
+  retryRoute(){
+    const {modal,routeError,routeAttempt}=get()
+    if(modal==='route'&&routeError)set({routeError:undefined,evidence:undefined,routeAttempt:routeAttempt+1,tip:''})
+  },
+  async run(network,city,area,centerPoiId,industry){
+    const {data,busy,pending}=get()
+    if(!data||busy||pending)return false
+    const live=!network||network.source==='live'
+    if(live&&(!get().config?.live||standAlone)){
+      fallback(new OnlineError('请先完成高德在线配置。','config'))
+      return false
+    }
+    if(live&&data.network.source==='demo')lastDemo={data,messages:get().messages}
+    const signal=begin()
+    const kind=network?.industry??industry??data.network.industry
+    const settings=network?data.settings:{...data.settings,...(kind!==data.network.industry?{...profiles[kind].finance,days:30}:{}),closed:[],exclude:[],rents:{},weights:{}}
+    const source=!network?'city':network.stores!==data.network.stores?'import':
+      network.candidates.length>data.network.candidates.length?'add':'move'
+    const reveal=presentation(source==='city'?1200:650,signal)
+    const progress={city:'正在准备商圈分析',import:'正在导入门店并重算',add:'正在计算新候选点的覆盖范围',move:'正在更新点位和步行路径'}[source]
+    set({...clearSelection,...activity('analyze',source),preview:undefined,progress,panel:'map',tip:'',
+      ...(live?{view:'desk',onlineError:''}:{}),
+      ...(!network&&city&&area?{onlineTarget:{city,area,centerPoiId}}:{})})
+    try{
+      const next=await analyze(network,settings,city,area,signal,progress=>{
+        if(!signal.aborted)set({progress})
+      },centerPoiId,kind)
+      await reveal()
+      if(signal.aborted)return false
+      if(live&&!network){
+        // Stage the network for the map only. Results, report and mode stay on the
+        // previous committed calculation until the SDK and proxy both respond.
+        set({...clearSelection,opening:next,...freshMap(get().mapEpoch),view:'desk',panel:'map',progress:'正在核验高德地图与 JS 授权'})
+        return true
+      }
+      set({...clearSelection,data:next,messages:[],focus:undefined,progress:'',...activity(),
+        ...(live?{checks:verified(get().checks,next.network)}:{})})
+      get().toast('已重新计算步行路径和开店组合','success')
+      return true
+    }catch(e){
+      if(!signal.aborted){
+        if(live&&e instanceof OnlineError&&e.needsConfig)fallback(e)
+        else if(live)set({preview:undefined,progress:'',...activity(),onlineError:err(e)+(data.network.source==='live'?' 在线结果未刷新，已保留上次方案。':' 当前仍为合成演示。')})
+        else{
+          set({progress:'',...activity()})
+          get().toast(err(e),'error')
+        }
+      }
+      return false
+    }
+  },
+  change(patch,successMessage){
+    const {data,draft,busy,defaults,taskSource}=get()
+    if(!data||busy)return
+    const settings={...(draft??data.settings),...patch}
+    const signal=begin()
+    const source=patch===defaults?'reset':successMessage?'edit':'slider'
+    // Rapid slider events share a single visible loading interval. The 62 ms
+    // input debounce is already part of that interval.
+    if(!draft||source!=='slider'||taskSource!=='slider')simulationStart=performance.now()
+    const reveal=presentation(source==='reset'?600:400,signal,simulationStart)
+    set({draft:settings,...activity('simulate',source),tip:''})
+    timer=window.setTimeout(async()=>{
+      try{
+        const result=await api<Data['result']>('simulate',{network:data.network,settings},signal)
+        await reveal()
+        if(signal.aborted)return
+        set({data:{...data,settings,result},draft:undefined,...activity()})
+        if(successMessage)get().toast(successMessage,'success')
+      }catch(e){
+        if(signal.aborted)return
+        set({draft:undefined,...activity()})
+        get().toast('复算失败，已恢复上次参数。'+err(e),'error')
+      }
+    },62)
+  },
+  async ask(q){
+    const {data,busy,pending,messages}=get()
+    q=q.trim()
+    if(!q||!data||busy||pending)return false
+    const profile=q.match(/(?:切换|改成|换成|改为|换到|想开|切到)(?:到|为)?\s*(咖啡|茶饮|奶茶|便利店)/)
+    if(profile){
+      const id:Industry=profile[1]==='便利店'?'convenience':profile[1]==='咖啡'?'coffee':'tea'
+      if(id!==data.network.industry)return get().switchIndustry(id)
+    }
+    const signal=begin()
+    const reveal=presentation(900,signal)
+    set({...activity('chat'),tip:'',messages:[...messages,{q,a:''}]})
+    try{
+      const resp=await api<{text:string,result:Data['result'],settings:Settings,search?:State['place']}>(
+        'chat',{network:data.network,settings:data.settings,text:q},signal)
+      await reveal()
+      if(signal.aborted)return false
+      set({data:{...data,settings:resp.settings,result:resp.result},...activity(),
+        messages:[...messages,{q,a:resp.text}],
+        ...mapIntent(q,data),...(resp.search?{...clearSelection,place:resp.search,modal:'city' as const}:{})})
+      if(!resp.search&&!chatVisible(get()))get().toast('助手已回复，可在选址助手中查看','success')
+      return true
+    }catch(e){
+      if(!signal.aborted){
+        set({...activity(),messages:[...messages,{q,a:err(e),error:true}]})
+        if(!chatVisible(get()))get().toast('助手未能完成请求，可在对话中重新发送','error')
+      }
+      return false
+    }
+  }
+}))
+export const ui=useApp.setState
+

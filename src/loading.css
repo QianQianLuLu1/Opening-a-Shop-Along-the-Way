@@ -1,0 +1,78 @@
+/* Skeletons mirror the workspace columns. Keep geometry stable while data arrives. */
+.view-skeleton,.view-failure{
+  height:100%;overflow:hidden;background:#f4f7f6;color:#31564b
+}
+.desk-controls,.desk-status,.view-skeleton [role=status]{
+  display:flex;align-items:center;gap:10px
+}
+.desk-skeleton{
+  grid-column:1/-1;flex:1;height:100%;min-height:0;display:grid;
+  grid-template-columns:clamp(302px,23.3vw,380px) minmax(0,1fr) clamp(316px,24.5vw,404px)
+}
+.desk-side,.desk-center{display:flex;flex-direction:column;overflow:hidden}
+.desk-side{padding:24px 22px;gap:32px}
+.desk-skeleton i,.skeleton-lines i,.ghost-chart i{
+  background:#e9f0ed;display:block;height:12px;border-radius:5px;flex-shrink:0
+}
+.desk-side>i{height:118px;border-radius:12px;background:#eaf3ef}
+.desk-side>i:first-child{height:19px;width:37%}
+.desk-side:first-child>i:last-child{margin-top:auto}
+.desk-center{border-inline:1px solid var(--line)}
+.desk-controls{gap:22px;padding:22px;height:132px}
+.desk-controls i{flex:1;height:30px}
+.desk-map,.view-failure{display:grid;place-items:center;overflow:auto}
+.desk-map{
+  flex:1;position:relative;isolation:isolate;overflow:hidden;
+  background:radial-gradient(ellipse,#f7fcfa,#e9f2ee)
+}
+.desk-map:before{
+  content:"";position:absolute;inset:0;z-index:-1;
+  background:repeating-linear-gradient(56deg,transparent 0 95px,#fff 96px 100px),
+    repeating-linear-gradient(-34deg,transparent 0 75px,#fff 76px 80px);
+  mask-image:radial-gradient(ellipse,transparent 22%,#0009 90%)
+}
+.load-failure{display:flex;flex-direction:column;align-items:center;gap:14px}
+.desk-status{font-weight:500;margin-top:16px}
+.desk-status svg,.view-skeleton svg{color:var(--green)}
+.load-failure{width:min(380px,90%);text-align:center;line-height:1.6;overflow-wrap:anywhere}
+.load-failure>svg{color:#ac452f}
+.load-failure strong{font-size:18px}
+.load-failure .primary{min-width:108px}
+.view-skeleton{padding:36px max(24px,(100% - 1180px)/2)}
+.view-skeleton>div:last-child{margin-top:32px;display:grid;grid-template-columns:1.55fr 1fr;gap:18px}
+.view-skeleton .skeleton-lines,.ghost-chart{background:white;padding:26px;border-radius:14px;min-height:270px}
+.ghost-chart{display:flex;flex-direction:column;justify-content:space-around;gap:16px}
+.ghost-chart i{height:17px;width:87%;background:#d6e9e1}
+.ghost-chart i:nth-child(2){width:65%}
+.ghost-chart i:nth-child(3){width:72%}
+.ghost-chart i:last-child{width:96%}
+.view-skeleton.for-lab .skeleton-lines:last-child{grid-column:1 / -1}
+.view-skeleton.for-report .skeleton-lines:first-child{grid-row:span 2}
+.skeleton-lines{display:flex;flex-direction:column;gap:17px}
+.skeleton-lines i:first-child{width:56%;height:18px}
+.skeleton-lines i:nth-child(3n){width:85%}
+.skeleton-lines i:last-child{width:68%}
+.results-skeleton{margin-top:20px}
+.results-skeleton [role=status]{display:flex;align-items:center;gap:7px;color:var(--green);font-size:13px;font-weight:550}
+.results-skeleton .skeleton-lines{margin-top:14px;gap:12px;border-radius:12px;border:1px solid #e3ede9;padding:16px}
+.ghost-stats{display:flex;gap:22px}
+.ghost-stats .skeleton-lines{border:none;flex:1;padding:4px 0}
+.ghost-stats .skeleton-lines i:last-child{height:26px;width:80%}
+.desk-side,.desk-controls{animation:soft-breathe .8s ease-in-out infinite alternate}
+.skeleton-lines i,.ghost-chart i,.desk-skeleton i{position:relative;overflow:hidden}
+.skeleton-lines i::after,.ghost-chart i::after,.desk-skeleton i::after{
+  content:"";position:absolute;inset:0;transform:translateX(-100%);
+  background:linear-gradient(100deg,transparent 12%,#ffffffd9 48%,transparent 82%);
+  animation:skeleton-light 1.05s ease-in-out infinite
+}
+.view-skeleton i::after,.results-skeleton i::after,.desk-skeleton i::after{
+  animation-duration:.58s;animation-delay:-.12s
+}
+@keyframes skeleton-light{to{transform:translateX(100%)}}
+@keyframes soft-breathe{from{opacity:.58}to{opacity:1}}
+@media(max-width:1150px){.desk-skeleton{grid-template-columns:275px minmax(0,1fr) 282px}}
+@media(max-width:1000px){.desk-side{display:none}.desk-skeleton{grid-template-columns:1fr}}
+@media(max-width:850px){
+  .view-skeleton{padding:26px 14px}
+  .view-skeleton>div:last-child{grid-template-columns:1fr}
+}

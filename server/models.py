@@ -1,0 +1,131 @@
+"""Public request models. All walking times are directional and expressed in seconds."""
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+def _currency(x: float) -> float:
+    return float(Decimal(str(x)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+
+
+class _FiniteModel(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
+
+class OnlineOptions(_FiniteModel):
+    """Sampling and request limits for a single online configuration."""
+    model_config = ConfigDict(extra="forbid", strict=True)
+    radius: int = Field(default=1500, ge=500, le=2500)
+    exits: int = Field(default=4, ge=1, le=12)
+    offices: int = Field(default=12, ge=1, le=25)
+    candidates: int = Field(default=8, ge=1, le=20)
+    competitors: int = Field(default=25, ge=1, le=25)
+    rent: float = Field(default=25000, ge=0, le=1e9)
+    qps: int = Field(default=3, ge=1, le=30)
+    maxRequests: int = Field(default=60, ge=1, le=200)
+
+    @field_validator("rent")
+    @classmethod
+    def rent_to_fen(cls, value):
+        return _currency(value)
+
+
+POI_ID_PATTERN = r"^[A-Za-z0-9_-]{1,128}$"
+Industry = Literal["coffee", "tea", "convenience"]
+
+
+class Point(_FiniteModel):
+    id: str = Field(min_length=1, max_length=128)
+    name: str = Field(min_length=1, max_length=180)
+    lng: float = Field(ge=-180, le=180)
+    lat: float = Field(ge=-90, le=90)
+    rent: float = Field(default=0, ge=0, le=1e9)
+    # The synthetic case and user-placed pins have no provider identity.
+    poiId: str | None = Field(default=None, pattern=POI_ID_PATTERN, exclude_if=lambda v: v is None)
+    address: str | None = Field(default=None, max_length=500, exclude_if=lambda v: v is None)
+    category: str | None = Field(default=None, max_length=180, exclude_if=lambda v: v is None)
+    group: str | None = Field(default=None, max_length=32, exclude_if=lambda v: v is None)
+    brand: str | None = Field(default=None, max_length=80, exclude_if=lambda v: v is None)
+    rating: float | None = Field(default=None, ge=0, le=5, exclude_if=lambda v: v is None)
+    hours: str | None = Field(default=None, max_length=160, exclude_if=lambda v: v is None)
+    observed: bool = Field(default=False, exclude_if=lambda v: not v)
+    # Candidate queries that returned this POI. Dropping one origin must not
+    # remove a shared result still supported by a different, unchanged query.
+    sampledBy: list[str] = Field(default_factory=list, max_length=20, exclude_if=lambda v: not v)
+
+    @field_validator('rent')
+    @classmethod
+    def rent_to_fen(cls, value):
+        return _currency(value)
+
+
+class Network(_FiniteModel):
+    industry: Industry = "coffee"
+    center: tuple[float, float] | None = None
+    centerPoiId: str | None = Field(default=None, pattern=POI_ID_PATTERN)
+    amenities: list[Point] = Field(default_factory=list, max_length=1000)
+    # Successfully sampled categories by site. An empty result is distinct from a failed query.
+    sampled: dict[str, list[str]] = Field(default_factory=dict)
+    clipped: dict[str, list[str]] = Field(default_factory=dict, exclude_if=lambda v: not v)
+    measured: dict[str, str] = Field(default_factory=dict)
+    calls: int = Field(default=0, ge=0, le=200)
+    city: str = Field(min_length=1, max_length=80)
+    area: str = Field(min_length=1, max_length=160)
+    source: Literal['demo', 'live']
+    exits: list[Point] = Field(max_length=12)
+    offices: list[Point] = Field(max_length=40)
+    stores: list[Point] = Field(max_length=40)
+    candidates: list[Point] = Field(max_length=20)
+    competitors: list[Point] = Field(default_factory=list, max_length=600)
+    times: dict[str, dict[str, float | None]] = Field(default_factory=dict)
+    warnings: list[str] = Field(default_factory=list)
+    tools: list[str] = Field(default_factory=list)
+
+    @model_validator(mode='after')
+    def check_network(self):
+        ids = [p.id for p in self.exits + self.offices + self.stores + self.candidates + self.amenities + self.competitors]
+        if len(ids) != len(set(ids)):
+            raise ValueError("站口、楼宇、门店和候选点的标识须彼此不同")
+        if any(t is not None and not 0 <= t <= 86400 for row in self.times.values() for t in row.values()):
+            raise ValueError("步行用时需为有效秒数，未知用 null")
+        return self
+
+
+class Priorities(_FiniteModel):
+    coverage: int = Field(default=60, ge=0, le=100)
+    amenities: int = Field(default=20, ge=0, le=100)
+    competition: int = Field(default=20, ge=0, le=100)
+
+
+class Settings(_FiniteModel):
+    priorities: Priorities = Field(default_factory=Priorities)
+    strategy: Literal["coverage", "balanced"] = "coverage"
+    budget: float = Field(default=60000, ge=0, le=1e9)
+    count: int = Field(default=2, ge=0, le=4)
+    limit: int = Field(default=180, ge=0, le=3600)
+    closed: list[str] = Field(default_factory=list)
+    exclude: list[str] = Field(default_factory=list)
+    rents: dict[str, float] = Field(default_factory=dict)
+    weights: dict[str, float] = Field(default_factory=dict)
+    price: float = Field(default=22, ge=0, le=1e6)
+    variable: float = Field(default=8, ge=0, le=1e6)
+    fixed: float = Field(default=24000, ge=0, le=1e9)
+    days: int = Field(default=30, ge=1, le=31)
+    orders: int = Field(default=150, ge=0, le=1e6)
+
+    @field_validator('budget', 'price', 'variable', 'fixed')
+    @classmethod
+    def amount_to_fen(cls, value):
+        return _currency(value)
+
+    @model_validator(mode='after')
+    def check_assumptions(self):
+        if not sum(self.priorities.model_dump().values()):
+            raise ValueError("至少设置一项大于零的评价权重")
+        if any(not 0 <= v <= 1e9 for v in self.rents.values()):
+            raise ValueError("月租金须为非负数")
+        self.rents = {key: _currency(value) for key, value in self.rents.items()}
+        if any(not 0 <= v <= 1000 for v in self.weights.values()):
+            raise ValueError("出口样本权重须在 0 至 1000 之间")
+        return self

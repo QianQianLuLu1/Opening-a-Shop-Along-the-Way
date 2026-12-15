@@ -1,0 +1,615 @@
+import {useEffect,useRef,useState,useLayoutEffect,useMemo} from 'react'
+import type {CSSProperties,PointerEvent as PE} from 'react'
+import {Plus,Minus,LocateFixed,MapPinPlus,ChevronDown,Layers,Coffee,Building2,MapPin,Scan,X,Check,Navigation,Search,TrainFront,Building,Compass,Satellite,MapPinned,CupSoda,Store} from 'lucide-react'
+import {useApp,ui,onlineApi,type Leg,type Topic} from './store'
+import {openMap,OnlineError,type MapViewport,type AMapSession} from './amap'
+import {buildScene,coord,pointAt,type Coordinate,type HeatScope} from './mapScene'
+import {nativeScene,type NativeScene,type Track,type OverlayStatus} from './amapLayers'
+import {SceneDrawing,SceneLegend,TopicBar} from './SceneUI'
+import {Explorer} from './Explorer'
+import {allPoints,Point,currentPlan,profiles,showRivals} from './types'
+import {background,geo,walk,walkingBoundary,xy} from './streets'
+import {isReduced,play,springEase,useReducedMotion} from './motion'
+import {useExit} from './MotionUI'
+import {Spinner,useActivity} from './Feedback'
+import {presentation} from './timing'
+import './mapMotion.css'
+
+type Pair=[number,number]
+type Box=[number,number,number,number]
+type Gesture={origin:Pair,offset:Pair,x:number,y:number,id?:string,pointer:number,target:HTMLElement,moved:boolean}
+type Preview={id:string,at:Pair,waiting?:Point,invalid?:boolean}
+type RouteEvidence={path:Pair[],legs?:Leg[],direct?:Leg|null,seconds:number,meters:number,steps:string[],tools:string[],warnings:string[],mcpFirstLegSeconds?:number}
+const groupTitles={candidates:'候选点位',stores:'已有门店',exits:'地铁出口',offices:'办公楼宇',competitors:'竞品门店',amenities:'周边配套',reach:'步行范围',flow:'新增路线'}
+type Group=keyof typeof groupTitles
+const groups=['offices','amenities','competitors','exits','stores','candidates'] as const
+const home={scale:1,x:0,y:0}
+const locationKey=(p:Point)=>[p.id,p.lng,p.lat].join('/')
+const frame=(a:Pair,b:Pair):Box=>[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.abs(a[0]-b[0]),Math.abs(a[1]-b[1])]
+const inside=([x,y]:Pair,[a,b,w,h]:Box)=>x>=a&&y>=b&&x<=a+w&&y<=b+h
+
+// Keep removed geometry for the exit only. A rapid toggle reuses the node,
+// so there are never two live markers for one site.
+function useDissolve<T extends {key:string}>(items:T[]){
+ const previous=useRef(items)
+ const reduced=useReducedMotion()
+ const [exiting,setExiting]=useState<T[]>([])
+ useLayoutEffect(()=>{
+   const keys=new Set(items.map(item=>item.key))
+   const removed=previous.current.filter(item=>!keys.has(item.key))
+   previous.current=items
+   if(!removed.length||reduced){setExiting(old=>old.length?[]:old);return}
+   setExiting(removed)
+   const timer=window.setTimeout(()=>setExiting([]),185)
+   return ()=>clearTimeout(timer)
+ },[items,reduced])
+ return [...items.map(item=>({...item,leaving:false})),...exiting
+   .filter(old=>!items.some(item=>item.key===old.key)).map(item=>({...item,leaving:true}))]
+}
+
+// All map layers read the same camera. A new gesture interrupts at the
+// rendered position; rapid button/wheel events accumulate the intended zoom.
+function useCamera(){
+ const [camera,setCamera]=useState(home)
+ const destination=useRef(home),animation=useRef(0)
+ const reduced=useReducedMotion()
+ const stop=()=>{
+   cancelAnimationFrame(animation.current)
+   animation.current=0
+   destination.current=camera
+ }
+ function moveTo(next:typeof home,ms=0){
+   stop()
+   destination.current=next
+   if(!ms||isReduced()){setCamera(next);return}
+   const from=camera,start=performance.now()
+   function tick(now:number){
+     const t=Math.min(1,Math.max(0,(now-start)/ms))
+     const blend=t===1?1:ms>250?springEase(t):1-(1-t)**3
+     const lerp=(a:number,b:number)=>a+(b-a)*blend
+     setCamera(t===1?next:{scale:lerp(from.scale,next.scale),x:lerp(from.x,next.x),y:lerp(from.y,next.y)})
+     animation.current=t<1?requestAnimationFrame(tick):0
+   }
+   animation.current=requestAnimationFrame(tick)
+ }
+ useLayoutEffect(()=>{
+   if(reduced&&animation.current){cancelAnimationFrame(animation.current);animation.current=0;setCamera(destination.current)}
+ },[reduced])
+ useLayoutEffect(()=>()=>cancelAnimationFrame(animation.current),[])
+ return {camera,stop,moveTo,destination}
+}
+
+function RouteLine({points,via}:{points:Pair[],via:Pair}){
+ // The Web service returns one joined path. Split at the nearest actual
+ // vertex to the shop without adding any invented road coordinates.
+ let cut=0,min=Infinity
+ points.forEach(([x,y],i)=>{
+   const d=Math.hypot(x-via[0],y-via[1])
+   if(d<min){min=d;cut=i}
+ })
+ const legs=cut>0&&cut<points.length-1?[points.slice(0,cut+1),points.slice(cut)]:[points]
+ return <g className="route-line">{legs.map((leg,i)=>
+   <g key={i} style={{'--line-delay':i*350+'ms','--line-time':700/legs.length+'ms'} as CSSProperties}>
+    <polyline points={leg.join(' ')} pathLength="1" stroke="white" strokeWidth="8"/>
+    <polyline points={leg.join(' ')} pathLength="1" stroke="#2068ee" strokeWidth="4.5"/>
+   </g>
+ )}</g>
+}
+
+export default function MapView(){
+ const {data,opening,mapEpoch,config,active,modal,mode,routeId,routeAttempt,show,run,toast,visible,pending,busy,task,taskSource,hovered,temp,panel,focus,view,topic,deltaAgainst='baseline'}=useApp()
+ const bundle=(opening??data)!,{network:n,settings:s,result:r}=bundle
+ const demo=n.source==='demo',selected=currentPlan(bundle).ids,profile=profiles[n.industry]
+ const Shop=n.industry==='coffee'?Coffee:n.industry==='tea'?CupSoda:Store
+ const tally=useApp(s=>s.tally)
+ const scope=useApp(s=>s.heatScope)??'all'
+ const setScope=(heatScope:HeatScope)=>ui({heatScope})
+ const scene=useMemo(()=>buildScene(bundle,topic,scope,deltaAgainst,focus,tally),[bundle,topic,scope,deltaAgainst,focus,tally])
+ const [exploring,setExploring]=useState(false)
+ const [session,setSession]=useState<AMapSession>()
+ const [relief,setRelief]=useState(true)
+ const [satellite,setSatellite]=useState(false),[flat,setFlat]=useState(false)
+ const [native,setNative]=useState<OverlayStatus>({route:false,circle:false,loca:false})
+ const [locaState,setLocaState]=useState<'pending'|'available'|'fallback'>('pending')
+ const managerRef=useRef<NativeScene>()
+ const areaMode=topic==='amenities'||topic==='rivals'
+ const reduced=useReducedMotion()
+ const venue=[n.source,n.city,n.area].join('|')
+ const canvas=useRef<HTMLCanvasElement>(null),box=useRef<HTMLDivElement>(null),host=useRef<HTMLDivElement>(null)
+ const [size,setSize]=useState([800,720]),[w,h]=size
+ const {camera,stop,moveTo,destination}=useCamera()
+ const [layers,setLayers]=useState<Record<Group,boolean>>({candidates:true,stores:true,exits:true,offices:true,competitors:false,amenities:false,reach:true,flow:false})
+ const [menu,setMenu]=useState(false),[dragged,setDragged]=useState<Preview>(),[rect,setRect]=useState<Box>()
+ const [cursor,setCursor]=useState<Pair>()
+ const menuButton=useRef<HTMLButtonElement>(null),menuPanel=useRef<HTMLDivElement>(null)
+ const layerMenu=useExit(menu?true:undefined),hint=useExit(mode==='pan'?undefined:mode)
+ const map=useRef<any>()
+ const [,paint]=useState(0)
+ const viewport=useRef<MapViewport>()
+ const [loaded,setLoaded]=useState(false)
+ const ready=demo||loaded
+ const mapNotice=useExit(ready?undefined:'正在加载高德地图')
+ useActivity(!ready)
+ const updating=task==='analyze'||task==='restore'||task==='simulate'||task==='chat'
+ const scan=useExit(updating?taskSource??task:!ready?'basemap':undefined,160)
+ // Starting analysis closes the editor and clears temp. Keep only its visual
+ // anchor until the committed network supplies the actual new marker.
+ const [addition,setAddition]=useState<Point>()
+ const adding=task==='analyze'&&taskSource==='add'
+ useLayoutEffect(()=>{if(!adding)setAddition(temp)},[adding,temp])
+ const drag=useRef<Gesture>(),rollback=useRef<Animation>()
+ const revision=useRef(0)
+ // Keep the northernmost labels below the floating toolbar, even at 320px.
+ const baseScale=Math.min(w/880,h/800), k=baseScale*camera.scale
+ const padding=Math.max(14,Math.min(48,(w<=460?151:180)-h/2+232*baseScale))
+ const dx=w/2-486*k+camera.x,dy=h/2-418*k+padding+camera.y
+ const points=useMemo(()=>allPoints(n),[n])
+ const sub=points.find(p=>p.id===active)
+ const route=r.routes.find(p=>p.id===routeId)
+ const tripKey=route&&sub?[venue,route.id,locationKey(sub),routeAttempt].join('|'):''
+ const [track,setTrack]=useState<Track>()
+ const routeTrack=modal==='route'&&track?.key===tripKey?track:undefined
+ useLayoutEffect(()=>{
+  const ob=new ResizeObserver(([e])=>{
+   const {width,height}=e.contentRect
+   if(width&&height)setSize([width,height])
+  })
+  ob.observe(box.current!);return ()=>ob.disconnect()
+ },[])
+ useLayoutEffect(()=>{
+   moveTo(home);setDragged(undefined);setMenu(false)
+   return ()=>{revision.current++;rollback.current?.cancel()}
+ },[venue])
+ useLayoutEffect(()=>{if(demo&&canvas.current)background(canvas.current,w,h,k,dx,dy,relief)},[demo,w,h,k,dx,dy,relief])
+ function screen(p:Coordinate):Pair{
+   if(demo){const [x,y]=xy(p);return [dx+k*x,dy+k*y]}
+   const a=viewport.current?.project(p)
+   return a?[a.x,a.y]:[-500,-500]
+ }
+ const projection=useRef(screen)
+ useLayoutEffect(()=>{projection.current=screen})
+ function toGeo(x:number,y:number){
+  if(demo)return geo((x-dx)/k,(y-dy)/k)
+  const {lng,lat}=viewport.current!.unproject(x,y);return {lng,lat}
+ }
+ function fit(initial=false){
+  rollback.current?.cancel()
+  if(!initial)ui({focus:undefined})
+  if(demo){moveTo(home,340);return}
+  viewport.current?.fit([...n.exits,...n.offices,...n.candidates,...n.stores],initial||isReduced())
+ }
+ useLayoutEffect(()=>{
+  if(demo)return
+  const controller=new AbortController()
+  const {signal}=controller
+  let raf=0
+  const update=()=>{
+    if(signal.aborted||raf)return
+    raf=requestAnimationFrame(()=>{raf=0;if(!signal.aborted)paint(v=>v+1)})
+  }
+  const point=n.center?pointAt(n.center):points[0]
+  const key=config?.jsKey??''
+  if(!point||!key){
+    useApp.getState().mapReady(mapEpoch,new OnlineError('在线地图缺少点位或 JS API Key。','config'))
+    return
+  }
+  const events=['mapmove','zoomchange','resize','rotatechange','pitchchange','viewchange','moveend']
+  openMap(host.current!,key,[point.lng,point.lat],signal,!isReduced()).then(instance=>{
+    if(signal.aborted)return
+    const {map:inst,view}=instance
+    map.current=inst
+    viewport.current=view
+    events.forEach(event=>inst.on(event,update))
+    const manager=nativeScene(instance)
+    managerRef.current=manager
+    setSession(instance);setFlat(!instance.three)
+    fit(true);setLoaded(true);update()
+    useApp.getState().mapReady(mapEpoch)
+    manager.load().then(()=>{
+      if(!signal.aborted)setLocaState('available')
+    }).catch(()=>{
+      if(!signal.aborted){
+        setLocaState('fallback')
+        toast('Loca 暂不可用，已切换为简化图层，仍可复核高德步行路线。','warning')
+      }
+    })
+  }).catch(error=>{
+    if(!signal.aborted)useApp.getState().mapReady(mapEpoch,error instanceof OnlineError?error:
+      new OnlineError('高德地图初始化失败，请重新核对地图配置。','map'))
+  })
+  return ()=>{
+    cancelAnimationFrame(raf)
+    events.forEach(event=>map.current?.off?.(event,update))
+    try{managerRef.current?.dispose()}finally{
+      managerRef.current=undefined
+      controller.abort()
+      map.current=undefined;viewport.current=undefined
+    }
+  }
+ },[mapEpoch])
+ useEffect(()=>{
+  if(!session)return
+  session.map.setStatus({dragEnable:mode==='pan',animateEnable:!reduced})
+ },[session,mode,reduced])
+ useLayoutEffect(()=>{
+   if(!session||!managerRef.current)return
+   const status=managerRef.current.render({scene,track:routeTrack,reach:layers.reach,reduced,exploring})
+   setNative(old=>old.route===status.route&&old.circle===status.circle&&old.loca===status.loca?old:status)
+ },[session,locaState,scene,routeTrack,layers.reach,reduced,exploring])
+ useEffect(()=>{
+   if(!session)return
+   const compact=window.matchMedia('(max-width:1000px)')
+   const play=()=>managerRef.current?.setAnimation(!reduced&&!document.hidden&&view==='desk'&&(!compact.matches||panel==='map'))
+   document.addEventListener('visibilitychange',play)
+   compact.addEventListener('change',play)
+   play()
+   return ()=>{
+     document.removeEventListener('visibilitychange',play)
+     compact.removeEventListener('change',play)
+     managerRef.current?.setAnimation(false)
+   }
+ },[session,reduced,view,panel,scene,routeTrack,locaState,layers.reach,exploring])
+ function fly(point:Coordinate,close=false){
+   if(demo){
+     const [x,y]=xy(point),scale=close?2.05:areaMode?Math.min(2.3,Math.max(.85,Math.min(w-48,h-210)/(460*baseScale))):1.43,unit=baseScale*scale
+     const offset=exploring&&w<570?-Math.min(h*.14,52):0
+     moveTo({scale,x:(486-x)*unit,y:(418-y)*unit-padding+offset},410)
+   }else if(session){
+     session.map.setZoomAndCenter?.(close?17.8:16,session.frame.Array.from(coord(point)),isReduced(),480)
+   }
+ }
+ function street(){
+   if(!session?.three)return
+   session.map.setPitch?.(55,reduced,400);session.map.setRotation?.(-15,reduced,400)
+   setFlat(false)
+   if(scene.target)fly(scene.target,true)
+ }
+ const priorTopic=useRef(topic)
+ useLayoutEffect(()=>{
+   if(!ready||view!=='desk')return
+   const switched=priorTopic.current!==topic
+   priorTopic.current=topic
+   if(!focus){
+     if(switched)fit()
+     return
+   }
+   const next=points.find(p=>p.id===focus.id)
+   if(next)fly(next,topic==='value'||focus.site!==focus.id&&!!focus.site)
+ },[ready,focus,view,topic])
+ useEffect(()=>{
+   if(!session||!routeTrack)return
+   const path=routeTrack.path.concat(routeTrack.direct?.path??[])
+   const stride=Math.max(1,Math.floor(path.length/55))
+   session.view.fit(path.filter((_,i)=>i%stride===0||i===path.length-1).map(pointAt),isReduced())
+ },[session,routeTrack])
+ useEffect(()=>{
+  setTrack(undefined)
+  if(demo||!route||!sub||modal!=='route')return
+  const controller=new AbortController()
+  const reveal=presentation(700,controller.signal)
+  const current=()=>{
+   const state=useApp.getState()
+   return !controller.signal.aborted&&state.modal==='route'&&state.routeAttempt===routeAttempt&&
+     state.routeId===route.id&&state.active===sub.id&&state.data?.network===n
+  }
+  const trip=[points.find(p=>p.id===route.exit),sub,points.find(p=>p.id===route.office)]
+  onlineApi<RouteEvidence>('route',{points:trip,compareDirect:true},controller.signal).then(async v=>{
+   if(!current())return
+   if(!Array.isArray(v?.path)||v.path.length<2||v.path.some(p=>!Array.isArray(p)||!Number.isFinite(p[0])||!Number.isFinite(p[1]))||
+     !Number.isFinite(v.seconds)||!Number.isFinite(v.meters)||![v.steps,v.tools,v.warnings].every(Array.isArray)){
+     throw new Error('步行路线数据不完整，请重新复核。')
+   }
+   const valid=(leg:Leg)=>Array.isArray(leg?.path)&&leg.path.length>1&&leg.path.every(p=>Array.isArray(p)&&Number.isFinite(p[0])&&Number.isFinite(p[1]))
+   if(v.direct&&!valid(v.direct))v.direct=null
+   if(!Array.isArray(v.legs)||!v.legs.every(valid))v.legs=undefined
+   setTrack({key:tripKey,path:v.path,legs:v.legs,direct:v.direct})
+   await reveal()
+   if(!current())return
+   ui({evidence:v,routeError:undefined})
+   const matrix=n.times[route.exit]?.[sub.id],leg=n.times[sub.id]?.[route.office]
+   toast('详细步行规划共 '+v.seconds+' 秒'+(matrix!=null&&leg!=null?'，与矩阵相差 '+Math.abs(v.seconds-matrix-leg)+' 秒。':'。')+(v.warnings?.join(' ')||''),v.warnings?.length?'warning':'success')
+  }).catch(e=>{
+    if(current())ui({routeError:e instanceof TypeError?'无法连接步行路线服务，请检查网络后重试。':
+      e instanceof SyntaxError?'步行路线响应不完整，请重试。':e?.message||'步行路线复核失败，请重试。'})
+  })
+  return ()=>controller.abort()
+ },[tripKey,n,routeAttempt,modal])
+ function zoom(factor:number,px=w/2,py=h/2,wheel=false){
+  if(drag.current)return
+  rollback.current?.cancel()
+  if(!demo){if(factor>1)map.current?.zoomIn(isReduced());else map.current?.zoomOut(isReduced());return}
+  const c=destination.current
+  const scale=Math.max(.62,Math.min(3.6,c.scale*factor)),ratio=scale/c.scale
+  if(scale===c.scale)return
+  moveTo({scale,x:(c.x+w/2-px)*ratio-w/2+px,y:(c.y+h/2+padding-py)*ratio-h/2+py-padding},wheel?175:310)
+ }
+ function local(e:PE):Pair{
+   const b=box.current!.getBoundingClientRect()
+   return [e.clientX-b.left,e.clientY-b.top]
+ }
+ function clearHover(id:string){
+   if(useApp.getState().hovered===id)ui({hovered:undefined})
+ }
+ function highlight(id:string){
+   if(!drag.current&&!modal&&mode==='pan')ui({hovered:id})
+ }
+ function release(){
+   const gesture=drag.current
+   drag.current=undefined
+   if(gesture?.target.hasPointerCapture(gesture.pointer))gesture.target.releasePointerCapture(gesture.pointer)
+   setRect(undefined);setCursor(undefined)
+ }
+ function cancel(){
+   const gesture=drag.current
+   release()
+   if(!gesture)return
+   if(gesture.id){clearHover(gesture.id);setDragged(undefined)}
+ }
+ useLayoutEffect(()=>{
+   cancel()
+   // A released pin can still be awaiting analysis when the user restores
+   // the sample or leaves the map. Its late reply must not move the new pin.
+   if(task==='restore'||(panel!=='map'&&window.matchMedia('(max-width:1000px)').matches)){
+     revision.current++;rollback.current?.cancel();setDragged(undefined)
+   }
+   if(modal||mode!=='pan'||busy){setMenu(false);setExploring(false)}
+ },[panel,modal,mode,venue,busy,pending,task])
+ useEffect(()=>{
+   const escape=(e:KeyboardEvent)=>{
+     if(e.key!=='Escape'||useApp.getState().modal)return
+     if(menu){setMenu(false);menuButton.current?.focus();return}
+     cancel()
+     if(mode!=='pan')ui({mode:'pan'})
+   }
+   const outside=(e:PointerEvent)=>{
+     if(menu&&!menuPanel.current?.contains(e.target as Node)&&!menuButton.current?.contains(e.target as Node))setMenu(false)
+   }
+   window.addEventListener('blur',cancel)
+   document.addEventListener('keydown',escape)
+   document.addEventListener('pointerdown',outside,true)
+   return ()=>{
+     window.removeEventListener('blur',cancel)
+     document.removeEventListener('keydown',escape)
+     document.removeEventListener('pointerdown',outside,true)
+   }
+ },[menu,mode])
+ function down(e:PE,id?:string){
+   if(e.button!==0||drag.current||(!demo&&!loaded))return
+   if((busy||pending)&&(id||mode!=='pan'))return
+   if(!demo&&!id&&mode==='pan')return
+   stop();rollback.current?.cancel()
+   e.stopPropagation()
+   const target=e.currentTarget as HTMLElement
+   target.setPointerCapture(e.pointerId)
+   const origin=local(e),point=points.find(p=>p.id===id)
+   const [x,y]=point?screen(point):origin
+   drag.current={pointer:e.pointerId,target,origin,offset:[x-origin[0],y-origin[1]],x:camera.x,y:camera.y,id,moved:false}
+   setMenu(false)
+   if(mode==='add')setCursor(origin)
+ }
+ function onWater([x,y]:Pair){return demo&&(y-dy+.65*(x-dx))/k>1100}
+ const invalid=(p:Pair)=>!inside(p,[0,0,w,h])||onWater(p)
+ function hit(area:Box){return n.candidates.filter(p=>inside(screen(p),area)).map(p=>p.id)}
+ function move(e:PE){
+   const d=drag.current
+   if(!d){
+     if(mode==='add')setCursor((e.target as HTMLElement).classList.contains('surface')?local(e):undefined)
+     return
+   }
+   if(d.pointer!==e.pointerId)return
+   const [x,y]=local(e),[a,b]=d.origin
+   if(!d.moved&&Math.hypot(a-x,b-y)<4)return
+   d.moved=true
+   if(mode==='box')setRect(frame(d.origin,[x,y]))
+   else if(mode==='add')setCursor([x,y])
+   else if(d.id&&n.candidates.some(p=>p.id===d.id)&&!busy&&!pending){
+     const at:Pair=[x+d.offset[0],y+d.offset[1]]
+     setDragged({id:d.id,at,invalid:invalid(at)})
+   }else if(demo&&!d.id)moveTo({...camera,x:d.x+x-a,y:d.y+y-b})
+ }
+ function rewind(el:HTMLElement,from:Pair,to:Pair){
+   setDragged(undefined)
+   rollback.current=play(el,[
+     {translate:(from[0]-to[0])+'px '+(from[1]-to[1])+'px'},
+     {translate:'0px 0px'}
+   ],340,'cubic-bezier(.2,.85,.27,1.08)')
+ }
+ async function finish(e:PE){
+   const d=drag.current;if(!d||d.pointer!==e.pointerId)return
+   const end=local(e)
+   release()
+   if(mode==='box'){
+    const ids=hit(frame(d.origin,end))
+    ui({mode:'pan',hovered:undefined})
+    if(ids.length){ui({visible:ids,panel:'result'});show('comparison')}else toast('选区没有候选点，请重新框选','warning')
+    return
+   }
+   const original=n.candidates.find(p=>p.id===d.id)
+   if(d.id&&!d.moved){
+    if(areaMode&&original&&scene.target?.id!==d.id){ui({focus:{id:d.id,site:d.id}});return}
+    show(original?'site':'point',d.id);return
+   }
+   if(mode==='pan'&&(!original||busy||pending))return
+   const at:Pair=mode==='add'?end:[end[0]+d.offset[0],end[1]+d.offset[1]]
+   if(invalid(at)){
+     if(original&&mode==='pan')rewind(d.target,at,screen(original))
+     toast(onWater(at)?'请在示意图的陆地区域选点':'请在地图范围内放置点位','warning')
+     return
+   }
+   const p=toGeo(...at)
+   if(original&&mode==='pan'){
+     const moved=demo?{...original,...p}:{id:original.id,...p,rent:original.rent,name:'自选点 '+original.id}
+     const seq=++revision.current
+     setDragged({id:original.id,at,waiting:moved})
+     const ok=await run({...n,candidates:n.candidates.map(v=>v.id===original.id?moved:v)})
+     if(seq!==revision.current)return
+     const current=useApp.getState()
+     if(!d.target.isConnected||current.task==='restore'||(!ok&&current.data?.network!==n)){
+       setDragged(undefined);return
+     }
+     if(!ok){rewind(d.target,projection.current(moved),projection.current(original));return}
+     setDragged(undefined)
+     play(d.target.querySelector('b'),[{scale:'.92'},{scale:'1.13',offset:.5},{scale:'1'}],310)
+     return
+   }
+   const id='ABCDEFGHIJKLMNOPQRST'.split('').find(i=>!n.candidates.some(q=>q.id===i))
+   if(!id){ui({mode:'pan'});toast('最多支持 20 个候选点','warning');return}
+   ui({temp:{...p,id,name:'自选点 '+id,rent:demo?25000:config?.amap?.options.rent??25000}});show('add')
+ }
+ function line(x:string,y:string,z:string){
+   const [a,b,c]=[x,y,z].map(id=>xy(points.find(p=>p.id===id)!))
+   return [...walk(a,b),...walk(b,c).slice(1)]
+ }
+ const reach=useDissolve(useMemo(()=>demo&&layers.reach&&topic==='overview'&&!exploring?n.candidates
+   .filter(p=>selected.includes(p.id))
+   .map(p=>({key:locationKey(p),id:p.id,points:walkingBoundary(p)})):[],[demo,layers.reach,n.candidates,selected,topic,exploring]))
+ const flow=useDissolve(useMemo(()=>demo&&layers.flow&&topic==='overview'&&!exploring?r.routes.flatMap(v=>{
+   if(!scene.plan.covered.includes(v.id))return []
+   const via=selected.filter(id=>v.via[id]!=null).sort((a,b)=>v.via[a]!-v.via[b]!)[0]
+   return via?[{key:v.id+'-'+via,points:line(v.exit,via,v.office).join(' ')}]:[]
+ }):[],[demo,layers.flow,n,r,scene,exploring]))
+ const markers=useDissolve(useMemo(()=>groups.flatMap(group=>{
+   if(!layers[group]&&!(areaMode&&group===(topic==='amenities'?'amenities':'competitors')))return []
+   if(group!=='candidates'&&(topic==='value'||areaMode&&group!=='stores'&&group!=='amenities'&&group!=='competitors'))return []
+   const pool=areaMode&&(group==='competitors'||group==='amenities')?
+    (topic==='rivals'?group==='competitors':group==='amenities')?scene.dots.map(d=>d.point):[]:group==='competitors'?showRivals(n.competitors):n[group]
+   return pool.map(p=>({key:venue+group+p.id,p,group}))
+ }).sort((a,b)=>Number(selected.includes(a.p.id))-Number(selected.includes(b.p.id))),[n,layers,selected,areaMode,scene,topic]))
+ const path:Pair[]=route&&sub?(demo?line(route.exit,sub.id,route.office).map(([x,y])=>[dx+x*k,dy+y*k]):
+   loaded&&routeTrack?routeTrack.path.map(p=>screen(pointAt(p))):[]):[]
+ const boxed=rect?hit(rect):[]
+ function selectTopic(next:Topic){
+   setMenu(false);setExploring(false)
+   const sameArea=areaMode&&(next==='amenities'||next==='rivals')
+   const nextFocus=sameArea&&focus&&scene.target?{id:scene.target.id,site:scene.target.id}:undefined
+   setLayers(old=>({...old,candidates:true}))
+   ui({topic:next,focus:nextFocus,mode:'pan',heatScope:'all',deltaAgainst:next==='delta'?'other':deltaAgainst})
+   if(next==='overview'&&topic==='overview')fit()
+ }
+ function toggleSatellite(){
+   const next=!satellite
+   if(managerRef.current?.satellite(next))setSatellite(next)
+   else toast('卫星影像未能加载，已保留矢量底图。','warning')
+ }
+ function changeView(){
+   if(!session?.three)return
+   if(flat){street();return}
+   session.map.setPitch?.(0,reduced,380);session.map.setRotation?.(0,reduced,380)
+   setFlat(true)
+ }
+ const previewPoint=adding?addition:modal==='add'?temp:undefined
+ const preview=previewPoint?screen(previewPoint):mode==='add'?cursor:undefined
+ return <div className={'mapview '+mode+(ready?' ready':'')+(pending?' recomputing':'')} ref={box} data-topic={topic} data-basemap={demo?'demo':satellite?'satellite':flat?'flat':'3d'} data-loca={demo?'offline':native.loca?'ready':locaState==='pending'?'pending':'fallback'} data-search={exploring||undefined}
+   style={{'--scene-height':h+'px'} as CSSProperties}
+   onPointerMove={move} onPointerUp={finish} onPointerLeave={()=>{if(!drag.current)setCursor(undefined)}}
+   onPointerCancel={e=>{if(e.pointerId===drag.current?.pointer)cancel()}}
+   onLostPointerCapture={e=>{if(e.pointerId===drag.current?.pointer)cancel()}}
+   onWheel={e=>{
+     if(demo&&e.deltaY&&!(e.target as HTMLElement).closest('button:not(.pin),.layer-menu,.poi-panel,.scene-legend,.poi-draw-controls,.poi-draw')){
+       const b=box.current!.getBoundingClientRect()
+       zoom(e.deltaY<0?1.13:.885,e.clientX-b.left,e.clientY-b.top,true)
+     }
+   }}>
+ {demo?<canvas ref={canvas} aria-label="杭州钱江新城合成街区示意图"/>:<div className="live-base" ref={host} aria-busy={!loaded}/>} 
+ {scan.item&&<div className={'map-scan'+(scan.closing?' map-out':'')} data-operation={scan.item} aria-hidden="true"/>}
+ <div className="surface" style={{pointerEvents:demo||mode!=='pan'?'auto':'none'}} onPointerDown={e=>down(e)}/>
+ <svg className="map-overlay" width={w} height={h} aria-hidden="true">
+  {demo&&<g transform={'translate('+dx+' '+dy+') scale('+k+')'}>
+   {reach.map(area=><polygon key={area.key} className={'reach-area'+(area.leaving?' map-out':'')+(area.id===dragged?.id?' stale-area':'')}
+    points={area.points} fill="#12b888" fillOpacity=".125" stroke="#149c78" strokeDasharray="6 4" vectorEffect="non-scaling-stroke" strokeWidth="1.7" strokeLinejoin="round"/>)}
+   {flow.map((edge,i)=><polyline key={edge.key} className={'flow-line'+(edge.leaving?' map-out':'')}
+    style={{animationDelay:edge.leaving?'0ms':Math.min(i*13,140)+'ms'}}
+    points={edge.points} pathLength="1" fill="none" stroke="#00986d" opacity=".45" strokeWidth="2.5" vectorEffect="non-scaling-stroke"/>)}
+  </g>}
+  {ready&&!exploring&&modal!=='route'&&<SceneDrawing scene={scene} project={screen} reduced={reduced} compact={w<460||h<520}
+    draw={demo||!native.loca} circle={demo||!native.circle}/>}
+  {!demo&&!native.loca&&topic==='overview'&&layers.reach&&!exploring&&!routeTrack&&scene.dots.map(({point,value})=>{
+    const [cx,cy]=screen(point)
+    return <circle key={point.id} cx={cx} cy={cy} r={10+value*4} fill="#008569" opacity=".32"/>
+  })}
+  {!native.route&&routeTrack?.direct&&<polyline points={routeTrack.direct.path.map(p=>screen(pointAt(p))).join(' ')} fill="none" stroke="#576574" strokeWidth="4" strokeDasharray="7 5"/>}
+  {!native.route&&!!path.length&&sub&&<RouteLine key={tripKey} points={path} via={screen(sub)}/>}
+  {dragged&&n.candidates.filter(p=>p.id===dragged.id).map(p=>{
+    const [x,y]=screen(p),[a,b]=dragged.waiting?screen(dragged.waiting):dragged.at
+    return <g key={p.id} className={'pin-guide'+(dragged.invalid?' invalid':'')}>
+     <line x1={x} y1={y} x2={a} y2={b} strokeDasharray="4 4" strokeWidth="2"/>
+     <circle cx={x} cy={y} r="5" strokeWidth="2" fill="white"/>
+    </g>
+  })}
+ </svg>
+ {ready&&markers.map(({p,group,key,leaving})=>{
+  const moving=dragged?.id===p.id?dragged:undefined
+  const [x,y]=moving?moving.waiting?screen(moving.waiting):moving.at:screen(p)
+  const candidate=group==='candidates',pick=selected.includes(p.id),excluded=s.exclude.includes(p.id)||s.closed.includes(p.id)
+  const offscreen=!moving&&!inside([x,y],[0,0,w,h])
+  const linked=p.id===hovered,boxedIn=boxed.includes(p.id)
+  const waypoint=route&&sub?(p.id===route.exit?'起':p.id===sub.id?'经':p.id===route.office?'终':''):''
+  const css=['pin',group,pick&&'best',(p.id===active||p.id===focus?.id)&&'focused',p.observed&&'observed',areaMode&&p.id===scene.target?.id&&'radius-center',excluded&&'excluded',
+    candidate&&(rect?!boxedIn:visible&&!visible.includes(p.id))&&'dim',boxedIn&&'boxed-in',linked&&'linked',
+    moving&&(moving.waiting?'map-wait':'is-moving'),moving?.invalid&&'invalid',leaving&&'map-out',
+    updating&&pick&&!adding&&taskSource!=='move'&&'map-pulse',
+    offscreen&&'pin-offscreen',waypoint&&'waypoint'].filter(Boolean).join(' ')
+  return <button key={key} title={p.name} aria-label={p.id+' '+p.name} aria-hidden={leaving||offscreen} aria-disabled={busy||pending||leaving}
+    data-point-id={p.id} aria-busy={!!moving?.waiting} tabIndex={leaving||offscreen?-1:0} onPointerDown={e=>down(e,p.id)}
+    onPointerEnter={e=>{if(candidate&&e.pointerType!=='touch')highlight(p.id)}} onPointerLeave={()=>clearHover(p.id)}
+    onFocus={e=>{if(candidate&&e.currentTarget.matches(':focus-visible'))highlight(p.id)}} onBlur={()=>clearHover(p.id)}
+    onClick={e=>{if(e.detail===0&&!leaving&&!busy&&!pending)show(candidate?'site':'point',p.id)}}
+    style={{left:x,top:y}} className={css}>
+   {candidate?<><b>{p.id}</b><span className="pin-caption" aria-hidden="true">{p.name.length>10?p.name.slice(0,9)+'…':p.name}</span></>:
+    group==='stores'?<Shop size={15} strokeWidth={2.6}/>:group==='offices'?<><Building2 size={12}/>{(k>1.1||['O2','O5','O9','O11'].includes(p.id))&&<small>{p.name}</small>}</>:
+    group==='exits'?<><TrainFront size={14} strokeWidth={2.5}/><small>{p.name.replaceAll(' ','')}</small></>:group==='amenities'?<Building size={13}/>:<Shop size={14}/>}
+   {!candidate&&p.id===focus?.id&&<span className="focus-name">{p.name}</span>}
+   {moving?.waiting&&<Spinner className="pin-spinner" size={17}/>}
+   {waypoint&&<i key={tripKey} aria-hidden="true" className={'trip-step step-'+waypoint+(path.length?' drawing':'')}>{waypoint}</i>}
+  </button>
+ })}
+ {preview&&<div aria-hidden="true" className={'drop-preview'+(!adding&&invalid(preview)?' invalid':'')+(previewPoint?' placed':'')+(adding?' map-wait':'')}
+   style={{left:preview[0],top:preview[1]}}>{previewPoint?.id||<Plus size={19}/>}
+   {adding&&<Spinner className="pin-spinner" size={17}/>}
+ </div>}
+ {rect&&<div className="box-drag" style={{left:rect[0],top:rect[1],width:rect[2],height:rect[3]}}/>}
+ {!demo&&mapNotice.item&&<div className={'map-waiting'+(mapNotice.closing?' map-out':'')} role="status" aria-hidden={mapNotice.closing}>
+    <Spinner size={17}/><span>{mapNotice.item}</span>
+ </div>}
+ <div className="map-tools">
+  <button className="map-search raised" title={n.city+' · '+n.area} onClick={()=>show('city')}><MapPin size={17} color="var(--green)"/><span>{n.city}</span><ChevronDown size={13}/><i/><span>{n.area}</span></button>
+  <div className="raised tools">
+   <button aria-label="探索地点" title="搜索地图上的地点" aria-pressed={exploring} disabled={!ready||busy||pending} className={exploring?'on':'poi-launch'}
+    onClick={()=>{ui({mode:'pan'});setMenu(false);setExploring(!exploring)}}><Search size={17}/><span>搜地点</span></button>
+   <button aria-label="添加点位" title="点选添加候选位置" aria-pressed={mode==='add'} disabled={!ready||busy||pending} className={mode==='add'?'on':''}
+    onClick={()=>{setLayers(v=>({...v,candidates:true}));ui({mode:mode==='add'?'pan':'add'})}}><MapPinPlus size={18}/><span>添加点位</span></button>
+   <button aria-label="框选对比" title="框选对比" aria-pressed={mode==='box'} disabled={!ready||busy||pending} className={mode==='box'?'on':''}
+    onClick={()=>{setLayers(v=>({...v,candidates:true}));ui({mode:mode==='box'?'pan':'box'})}}><Scan size={18}/></button>
+   <button ref={menuButton} aria-label="地图图层" title="地图图层" aria-expanded={menu} className={menu?'on':''}
+    onClick={()=>{ui({mode:'pan'});setExploring(false);setMenu(!menu)}}><Layers size={18}/></button>
+  </div>
+ </div>
+ {ready&&!exploring&&!menu&&mode==='pan'&&modal!=='route'&&<TopicBar topic={topic} onSelect={selectTopic}/>}
+ {exploring&&<Explorer data={bundle} session={session} width={w} height={h} screen={screen} toGeo={toGeo} fly={fly}
+    close={()=>setExploring(false)}/>}
+ {hint.item&&<button className={'map-hint'+(hint.closing?' map-out':'')} disabled={hint.closing} onClick={()=>ui({mode:'pan'})}>
+   {hint.item==='add'?'点击地图添加候选位置':rect?'已框选 '+boxed.length+' 个候选点':'拖动框选候选点'} <X size={14}/></button>}
+ {layerMenu.item&&<div ref={menuPanel} className={'layer-menu raised'+(layerMenu.closing?' map-out':'')} aria-hidden={layerMenu.closing}>
+  {(Object.keys(groupTitles) as Group[]).filter(g=>demo||g!=='flow').map(g=><button key={g}
+   aria-pressed={layers[g]} disabled={layerMenu.closing} onClick={()=>setLayers(old=>({...old,[g]:!old[g]}))}>
+   {g==='reach'?(demo?'4 分钟步行范围':'目的地新增覆盖'):g==='offices'?profile.to:g==='exits'?profile.from:groupTitles[g]}<Check size={15}/></button>)}
+ </div>}
+ <div className="map-zoom">
+  {demo&&!exploring&&<button className="raised relief-toggle" title={relief?'切换平面示意':'切换立体示意'} aria-label="合成立体街区" aria-pressed={relief} onClick={()=>setRelief(!relief)}><Building size={17}/></button>}
+  {!demo&&session&&!exploring&&<div className="raised camera-controls">
+    <button aria-label={flat?'切换三维视角':'切换二维俯视'} title={session.three?flat?'切换三维视角':'切换二维俯视':'当前设备使用二维地图'} disabled={!session.three} onClick={changeView}>{flat?'2D':'3D'}</button>
+    {session.three&&<button aria-label="街区近景" title="街区近景" onClick={street}><Building size={17}/></button>}
+    <button aria-label="卫星影像" aria-pressed={satellite} title="卫星影像与路网" onClick={toggleSatellite}><Satellite size={17}/></button>
+    {session.three&&<button aria-label="指北复位" title="指北复位" onClick={()=>session.map.setRotation?.(0,isReduced(),330)}>
+      <Compass size={18} style={{transform:'rotate('+(session.map.getRotation?.()||0)+'deg)'}}/></button>}
+  </div>}
+  <button className="raised" aria-label="复位地图" disabled={!ready} onClick={()=>fit()}><LocateFixed size={19}/></button>
+  <div className="raised"><button aria-label="放大地图" disabled={!ready} onClick={()=>zoom(1.25)}><Plus size={20}/></button><button aria-label="缩小地图" disabled={!ready} onClick={()=>zoom(.8)}><Minus size={20}/></button></div>
+ </div>
+ {!exploring&&modal!=='route'&&(topic==='overview'?<div className="legend raised"><span><i className="dot pick"/>推荐点</span><span><i className="dot normal"/>候选点</span><span><i className="dot old"/>已有店</span>{layers.reach&&<span><i className="swatch"/>{demo?'4 分钟步行圈':'目的地新增覆盖'}</span>}</div>:
+   <SceneLegend scene={scene} data={bundle} scope={scope} setScope={setScope} against={deltaAgainst} fallback={!demo&&!native.loca&&locaState!=='pending'}/>)}
+ {modal==='route'&&!!path.length&&<div className="route-key raised"><i/>经店路径{routeTrack?.direct&&<><i/>直达</>}{demo&&' · 合成路网'}</div>}
+ {demo&&<span className="map-credit"><Navigation size={11} fill="currentColor"/> 合成路网示意 · 非实测地图</span>}
+ </div>
+}
+

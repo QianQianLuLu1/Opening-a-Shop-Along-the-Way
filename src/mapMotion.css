@@ -1,0 +1,212 @@
+/* The camera owns positions. Only marker contents and decorations scale. */
+.mapview.ready>canvas,.mapview.ready>.live-base {
+  animation:map-base-in 320ms var(--ease-out) backwards;
+}
+.mapview:not(.ready)>.live-base {opacity:.3;pointer-events:none}
+/* Sweep below the SVG and pins. Neither the pointer surface nor the camera
+   moves, even when a user zooms while an analysis is in progress. */
+.mapview .map-scan {
+  position:absolute;inset:0;pointer-events:none;overflow:hidden;
+  box-shadow:inset 0 0 0 2px #12996f40;
+  animation:soft-in var(--fast) var(--ease-out);
+}
+.mapview .map-scan.map-out {animation:map-fade-out 150ms ease-out both}
+@media(prefers-reduced-motion:no-preference){
+  .mapview .map-scan::before {
+    content:"";position:absolute;inset:0 auto 0 0;width:36%;
+    background:linear-gradient(90deg,transparent,#19be8921 75%,#39e2ad42 96%,#afffe8a6 99%,#0287649e);
+    mask-image:linear-gradient(0deg,transparent 2%,black 22%,black 80%,transparent);
+    animation:map-sweep 1.55s linear -.33s infinite;
+  }
+  .mapview .map-scan[data-operation=slider]::before {animation-duration:1.05s;animation-delay:-.24s}
+  .mapview :is(.pin.candidates,.drop-preview):is(.map-wait,.map-pulse)::after {
+    content:"";position:absolute;left:50%;top:50%;pointer-events:none;z-index:-1;
+    width:46px;height:46px;border:2px solid #00845f;border-radius:50%;
+    box-shadow:0 0 0 5px #13b88226;
+    animation:map-pulse 1.15s cubic-bezier(.16,.55,.4,1) infinite;
+  }
+  .mapview .pin-guide line {animation:map-guide .7s linear infinite}
+}
+@keyframes map-sweep {from{transform:translateX(-100%)}to{transform:translateX(280%)}}
+@keyframes map-pulse {
+  from {transform:translate(-50%,-50%) scale(.74);opacity:.76}
+  to {transform:translate(-50%,-50%) scale(2);opacity:0}
+}
+@keyframes map-guide {to {stroke-dashoffset:-8}}
+.mapview .pin {
+  --arrive:0ms;
+  transition:opacity 175ms ease,outline-color var(--fast),box-shadow var(--normal),background-color var(--fast);
+  animation:map-marker-in 260ms var(--ease-out) var(--arrive) backwards;
+}
+.mapview .pin.offices {--arrive:30ms}
+.mapview .pin.competitors,.mapview .pin.exits {--arrive:65ms}
+.mapview .pin.stores {--arrive:95ms}
+.mapview .pin.pin-offscreen {visibility:hidden;pointer-events:none}
+.mapview .pin svg,.mapview .pin small,.mapview .pin b,.mapview .pin span {pointer-events:none}
+.mapview .pin:not(.candidates) svg {transition:scale var(--normal) var(--spring)}
+.mapview .pin:not(.candidates):is(:hover,:focus-visible) svg {scale:1.14}
+.mapview .pin:not(.candidates):active svg {scale:.9;transition-duration:90ms}
+.mapview .pin.candidates {
+  --arrive:125ms;
+  --disc:31px;
+  --emphasis:1;
+  --halo:54px;
+  background:transparent;border:0;box-shadow:none;color:#35434c;
+  animation-name:map-marker-drop;
+  animation-duration:340ms;
+}
+.mapview .pin.candidates.best {--emphasis:1.32;color:white}
+.mapview .pin.candidates b {
+  display:grid;place-items:center;flex:none;
+  width:var(--disc);height:var(--disc);
+  background:white;border:2px solid white;border-radius:50%;
+  font:650 15px/1 Arial,sans-serif;
+  box-shadow:0 2px 6px #283e4945,inset 0 0 0 1px #899b9c;
+  transform:scale(var(--emphasis));
+  transition:transform var(--slow) var(--spring),background-color var(--normal),
+    color var(--normal),box-shadow var(--normal),scale var(--normal) var(--spring);
+}
+.mapview .pin.candidates.best b {
+  background:#028565;box-shadow:0 3px 8px #02513b50;
+}
+.mapview .pin.candidates::before {
+  content:"";position:absolute;top:50%;left:50%;z-index:-1;
+  width:var(--halo);height:var(--halo);pointer-events:none;
+  opacity:0;transform:translate(-50%,-50%) scale(.45);
+  box-shadow:0 0 0 6px #00866114;border:6px solid #0d997d26;border-radius:50%;
+  transition:transform var(--normal) var(--ease-out),opacity 160ms ease;
+}
+.mapview .pin.candidates.best::before {
+  opacity:1;transform:translate(-50%,-50%);
+  animation:map-recommend 650ms var(--ease-out);
+}
+.mapview .pin.candidates .pin-caption {
+  display:block;position:absolute;bottom:47px;background:#036950;color:white;
+  padding:0 11px;border-radius:7px;font:600 13px/30px "Microsoft YaHei",sans-serif;
+  max-width:160px;overflow:visible;box-shadow:0 3px 7px #15543c22;
+  opacity:0;visibility:hidden;transform-origin:center bottom;transform:translateY(7px) scale(.86);
+  transition:opacity var(--fast),transform var(--normal) var(--ease-out),visibility 0s linear var(--normal);
+}
+.mapview .pin.candidates.best .pin-caption {
+  opacity:1;visibility:visible;transform:none;
+  transition:opacity 180ms ease 70ms,transform var(--slow) var(--spring) 45ms;
+}
+.mapview .pin:is(.linked,.boxed-in,.waypoint,:focus-visible) {
+  outline:3px solid #027f6250;outline-offset:3px;z-index:6;
+}
+.mapview .pin:focus-visible {outline-color:#08795e}
+.mapview .pin.candidates:is(.linked,.boxed-in,:focus-visible) b {
+  scale:1.11;box-shadow:0 4px 11px #1459434d,inset 0 0 0 1.5px #10916d;
+}
+.mapview .pin.candidates.boxed-in:not(.best) b {background:#d8f8eb;color:#02664b}
+.mapview .pin.candidates:active b {scale:.91;transition-duration:95ms}
+.mapview .pin.candidates:is(.is-moving,.map-wait) {
+  outline:0;opacity:1;cursor:grabbing;z-index:7!important;
+}
+.mapview .pin.candidates.is-moving b {
+  scale:1.16;box-shadow:0 8px 18px #06453159,inset 0 0 0 2px #18a783;
+}
+.mapview .pin.candidates:is(.is-moving,.map-wait) .pin-caption {opacity:0;transform:translateY(7px) scale(.9)}
+.mapview .pin.candidates.invalid b,.mapview .drop-preview.invalid {background:#a53c2b;color:white;box-shadow:0 4px 18px #99221155}
+.mapview .pin-guide {stroke:#067658}
+.mapview .pin-guide.invalid {stroke:#b4402d}
+.mapview .pin-spinner {
+  position:absolute;bottom:calc(100% + 5px);width:23px;height:23px;padding:3px;
+  border-radius:50%;background:#fff;color:var(--green);box-shadow:0 1px 6px #192b2030;
+}
+.mapview .pin.waypoint {outline-color:#2068ee59}
+.mapview .trip-step {
+  --moment:0ms;
+  position:absolute;left:calc(100% - 4px);top:-13px;height:19px;min-width:19px;
+  display:grid;place-items:center;border-radius:50%;border:1.5px solid white;
+  background:#135acc;box-shadow:0 2px 6px #1d3b6445;color:#fff;
+  font:600 11px/1 "Microsoft YaHei",sans-serif;pointer-events:none;
+}
+.mapview .step-经 {--moment:320ms}
+.mapview .step-终 {--moment:635ms}
+.mapview .trip-step.drawing {animation:map-waypoint 245ms var(--spring) var(--moment) backwards}
+.mapview .route-line polyline {
+  fill:none;stroke-linejoin:round;stroke-linecap:round;
+  animation:map-trace var(--line-time) linear var(--line-delay) backwards;
+}
+.mapview .flow-line {animation:map-trace 530ms var(--ease-out) backwards}
+.mapview .route-line polyline,.mapview .flow-line {stroke-dasharray:1;stroke-dashoffset:0}
+.mapview .reach-area {
+  transform-origin:center;transform-box:fill-box;
+  animation:map-reach 420ms var(--ease-out) backwards;
+  transition:opacity var(--fast);
+}
+.mapview .stale-area {opacity:.3}
+.mapview.recomputing .reach-area {opacity:.58;transition-delay:100ms}
+.mapview .pin[aria-disabled=true] {cursor:progress}
+.mapview .reach-area.map-out {animation:map-reach-out 180ms ease-in both}
+.mapview .flow-line.map-out,.mapview .pin.map-out {animation:map-fade-out 170ms ease both;pointer-events:none}
+.mapview .map-out button {pointer-events:none}
+.mapview .drop-preview {
+  z-index:6;position:absolute;display:grid;place-items:center;width:30px;height:30px;pointer-events:none;
+  transform:translate(-50%,-50%);border-radius:50%;border:2px solid #fff;
+  background:#087f63;color:#fff;font-weight:650;box-shadow:0 4px 15px #085e4450;
+  opacity:.86;transition:background-color var(--fast);
+}
+.mapview .drop-preview.placed {opacity:1;animation:map-marker-drop 320ms var(--ease-out)}
+.mapview .box-drag {box-shadow:0 0 0 180vmax #193c3514;border-radius:5px}
+.mapview.box .pin,.mapview.add .pin {cursor:crosshair}
+.mapview .layer-menu {
+  z-index:9;max-height:calc(100% - 72px);overflow:auto;overscroll-behavior:contain;
+  touch-action:pan-y;transform-origin:top right;animation:map-menu-in 240ms var(--spring);
+}
+.mapview .layer-menu button svg {transition:opacity var(--fast),scale var(--normal) var(--spring)}
+.mapview .layer-menu button[aria-pressed=false] svg {opacity:0;scale:.42}
+.mapview .layer-menu.map-out {pointer-events:none;animation:map-menu-out 160ms ease both}
+.mapview .map-hint {
+  z-index:8;white-space:nowrap;font-variant-numeric:tabular-nums;
+  animation:map-hint-in 220ms var(--spring);
+}
+.mapview .map-hint.map-out {pointer-events:none;animation:map-fade-out 150ms ease both}
+.mapview .map-waiting {
+  position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  z-index:8;display:flex;align-items:center;gap:9px;border-radius:12px;
+  width:max-content;max-width:calc(100% - 38px);padding:12px 16px;
+  animation:map-hint-in var(--normal) var(--ease-out);
+}
+.mapview .map-waiting {background:white;box-shadow:var(--shadow);color:#24483d;pointer-events:none}
+.mapview .map-waiting svg {color:var(--green)}
+.mapview .map-waiting span {animation:map-hint-in var(--fast) var(--ease-out)}
+.mapview .map-waiting.map-out {animation:map-fade-out 150ms ease both;pointer-events:none}
+.mapview .tools button.on svg {animation:map-waypoint 240ms var(--spring)}
+.mapview .legend .swatch {animation:map-waypoint var(--normal) var(--spring)}
+.mapview .map-zoom button:not(:disabled):hover {background-color:#f1faf7;color:#087f63}
+.mapview .map-zoom button {border-radius:inherit}
+@keyframes map-base-in {from{opacity:.3}}
+@keyframes map-marker-in {from{opacity:0;transform:translate(-50%,-50%) scale(.72)}}
+@keyframes map-marker-drop {
+  0%{opacity:0;transform:translate(-50%,calc(-50% - 13px)) scale(.8)}
+  58%{transform:translate(-50%,calc(-50% + 2px)) scale(1.06)}
+  82%{transform:translate(-50%,calc(-50% - 1px)) scale(.99)}
+}
+@keyframes map-recommend {
+  0%{opacity:0;transform:translate(-50%,-50%) scale(.52)}
+  47%{opacity:1;transform:translate(-50%,-50%) scale(1.26)}
+  100%{opacity:1;transform:translate(-50%,-50%) scale(1)}
+}
+@keyframes map-trace {from{stroke-dashoffset:1}}
+@keyframes map-waypoint {from{opacity:.25;scale:.64}70%{scale:1.1}}
+@keyframes map-reach {from{opacity:0;transform:scale(.84)}}
+@keyframes map-reach-out {to{opacity:0;transform:scale(.86)}}
+@keyframes map-fade-out {to{opacity:0}}
+@keyframes map-menu-in {from{opacity:0;transform:translateY(-5px) scale(.94)}}
+@keyframes map-menu-out {to{opacity:0;transform:translateY(-4px) scale(.96)}}
+@keyframes map-hint-in {from{opacity:0;translate:0 -5px}}
+@media(max-width:730px){
+  .mapview .pin.candidates {--disc:25px;--halo:40px}
+  .mapview .pin.candidates b {font-size:13px}
+  .mapview .pin.candidates.best {--emphasis:1.28}
+  .mapview .pin.candidates .pin-caption {bottom:36px;font-size:11px;padding:0 7px;line-height:24px}
+  .mapview .map-hint {top:60px;font-size:12px}
+  .mapview .layer-menu {top:57px;max-height:calc(100% - 62px)}
+  .mapview .layer-menu button {min-height:40px}
+}
+@media(prefers-reduced-motion:reduce){
+  .mapview *,.mapview ::before,.mapview ::after {animation:none!important;transition:none!important}
+  .mapview .pin.candidates b,.mapview .pin:not(.candidates) svg {scale:1!important}
+}

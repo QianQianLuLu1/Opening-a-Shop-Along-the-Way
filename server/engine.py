@@ -1,0 +1,293 @@
+"""Exact maximum coverage for a small store network. No model output enters the objective."""
+from dataclasses import dataclass
+from itertools import combinations
+from math import cos, hypot, radians
+
+import numpy as np
+
+from .models import Network, Point, Settings
+from .context import coverage_gap, evidence
+
+
+def _metres(a: Point, b: Point):
+    # Short local segments, equirectangular approximation for the straight-line baseline only.
+    return 111195 * hypot(a.lat - b.lat, (a.lng - b.lng) * cos(radians((a.lat + b.lat) * .5)))
+
+
+def _leg(net, a, b):
+    value = net.times.get(a.id, {}).get(b.id)
+    return np.nan if value is None else value
+
+
+@dataclass
+class _Data:
+    pairs: list
+    candidates: list
+    stores: list
+    walking: np.ndarray
+    detour: np.ndarray
+    straight: np.ndarray
+    weights: np.ndarray
+    rents: np.ndarray
+    missing: int
+    inconsistent: int
+
+    @classmethod
+    def prepare(cls, net: Network, s: Settings):
+        candidates = sorted((p for p in net.candidates if p.id not in s.exclude), key=lambda p: p.id)
+        sites = candidates + net.stores
+        pairs, missing = [], 0
+        for a in net.exits:
+            if a.id in s.closed:
+                continue
+            for b in net.offices:
+                direct = _leg(net, a, b)
+                if np.isnan(direct):
+                    missing += 1
+                elif direct <= 900:
+                    pairs.append((a, b, direct))
+        shape = (len(sites), len(pairs))
+        walking, detour, straight = [np.empty(shape) for _ in range(3)]
+        inconsistent = 0
+        for i, site in enumerate(sites):
+            for j, (a, b, direct) in enumerate(pairs):
+                walking[i, j] = _leg(net, a, site)
+                via = walking[i, j] + _leg(net, site, b)
+                # One second is possible when separately rounded. Larger shortcuts
+                # point to incompatible route snaps or costs and require verification.
+                if via < direct - 1:
+                    inconsistent += 1
+                    detour[i, j] = np.nan
+                else:
+                    detour[i, j] = max(via - direct, 0.)
+                straight[i, j] = _metres(a, site)
+        return cls(pairs, candidates, net.stores, walking, detour, straight,
+                   np.array([s.weights.get(a.id, 1) for a, _, _ in pairs], dtype=float),
+                   np.array([s.rents.get(p.id, p.rent) for p in candidates], dtype=float), missing, inconsistent)
+
+    @property
+    def route_ids(self):
+        return [f"{a.id}-{b.id}" for a, b, _ in self.pairs]
+
+
+def _sets(n, k):
+    return [c for size in range(1, min(n, k) + 1) for c in combinations(range(n), size)]
+
+
+class _Scores:
+    def __init__(self, data: _Data, costs, limit: int, count: int):
+        self.data = data
+        n = len(data.candidates)
+        self.options = _sets(n, max(count, 1))
+        self.index = {c: i for i, c in enumerate(self.options)}
+        self.options.append(())  # always available, including zero-budget cases
+        self.index[()] = len(self.options) - 1
+        self.sizes = np.array(list(map(len, self.options)))
+        self.mask = np.zeros((len(self.options), n), dtype=bool)
+        for i, option in enumerate(self.options):
+            self.mask[i, list(option)] = True
+        self.rent = (self.mask * data.rents).sum(axis=1).round(2)
+        self.hits = costs[:n] <= limit
+        self.missing = np.isnan(costs[:n])
+        self.old = (costs[n:] <= limit).any(axis=0)
+        self.unknown = np.isnan(costs[n:]).any(axis=0) & ~self.old
+        # Each row of minima represents one combination. Infinity encodes a miss;
+        # the missing mask above preserves uncertainty separately for each route.
+        self.minima = np.full((len(self.options), len(data.pairs)), np.inf)
+        for j in range(count or 1):
+            ix = np.flatnonzero(self.sizes > j)
+            if ix.size:
+                site = [self.options[i][j] for i in ix]
+                self.minima[ix] = np.fmin(self.minima[ix], costs[site])
+        self.confirmed = (self.minima <= limit) & ~(self.old | self.unknown)
+        self.minima[~self.confirmed] = 0
+        self.gain = self.confirmed.sum(axis=1)
+        self.weight, self.avg = self.metrics(data.weights)
+        self.order = self.rank(self.weight, self.rent, self.avg)
+
+    def metrics(self, weights):
+        weight = (self.confirmed * weights).sum(axis=1)
+        avg = (self.minima * weights).sum(axis=1) / np.where(weight > 0, weight, 1)
+        return weight.round(8), avg.round(8)
+
+    @staticmethod
+    def rank(weight, rent, avg):
+        # Stable sort leaves size then lexicographic candidate ID as final tie-breakers.
+        return np.lexsort((avg, rent, -weight))
+
+    def feasible(self, s):
+        return (self.sizes <= s.count) & (self.rent <= s.budget)
+
+    def best(self, s, *, budget=None, weights=None, rents=None):
+        w, avg = (self.weight, self.avg) if weights is None else self.metrics(weights)
+        rent = self.rent if rents is None else (self.mask * rents.round(2)).sum(axis=1).round(2)
+        order = self.order if weights is None and rents is None else self.rank(w, rent, avg)
+        eligible = (self.sizes <= s.count) & (rent <= (s.budget if budget is None else round(budget, 2))) & (w > 0)
+        return next((int(i) for i in order if eligible[i]), self.index[()]), w
+
+    def ids(self, i):
+        return [self.data.candidates[j].id for j in self.options[i]]
+
+    def plan(self, i):
+        sites = list(self.options[i])
+        hits = self.hits[sites].sum(axis=0)
+        possible = ((hits > 0) | self.missing[sites].any(axis=0)) & ~self.old
+        return {
+            "ids": self.ids(i), "rent": round(float(self.rent[i]), 2),
+            "gain": int(self.gain[i]), "upper": int(possible.sum()),
+            "weight": float(self.weight[i]), "detour": round(float(self.avg[i]), 1),
+            "overlap": int(((hits > 0) & self.old).sum()), "duplicate": int((hits > 1).sum()),
+            "covered": [key for key, hit in zip(self.data.route_ids, self.confirmed[i]) if hit],
+        }
+
+    def baseline(self, s):
+        selected, cost = [], 0.
+        for i in self.order:
+            if len(selected) >= s.count:
+                break
+            next_cost = round(cost + float(self.rent[i]), 2)
+            if self.sizes[i] == 1 and self.weight[i] > 0 and next_cost <= s.budget:
+                selected.append(int(i))  # first n combinations are singletons
+                cost = next_cost
+        return self.index[tuple(sorted(selected))]
+
+    def threshold(self, j, s, feasible):
+        """Highest whole yuan rent where a portfolio containing j beats all without j."""
+        included = self.mask[:, j]
+        rival = next(int(i) for i in self.order if not included[i] and feasible[i])
+        potential = included & (self.sizes <= s.count) & (self.weight > 0)
+        potential &= self.weight >= self.weight[rival]
+        ix = np.flatnonzero(potential)
+        if not ix.size:
+            return None
+        other_cost = np.rint((self.rent[ix] - self.data.rents[j]) * 100).astype(np.int64)
+        cap = np.full(len(ix), s.budget, dtype=float)
+        same = self.weight[ix] == self.weight[rival]
+        loses = (self.avg[ix] > self.avg[rival]) | ((self.avg[ix] == self.avg[rival]) & (ix > rival))
+        cap[same] = np.minimum(cap[same], self.rent[rival] - loses[same] * .01)
+        result = int((np.rint(cap * 100).astype(np.int64) - other_cost).max()) // 100
+        return result if result >= 0 else None
+
+    def routes(self):
+        sites = self.data.candidates + self.data.stores
+        return [
+            {"id": f"{a.id}-{b.id}", "exit": a.id, "office": b.id,
+             "direct": direct, "weight": float(self.data.weights[i]),
+             "old": bool(self.old[i]), "unknown": bool(self.unknown[i]),
+             "via": {p.id: None if np.isnan(t) else float(t)
+                     for p, t in zip(sites, self.data.detour[:, i])}}
+            for i, (a, b, direct) in enumerate(self.data.pairs)
+        ]
+
+
+def _finance(scores, s, feasible):
+    # Count in fen so that 10.20 minus 10.00 cannot turn an exact 10-order
+    # break-even point into 10.000000000000036 (rounded up to 11).
+    per_day = (round(s.price * 100) - round(s.variable * 100)) * s.days
+    fixed = round(s.fixed * 100)
+    rows = []
+    for i, candidate in enumerate(scores.data.candidates):
+        rent = float(scores.data.rents[i])
+        overhead = fixed + round(rent * 100)
+        contribution = s.orders * per_day
+        rows.append({
+            "id": candidate.id, "rent": rent,
+            "breakEven": (overhead + per_day - 1) // per_day if per_day > 0 else None,
+            "maxRent": (contribution - fixed) / 100,
+            "conservative": (round(contribution * 4 / 5) - overhead) / 100,
+            "base": (contribution - overhead) / 100,
+            "optimistic": (round(contribution * 6 / 5) - overhead) / 100,
+            "threshold": scores.threshold(i, s, feasible),
+        })
+    return rows
+
+
+def _stability(scores, s, net, best):
+    data = scores.data
+    rows = []
+    def add(label, model=scores, **kwargs):
+        i, w = model.best(s, **kwargs)
+        rows.append({"label": label, "ids": model.ids(i), "gain": int(model.gain[i]),
+                     "weight": float(w[i])})
+
+    for seconds in (max(0, s.limit - 60), min(3600, s.limit + 60)):
+        if seconds == s.limit:
+            continue
+        add(f"绕行 {seconds} 秒", _Scores(data, data.detour, seconds, s.count))
+    for ratio, label in [(.8, "预算减少 20%"), (1.2, "预算增加 20%")]:
+        add(label, budget=s.budget * ratio)
+    for j in scores.options[best]:
+        rents = data.rents.copy()
+        rents[j] *= 1.2
+        add(f"{data.candidates[j].id} 月租上涨 20%", rents=rents)
+    for p in net.exits:
+        if p.id in s.closed:
+            continue
+        related = np.array([a.id == p.id for a, _, _ in data.pairs], dtype=bool)
+        if not related.any():
+            continue
+        # Removing a station changes the actual number of covered samples too.
+        new_weights = data.weights * ~related
+        i, w = scores.best(s, weights=new_weights)
+        rows.append({"label": f"关闭 {p.id} 出口", "ids": scores.ids(i),
+                     "gain": int((scores.confirmed[i] & ~related).sum()), "weight": float(w[i])})
+        add(f"{p.id} 权重翻倍", weights=data.weights * (1 + related))
+    return rows
+
+
+def solve(net: Network, settings: Settings) -> dict:
+    """Solve all valid portfolios, including those using fewer than the allowed stores."""
+    s = settings
+    data = _Data.prepare(net, s)
+    scores = _Scores(data, data.detour, s.limit, s.count)
+    feasible = scores.feasible(s)
+    best, _ = scores.best(s)
+    ranked = [int(i) for i in scores.order if feasible[i] and scores.weight[i] > 0]
+    plans = [scores.plan(i) for i in ranked[:10]]
+    singles = [scores.plan(i) for i in scores.order if scores.sizes[i] == 1]
+    warnings = list(net.warnings)
+    if data.missing:
+        warnings.append(f"{data.missing} 条直达路线缺失，未纳入 15 分钟样本。")
+    if data.inconsistent:
+        warnings.append(f"{data.inconsistent} 个经过门店的用时比直达少超过 1 秒，已按未知处理，请核对导航入口。")
+    unknown = int((scores.unknown | scores.missing.any(axis=0)).sum())
+    if unknown:
+        warnings.append(f"{unknown} 条样本存在未核实路段，按确定新增下界排序。")
+    if not ranked:
+        warnings.append("当前约束下没有可确认新增覆盖的可行组合，建议暂缓开店。")
+    if s.price <= s.variable:
+        warnings.append("单均贡献不为正，当前经营假设无法通过增加单量保本。")
+    methods = []
+    for label, costs, limit in [("直线距离", data.straight, 300), ("入口步行", data.walking, 240)]:
+        model = _Scores(data, costs, limit, s.count)
+        i, _ = model.best(s)
+        methods.append({"label": label, "ids": scores.ids(i),
+                        "gain": int(scores.gain[i]), "rent": float(scores.rent[i])})
+    methods.append({"label": "通勤绕行" if net.industry=="coffee" else "顺路绕行", "ids": scores.ids(best),
+                    "gain": int(scores.gain[best]), "rent": float(scores.rent[best])})
+    context = evidence(net, settings, data.candidates)
+    quality = np.array([context["sites"][p.id]["factor"] for p in data.candidates])
+    # A route contributes the highest coefficient among the stores that can serve it.
+    # Accumulate once per portfolio, irrespective of number of overlapping sites.
+    adjusted = np.zeros_like(scores.minima)
+    for j in range(s.count):
+        ix = np.flatnonzero(scores.sizes > j)
+        if ix.size:
+            site = np.array([scores.options[i][j] for i in ix])
+            adjusted[ix] = np.maximum(adjusted[ix], scores.hits[site] * quality[site, None])
+    # Sum rounded contributions as integers to avoid different reduction orders in JS.
+    totals = np.rint(adjusted * scores.confirmed * data.weights * 1e8).sum(axis=1) / 1e8
+    balanced = min(ranked, key=lambda i: -totals[i], default=best)
+    context.update(coverageValue=float(totals[best]), balancedValue=float(totals[balanced]))
+    routes = scores.routes()
+    preferred, alternative = scores.plan(best), scores.plan(balanced)
+    gap = coverage_gap(routes, alternative if s.strategy=="balanced" else preferred, singles, s)
+    return {
+        "balanced": alternative, "context": context, "gap": gap,
+        "best": preferred, "second": plans[1] if len(plans) >= 2 else None,
+        "baseline": scores.plan(scores.baseline(s)), "singles": singles, "plans": plans,
+        "total": len(data.pairs), "existing": int(scores.old.sum()),
+        "checked": int(feasible.sum()) - 1, "uncertain": unknown,
+        "routes": routes, "finance": _finance(scores, s, feasible),
+        "stability": _stability(scores, s, net, best), "methods": methods, "warnings": warnings,
+    }

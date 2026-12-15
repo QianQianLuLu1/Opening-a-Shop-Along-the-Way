@@ -1,0 +1,19 @@
+.foot-editor table{table-layout:fixed;width:100%;border-spacing:0;margin:10px 0}
+.foot-editor th,.foot-editor td{font-weight:500;font-size:12px;vertical-align:middle;padding:4px 2px;text-align:left}
+.foot-editor th:first-child{width:34%;padding-right:6px;color:#42594f;overflow-wrap:anywhere}
+.foot-editor th b{color:var(--green)}
+.dialog-body .foot-editor .foot-date{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:6px;font-size:12px}
+.dialog-body .foot-editor .foot-date input{width:auto}
+.foot-editor input{display:block;font-size:13px;min-width:0;max-width:100%;border-radius:7px;border:1px solid var(--line);height:33px;padding:4px 6px;color:#153b30;background:#fff}
+.dialog-body .foot-editor table input{width:100%;padding:3px 0;text-align:center;font-variant-numeric:tabular-nums}
+.dialog-body .foot-editor th input{font-weight:650;background:#eaf8f3;border-color:#ceeade;color:var(--green)}
+.foot-editor td input:focus,.foot-editor th input:focus{outline:2px solid var(--green);outline-offset:-1px}
+.foot-editor p.notice{font-size:12px;line-height:1.65}
+.foot-editor p[role=alert]{color:#ae391b}
+.scene-legend .period-picker button:disabled{color:#6f8179;background:#f5f5f5;opacity:.65}
+.scene-legend .period-picker button[aria-pressed=true]{background:#107c61;color:white}
+@media(max-width:400px){
+ .foot-editor .foot-date input{max-width:58%}
+ .dialog-body .foot-editor table input{font-size:14px}
+ .foot-editor th:first-child{width:31%;font-size:11px}
+}

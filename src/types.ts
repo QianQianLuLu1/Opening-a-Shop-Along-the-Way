@@ -1,0 +1,56 @@
+export type Industry='coffee'|'tea'|'convenience'
+export type Strategy='coverage'|'balanced'
+export type Point={id:string,name:string,lng:number,lat:number,rent:number,poiId?:string|null,address?:string|null,category?:string|null,group?:string,brand?:string,rating?:number,hours?:string,observed?:boolean,sampledBy?:string[]}
+export type OnlineOptions={radius:number,exits:number,offices:number,candidates:number,competitors:number,rent:number,qps:number,maxRequests:number}
+export const defaultOnlineOptions:OnlineOptions={radius:1500,exits:4,offices:12,candidates:8,competitors:25,rent:25000,qps:3,maxRequests:60}
+export type OnlineInput={webKey?:string,jsKey?:string,securityCode?:string,options:OnlineOptions,city:string,area:string,centerPoiId?:string,industry:Industry}
+export type PlaceItem={poiId:string,name:string,city:string,address:string,category:string,lng:number,lat:number}
+export type PlaceDetail={name:string,address:string,city:string,category:string,district:string,entrance?:string}
+export type Priorities={coverage:number,amenities:number,competition:number}
+export type Settings={strategy:Strategy,priorities:Priorities,budget:number,count:number,limit:number,closed:string[],exclude:string[],rents:Record<string,number>,weights:Record<string,number>,price:number,variable:number,fixed:number,days:number,orders:number}
+export type Network={industry:Industry,center?:[number,number]|null,centerPoiId?:string|null,amenities:Point[],sampled:Record<string,string[]>,clipped?:Record<string,string[]>,measured:Record<string,string>,calls:number,source:'live'|'demo',city:string,area:string,exits:Point[],offices:Point[],candidates:Point[],stores:Point[],competitors:Point[],times:Record<string,Record<string,number|null>>,tools:string[],warnings:string[]}
+export type SiteContext={counts:Record<string,number|null>,amenities:number|null,rivals:number|null,nearest:number|null,competition:number|null,walking:number|null,factor:number}
+export type Context={sites:Record<string,SiteContext>,notes:string[],weights:number[],coverageValue:number,balancedValue:number}
+export type Plan={ids:string[],gain:number,upper:number,weight:number,detour:number,overlap:number,duplicate:number,rent:number,covered:string[]}
+export type Route={id:string,exit:string,office:string,direct:number,weight:number,old:boolean,unknown:boolean,via:Record<string,number|null>}
+export type Gap = {
+ missed:string[],unknown:number,origins:{id:string,count:number,weight:number}[],
+ options:{id:string,covered:string[],weight:number,rent:number,extraBudget:number,extraSlots:number}[]
+}
+export type Finance={id:string,rent:number,threshold:number|null,breakEven:number|null,maxRent:number,conservative:number,base:number,optimistic:number}
+export type Result={best:Plan,balanced:Plan,context:Context,gap:Gap,second:Plan|null,baseline:Plan,singles:Plan[],plans:Plan[],total:number,existing:number,checked:number,uncertain:number,routes:Route[],finance:Finance[],stability:{label:string,ids:string[],gain:number,weight:number}[],methods:{label:string,ids:string[],gain:number,rent:number}[],warnings:string[]}
+export type Data={network:Network,settings:Settings,result:Result}
+export type Config={web:boolean,live:boolean,jsKey:string,llm:boolean,model:string,
+  amap?:{source:'env'|'session'|'none',missing:string[],options:OnlineOptions,revision:string}}
+export type View='desk'|'lab'|'report'
+export type Module='city'|'cost'|'help'|'trace'|'import'|'site'|'options'|'comparison'|'point'|'route'|'add'|'footfall'
+// Private, temporary observations. Deliberately outside Network and Settings.
+export type Footfall={day:string,times:string[],counts:Record<string,(number|null)[]>,slot:number}
+export type Message={q:string,a:string,error?:boolean}
+export type TipKind='info'|'success'|'warning'|'error'
+export const allPoints=(n:Network)=>[...n.candidates,...n.exits,...n.offices,...n.stores,...n.competitors,...n.amenities]
+export const currentPlan=(d:Data)=>d.settings.strategy==='balanced'?d.result.balanced:d.result.best
+export function gapSummary({network:n,result:{gap}}:Data){
+ const unknown=gap.unknown?'另有 '+gap.unknown+' 条路线待核实。':''
+ if(!gap.missed.length)return '当前没有确认未覆盖的正权重路线。'+unknown
+ const tops=gap.origins.slice(0,2).map(v=>n.exits.find(p=>p.id===v.id)?.name+' '+v.count+' 条').join('、')
+ const text='当前有 '+gap.missed.length+' 条正权重路线确认未覆盖。按权重看，优先核验'+tops+'。'+unknown
+ const item=gap.options[0]
+ if(!item)return text+'其余候选点均无法确认补上这些路线，可在缺口附近另选点复核。'
+ return text+'保留当前组合，再加 '+item.id+' 点可补 '+item.covered.length+' 条，月租增加 '+item.rent.toLocaleString('zh-CN')+' 元。'+
+  (item.extraSlots?'需多开 1 家。':'')+(item.extraBudget?'预算还差 '+item.extraBudget.toLocaleString('zh-CN')+' 元。':'')+'这是扩店假设，未改变当前推荐。'
+}
+export const profiles={
+ coffee:{name:'咖啡',store:'咖啡店',scene:'早高峰通勤',from:'地铁出口',to:'办公楼',rival:'咖啡',icon:'杯',finance:{price:22,variable:8,fixed:24000,orders:150}},
+ tea:{name:'茶饮',store:'茶饮店',scene:'商圈休闲',from:'交通站点',to:'商场与影院',rival:'奶茶',icon:'茶',finance:{price:18,variable:7,fixed:22000,orders:165}},
+ convenience:{name:'便利店',store:'便利店',scene:'社区归家',from:'交通站点',to:'住宅小区',rival:'便利店',icon:'店',finance:{price:25,variable:18,fixed:18000,orders:230}}
+}
+export const distance=(a:Pick<Point,'lng'|'lat'>,b:Pick<Point,'lng'|'lat'>)=>Math.round(111195*Math.hypot(a.lat-b.lat,(a.lng-b.lng)*Math.cos((a.lat+b.lat)*Math.PI/360)))
+export const samePlace=(a:Point,b:Point)=>!!a.poiId&&a.poiId===b.poiId||a.name===b.name&&distance(a,b)<15
+// An observation can already be a sampled competitor. Keep one geographic
+// marker without changing which POIs are allowed to affect the model.
+export const showRivals=(items:Point[])=>items.filter(p=>!p.observed||!items.some(x=>!x.observed&&samePlace(p,x)))
+export const money=(x:number)=>Number((x/10000).toFixed(4))+' 万'
+export const label=(p:Plan)=>p.ids.join(' + ')||'暂缓开店'
+export const duration=(s:number)=>s<60?Math.round(s)+' 秒':Math.floor(s/60)+' 分'+(s%60>=1?' '+Math.floor(s%60)+' 秒':'')
+
