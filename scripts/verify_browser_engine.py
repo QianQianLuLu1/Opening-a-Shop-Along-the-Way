@@ -5,9 +5,9 @@ import json
 from pathlib import Path
 import subprocess
 
-from scripts.verify_engine import _case
+from scripts.verify_engine import _case, _scenario
 from server.engine import solve
-from server.models import Point, Settings
+from server.models import Network, Point, Settings
 from server.sample import demo_network, refresh_demo
 from server.profiles import PROFILES, defaults
 
@@ -16,6 +16,8 @@ NODE = """
 import {solve, refreshDemo} from './src/browserEngine.ts'
 import {readFileSync} from 'node:fs'
 const cases = JSON.parse(readFileSync(0,'utf8'))
+// V3 callers do not send any of the optional field records.
+for(const key of ['reviews','waitSeconds','fieldNotes','observedSites'])delete cases[0].s[key]
 const output=cases.map(({n,s,refresh})=>{
     const start=performance.now()
     const network=refresh ? refreshDemo(n) : n
@@ -60,8 +62,21 @@ def examples():
         {"count":3,"budget":84876.39,"orders":129,"fixed":23456.78,"days":26,"price":18.88},
         {"weights":{"M1":0,"M2":0,"M3":0,"M4":0}},
         {"rents":{"C":34800},"fixed":13000,"days":23,"variable":7.8,"orders":168},
+        {"waitSeconds":{"C":15}}, {"waitSeconds":{"C":16}},
+        {"waitSeconds":{"C":16},"rents":{"C":23000}},
+        {"waitSeconds":{"C":16},"rents":{"C":22999}},
+        {"waitSeconds":{"S1":300,"B":60},"strategy":"balanced"},
+        {"waitSeconds":{"C":3600},"limit":3600},
     )):
         yield f"settings[{index}]", demo_network(), Settings(**settings), True
+    for index, updates in enumerate(({}, {"direct":405}, {"direct":406}, {"direct":901, "first":900},
+                                     {"first":263.75,"second":139.5}, {"coords":"0,0|0,0|0,0"})):
+        net = demo_network()
+        points = (net.exits[2], net.candidates[2], net.offices[7])
+        coords = "|".join(f"{p.lng:.6f},{p.lat:.6f}" for p in points)
+        review = dict(exit="M3", site="C", office="O8", coords=coords, direct=223, first=264, second=140)
+        net.times["M3"]["C"] = None
+        yield f"review[{index}]", net, Settings(reviews=[{**review, **updates}]), False
     for index in range(8):
         net = demo_network()
         net.candidates[index].lng += .000127 * (index + 1)
@@ -73,10 +88,24 @@ def examples():
                                     lng=120.20781 + index * .000127,
                                     lat=30.2502 + index * .000091, rent=17000 + 600 * index))
     yield "upper-bound", net, Settings(count=4, budget=150000), True
+    # One dominant shop and 480 distinct departure delays used to require
+    # hundreds of full rankings. Only the last crossing changes the decision.
+    def points(prefix, count):
+        return [Point(id=prefix+str(i), name=prefix+str(i), lng=120+i/1000, lat=30, rent=100)
+                for i in range(count)]
+    exits, offices, shops = points("M",12), points("O",40), points("C",20)
+    times = {a.id:{**{b.id:150 for b in offices}, **{c.id:4000 for c in shops}, "C0":70+i*40}
+             for i,a in enumerate(exits)}
+    times.update({c.id:{o.id:80+j for j,o in enumerate(offices)} for c in shops})
+    dense = Network(city="合成", area="密集压力测试", source="demo", exits=exits, offices=offices,
+                    candidates=shops, stores=[], times=times)
+    yield "dense", dense, Settings(count=4, budget=5000, limit=480, strategy="balanced"), False
     for index in range(128):
         # Keep the deliberately missing legs rather than regenerating them.
         net, settings = _case(index)
         yield f"random[{index}]", net, settings, False
+        net, settings = _scenario(index)
+        yield f"field[{index}]", net, settings, False
 
 
 def check(left, right, path):
@@ -107,9 +136,10 @@ def main():
         net = refresh_demo(n) if refresh else n
         check(net.model_dump(mode="json"), output["network"], name+".network")
         check(solve(net,s), output["result"], name+".result")
+    timing = next(out["elapsed"] for (name, *_), out in zip(cases, outputs) if name == "upper-bound")
     print(f"Python / TypeScript 一致 {len(cases)}/{len(cases)}。"
-          f"含设置、拖动和边界 {len(cases)-128} 组，随机缺失及权重样本 128 组。")
-    print(f"单次运行参考，20 选 4 浏览器引擎在 Node 中用时 {outputs[-129]['elapsed']:.1f} ms。")
+          f"含设置、拖动和边界 {len(cases)-256} 组，随机缺失及权重样本 128 组，等待和复核样本 128 组。")
+    print(f"单次运行参考，20 选 4 浏览器引擎在 Node 中用时 {timing:.1f} ms。")
 
 
 if __name__ == "__main__":

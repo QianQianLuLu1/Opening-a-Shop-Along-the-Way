@@ -7,7 +7,7 @@ from statistics import median, quantiles
 from time import perf_counter
 
 from server.engine import solve
-from server.models import Network, Priorities, Settings
+from server.models import Network, Priorities, RouteReview, Settings
 from server.sample import demo_network, refresh_demo
 
 
@@ -35,15 +35,53 @@ def _case(seed: int):
     return net, s
 
 
+def _scenario(seed: int):
+    """Field edits on top of the same sparse networks as the V3 audit."""
+    net, s = _case(seed)
+    rng = Random(seed + 10_000)
+    s.strategy = "balanced" if seed % 2 else "coverage"
+    sites = net.candidates + net.stores
+    s.waitSeconds = {p.id: rng.randrange(0, 121) for p in sites if rng.random() < .65}
+    s.weights[rng.choice(net.exits).id] = rng.choice([0., .125, 1., 10.])
+    for index in range(5):
+        a, site, b = rng.choice(net.exits), rng.choice(sites), rng.choice(net.offices)
+        # Exercise an upper-bound crossing, a shorter-than-direct anomaly,
+        # a moved pin, and both sides of the inclusive threshold.
+        direct = rng.randrange(180, 900)
+        first = direct // 2
+        extra = s.limit - s.waitSeconds.get(site.id, 0)
+        second = max(1, direct - first + [5, -2, 0, extra, extra + 1][index])
+        xyz = "|".join(f"{p.lng:.6f},{p.lat:.6f}" for p in (a, site, b))
+        s.reviews.append(RouteReview(
+            exit=a.id, site=site.id, office=b.id, coords=xyz if index != 2 else "0,0|0,0|0,0",
+            direct=901 if index == 0 else direct, first=first, second=second,
+        ))
+    return net, s
+
+
 def oracle(net: Network, s: Settings):
     """No solver helpers or NumPy. Evaluate every subset and OD pair using plain loops."""
     contenders = [p for p in net.candidates if p.id not in s.exclude]
     best, best_ids, covered, checked = None, [], set(), 0
+
+    def via(a, site, b, direct):
+        first = net.times[a.id].get(site.id)
+        second = net.times[site.id].get(b.id)
+        for review in reversed(s.reviews):
+            if (review.exit, review.site, review.office) != (a.id, site.id, b.id):
+                continue
+            if review.coords == "|".join(f"{p.lng:.6f},{p.lat:.6f}" for p in (a, site, b)):
+                first, second, direct = review.first, review.second, review.direct
+            break
+        if first is None or second is None or direct > 900 or first + second < direct - 1:
+            return None
+        return max(0, first + second - direct) + s.waitSeconds.get(site.id, 0)
+
     for bits in range(1 << len(contenders)):
         if bits.bit_count() > s.count:
             continue
         group = [p for i, p in enumerate(contenders) if bits & (1 << i)]
-        price = sum(s.rents.get(p.id, p.rent) for p in group)
+        price = round(sum(s.rents.get(p.id, p.rent) for p in group), 2)
         if price > s.budget:
             continue
         checked += int(bits != 0)
@@ -57,18 +95,17 @@ def oracle(net: Network, s: Settings):
                     continue
                 nearest = inf
                 for point in net.stores + group:
-                    first = net.times[exit_.id][point.id]
-                    second = net.times[point.id][office.id]
+                    cost = via(exit_, point, office, direct)
                     if point in net.stores:
-                        if first is None or second is None or first + second <= direct + s.limit:
+                        if cost is None or cost <= s.limit:
                             break
-                    elif first is not None and second is not None:
-                        nearest = min(nearest, first + second)
+                    elif cost is not None:
+                        nearest = min(nearest, cost)
                 else:
-                    if nearest <= direct + s.limit:
+                    if nearest <= s.limit:
                         w = s.weights.get(exit_.id, 1)
                         total += w
-                        extra += w * max(0., nearest - direct)
+                        extra += w * nearest
                         hits.add(exit_.id + "-" + office.id)
         ids = sorted(p.id for p in group)
         key = (-total, price, round(extra / total, 8) if total else 0., len(group), ids)
@@ -77,10 +114,10 @@ def oracle(net: Network, s: Settings):
     return best_ids, covered, checked
 
 
-def verify(cases=128):
+def verify(cases=128, factory=_case):
     greater, equal, skip = 0, 0, 0
     for seed in range(cases):
-        net, s = _case(seed)
+        net, s = factory(seed)
         expected, covered, checked = oracle(net, s)
         result = solve(net, s)
         best, baseline = result["best"], result["baseline"]
@@ -96,12 +133,12 @@ def verify(cases=128):
     return greater, equal, skip
 
 
-def verify_balanced(cases=256):
+def verify_balanced(cases=256, factory=_case):
     """Re-score the disclosed rows with simple loops, without solver tensor masks."""
     weights = [(60, 20, 20), (30, 50, 20), (0, 0, 1), (0, 1, 0), (75, 0, 25), (100, 0, 0)]
     changed = 0
     for seed in range(cases):
-        net, settings = _case(seed)
+        net, settings = factory(seed)
         a, b, c = weights[seed % len(weights)]
         settings.priorities = Priorities(coverage=a, amenities=b, competition=c)
         settings.strategy = "balanced"
@@ -153,6 +190,8 @@ def _benchmark(n):
 def main():
     greater, equal, skip = verify()
     changed = verify_balanced()
+    scenarios = sum(verify(128, _scenario))
+    reviewed = verify_balanced(128, _scenario)
     r = solve(demo_network(), Settings())
     table = "\n".join(
         f'| {m["label"]} | {" + ".join(m["ids"])} | {m["rent"]:,.0f} | {m["gain"]} |'
@@ -198,9 +237,17 @@ def main():
 3. 对每条确定新增的路线，只取能覆盖它的最高点位系数，乘以出口权重后汇总。同分时沿用覆盖优先的排序。默认样板两案的综合得分分别为 {r["context"]["coverageValue"]:.4f} 和 {r["context"]["balancedValue"]:.4f}。系数代表决策偏好，无法解释为到店概率或预期收入。
 4. 使用 256 组随机输入、6 种权重组合，以公开的逐条绕行和点位系数为输入，单独枚举可负担方案。选中集合与得分均通过 256 / 256 组对照。其中 {changed} 组的综合权衡选择不同于覆盖优先。该步骤检验组合求解，配套与竞争取样由单元测试另行验证。
 
-## 04 / 本机计算用时
+## 04 / 现场等待与详细步行复核
 
-使用相同街区的 4 个出口、12 个楼宇入口，预热一次后每组运行 30 次完整求解，包含经营、基线与敏感性分析。以下时间排除网络请求、模型调用和界面渲染。
+原始步行时间矩阵决定直达不超过 15 分钟的入样范围。复核只替换坐标仍相符的一个起点、门店与目的地组合的步行绕行量。详细规划跨过入样边界，或两段合计比直达少超过 1 秒时，该条经店路径标为未知。再将各店等待时长加到有效绕行上，新店、旧店采用相同规则。
+
+默认咖啡样板中，M3 经 C 至 O8 的步行绕行是 165 秒。若 C 店所有路线均等待 15 秒，该条恰好符合 180 秒上限。等待增加到 16 秒，B + C 与 B + H 均可新增 16 条，B + H 以每月少花 6,000 元胜出。此时若 C 店月租降至 23,000 元，B + H 仍因平均绕行更短胜出。C 店要进入覆盖优先组合，整元月租最高 22,999 元。这些数字仅用于合成案例验证。
+
+将随机样本加入新旧店等待、零权重、仍有效及已失效的三点复核。覆盖优先经独立枚举验证一致 {scenarios} / 128 组。使用同一批样本对综合权衡另作逐条复核，128 / 128 组一致，其中 {reviewed} 组综合权衡的选择与覆盖优先不同。
+
+## 05 / 本机计算用时
+
+使用相同街区的 4 个出口、12 个楼宇入口，预热一次后每组运行 30 次完整求解，包含经营、基线、敏感性分析与关键路线试算。以下时间排除网络请求、模型调用和界面渲染。
 
 | 候选点 | 最多开店 | 预算内组合 | 中位数 ms | P95 ms |
 |---:|---:|---:|---:|---:|
@@ -209,7 +256,7 @@ def main():
 
 ## 复现
 
-在[源码环境](../README.md#从源码启动)中使用已安装项目依赖的 Python，运行 `python -X utf8 -m scripts.verify_engine` 重新生成本报告。本机耗时会随环境变化。安装 pytest 后运行 `python -m pytest tests/test_engine.py tests/test_v3.py -q` 可检查缺失、阈值和边界情况。
+在[源码环境](../README.md#从源码启动)中使用已安装项目依赖的 Python，运行 `python -X utf8 -m scripts.verify_engine` 重新生成本报告。本机耗时会随环境变化。安装 pytest 后运行 `python -m pytest tests/test_engine.py tests/test_v3.py tests/test_v4_engine.py -q` 可检查缺失、阈值和边界情况。
 """
     dest = Path(__file__).resolve().parents[1] / "docs" / "validation.md"
     dest.parent.mkdir(exist_ok=True)

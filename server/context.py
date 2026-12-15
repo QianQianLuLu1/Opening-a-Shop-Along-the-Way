@@ -1,4 +1,5 @@
 """Comparable site evidence. Distances are local straight lines, never walking times."""
+from collections.abc import Callable
 from math import cos, floor, hypot, radians
 from .models import Network, Settings, Point
 from .profiles import PROFILES
@@ -74,3 +75,69 @@ def coverage_gap(routes: list[dict], plan: dict, singles: list[dict], settings: 
     return dict(missed=sorted(missed), unknown=unknown,
                 origins=sorted(origins.values(), key=lambda x: (-x["weight"], -x["count"], x["id"])),
                 options=sorted(options, key=lambda x: (-x["weight"], x["rent"], x["id"])))
+
+
+def inspections(routes: list[dict], plan: dict, other: dict | None, singles: list[dict],
+                stores: list[Point], s: Settings, trial: Callable[[str, int], dict]) -> list[dict]:
+    """Choose up to three specific walks that can resolve a decision.
+
+    Test a queue for every route served by exactly one selected site. The
+    queue applies to that entire site, so rank by the actual winning portfolio
+    after the change. A missing leg offers a verification task, never a guess.
+    """
+    affordable = [x["ids"][0] for x in singles if x["rent"] <= s.budget]
+    if not affordable or not s.count:
+        return []
+    compared = set(other["covered"]) if other else set()
+    priority = list(dict.fromkeys(plan["ids"] + (other["ids"] if other else []) + affordable))
+    probes, pending = [], []
+    for row in routes:
+        if row["old"] or row["weight"] <= 0:
+            continue
+        via = row["via"]
+        unique = [i for i in plan["ids"] if via[i] is not None and via[i] <= s.limit]
+        if row["unknown"]:
+            if not any(via[i] is None or via[i] <= s.limit for i in affordable):
+                continue
+            site = next(p.id for p in stores if via[p.id] is None)
+            reason = "旧店路径待核实，影响新增判定"
+            rank = 0
+        elif len(unique) == 1:
+            site = unique[0]
+            different = other is not None and row["id"] not in compared
+            reason = "备选未覆盖这条路线" if different else "当前组合仅此店可覆盖"
+            rank = 0 if different else 1
+        elif not unique:
+            site = next((i for i in priority if via[i] is None), None)
+            if site is None:
+                continue
+            reason = "经店路径待核实，暂未计入覆盖"
+            rank = 1 if site in plan["ids"] else 2
+        else:
+            continue
+
+        walk = row["walkVia"][site]
+        wait = s.waitSeconds.get(site, 0)
+        slack = None if walk is None else s.limit - via[site]
+        # The current limit is inclusive. Report the first whole second
+        # above it as an absolute wait, even after an earlier field edit.
+        trigger = None if walk is None else floor(s.limit - walk) + 1
+        item = dict(exit=row["exit"], office=row["office"], site=site, routeId=row["id"],
+                    walk=walk, wait=wait, slack=slack, testWait=trigger if trigger and trigger <= 3600 else None,
+                    after=None, reason=reason)
+        key = (rank, slack or 0, -row["weight"], row["id"], site)
+        (pending if walk is None else probes).append((key, item))
+
+    flips, stable = [], []
+    for _, item in sorted(probes, key=lambda pair: pair[0]):
+        if item["testWait"] is not None:
+            item["after"] = trial(item["site"], item["testWait"])
+            if item["after"]["ids"] != plan["ids"]:
+                item["reason"] += "，试算后推荐改变"
+                flips.append(item)
+                if len(flips) == 3:
+                    return flips
+                continue
+        stable.append(item)
+    uncertain = [item for _, item in sorted(pending, key=lambda pair: pair[0])]
+    return (flips + uncertain + stable)[:3]

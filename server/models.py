@@ -1,6 +1,6 @@
 """Public request models. All walking times are directional and expressed in seconds."""
 from decimal import Decimal, ROUND_HALF_UP
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -35,6 +35,12 @@ POI_ID_PATTERN = r"^[A-Za-z0-9_-]{1,128}$"
 Industry = Literal["coffee", "tea", "convenience"]
 
 
+class Indoor(_FiniteModel):
+    cpid: str = Field(min_length=1, max_length=128)
+    floor: int | None = Field(default=None, exclude_if=lambda v: v is None)
+    truefloor: str | None = Field(default=None, max_length=32, exclude_if=lambda v: v is None)
+
+
 class Point(_FiniteModel):
     id: str = Field(min_length=1, max_length=128)
     name: str = Field(min_length=1, max_length=180)
@@ -49,6 +55,8 @@ class Point(_FiniteModel):
     brand: str | None = Field(default=None, max_length=80, exclude_if=lambda v: v is None)
     rating: float | None = Field(default=None, ge=0, le=5, exclude_if=lambda v: v is None)
     hours: str | None = Field(default=None, max_length=160, exclude_if=lambda v: v is None)
+    indoor: Indoor | None = Field(default=None, exclude_if=lambda v: v is None)
+    anchor: Literal["entrance", "exit", "poi", "stop"] | None = Field(default=None, exclude_if=lambda v: v is None)
     observed: bool = Field(default=False, exclude_if=lambda v: not v)
     # Candidate queries that returned this POI. Dropping one origin must not
     # remove a shared result still supported by a different, unchanged query.
@@ -81,6 +89,7 @@ class Network(_FiniteModel):
     times: dict[str, dict[str, float | None]] = Field(default_factory=dict)
     warnings: list[str] = Field(default_factory=list)
     tools: list[str] = Field(default_factory=list)
+    historyTools: list[str] = Field(default_factory=list)
 
     @model_validator(mode='after')
     def check_network(self):
@@ -98,6 +107,17 @@ class Priorities(_FiniteModel):
     competition: int = Field(default=20, ge=0, le=100)
 
 
+class RouteReview(_FiniteModel):
+    """Detailed walking times for exactly one exit → site → destination triple."""
+    exit: str = Field(min_length=1, max_length=128)
+    site: str = Field(min_length=1, max_length=128)
+    office: str = Field(min_length=1, max_length=128)
+    direct: float = Field(gt=0, le=86400, strict=True)
+    first: float = Field(gt=0, le=86400, strict=True)
+    second: float = Field(gt=0, le=86400, strict=True)
+    coords: str = Field(min_length=1, max_length=96)
+
+
 class Settings(_FiniteModel):
     priorities: Priorities = Field(default_factory=Priorities)
     strategy: Literal["coverage", "balanced"] = "coverage"
@@ -107,6 +127,10 @@ class Settings(_FiniteModel):
     closed: list[str] = Field(default_factory=list)
     exclude: list[str] = Field(default_factory=list)
     rents: dict[str, float] = Field(default_factory=dict)
+    waitSeconds: dict[str, Annotated[int, Field(strict=True, ge=0, le=3600)]] = Field(default_factory=dict)
+    reviews: list[RouteReview] = Field(default_factory=list)
+    fieldNotes: dict[str, Annotated[str, Field(max_length=160)]] = Field(default_factory=dict)
+    observedSites: list[str] = Field(default_factory=list)
     weights: dict[str, float] = Field(default_factory=dict)
     price: float = Field(default=22, ge=0, le=1e6)
     variable: float = Field(default=8, ge=0, le=1e6)

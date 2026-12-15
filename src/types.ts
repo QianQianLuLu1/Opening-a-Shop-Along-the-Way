@@ -1,24 +1,33 @@
 export type Industry='coffee'|'tea'|'convenience'
 export type Strategy='coverage'|'balanced'
-export type Point={id:string,name:string,lng:number,lat:number,rent:number,poiId?:string|null,address?:string|null,category?:string|null,group?:string,brand?:string,rating?:number,hours?:string,observed?:boolean,sampledBy?:string[]}
+export type Indoor={cpid:string,floor?:number,truefloor?:string}
+export type Point={id:string,name:string,lng:number,lat:number,rent:number,poiId?:string|null,address?:string|null,category?:string|null,group?:string,brand?:string,rating?:number,hours?:string,observed?:boolean,sampledBy?:string[],indoor?:Indoor,anchor?:'entrance'|'exit'|'poi'|'stop'}
 export type OnlineOptions={radius:number,exits:number,offices:number,candidates:number,competitors:number,rent:number,qps:number,maxRequests:number}
 export const defaultOnlineOptions:OnlineOptions={radius:1500,exits:4,offices:12,candidates:8,competitors:25,rent:25000,qps:3,maxRequests:60}
 export type OnlineInput={webKey?:string,jsKey?:string,securityCode?:string,options:OnlineOptions,city:string,area:string,centerPoiId?:string,industry:Industry}
 export type PlaceItem={poiId:string,name:string,city:string,address:string,category:string,lng:number,lat:number}
-export type PlaceDetail={name:string,address:string,city:string,category:string,district:string,entrance?:string}
+export type PlaceDetail={name:string,address:string,city:string,category:string,district:string,entrance?:string,indoor?:Indoor}
 export type Priorities={coverage:number,amenities:number,competition:number}
-export type Settings={strategy:Strategy,priorities:Priorities,budget:number,count:number,limit:number,closed:string[],exclude:string[],rents:Record<string,number>,weights:Record<string,number>,price:number,variable:number,fixed:number,days:number,orders:number}
-export type Network={industry:Industry,center?:[number,number]|null,centerPoiId?:string|null,amenities:Point[],sampled:Record<string,string[]>,clipped?:Record<string,string[]>,measured:Record<string,string>,calls:number,source:'live'|'demo',city:string,area:string,exits:Point[],offices:Point[],candidates:Point[],stores:Point[],competitors:Point[],times:Record<string,Record<string,number|null>>,tools:string[],warnings:string[]}
+export type RouteReview={exit:string,site:string,office:string,direct:number,first:number,second:number,coords:string}
+export type Settings={
+ strategy:Strategy,priorities:Priorities,budget:number,count:number,limit:number,closed:string[],exclude:string[],
+ rents:Record<string,number>,weights:Record<string,number>,price:number,variable:number,fixed:number,days:number,orders:number,
+ waitSeconds?:Record<string,number>,reviews?:RouteReview[],fieldNotes?:Record<string,string>,observedSites?:string[]
+}
+export type Network={industry:Industry,center?:[number,number]|null,centerPoiId?:string|null,amenities:Point[],sampled:Record<string,string[]>,clipped?:Record<string,string[]>,measured:Record<string,string>,calls:number,source:'live'|'demo',city:string,area:string,exits:Point[],offices:Point[],candidates:Point[],stores:Point[],competitors:Point[],times:Record<string,Record<string,number|null>>,tools:string[],historyTools?:string[],warnings:string[]}
 export type SiteContext={counts:Record<string,number|null>,amenities:number|null,rivals:number|null,nearest:number|null,competition:number|null,walking:number|null,factor:number}
 export type Context={sites:Record<string,SiteContext>,notes:string[],weights:number[],coverageValue:number,balancedValue:number}
 export type Plan={ids:string[],gain:number,upper:number,weight:number,detour:number,overlap:number,duplicate:number,rent:number,covered:string[]}
-export type Route={id:string,exit:string,office:string,direct:number,weight:number,old:boolean,unknown:boolean,via:Record<string,number|null>}
+export type Route={id:string,exit:string,office:string,direct:number,weight:number,old:boolean,unknown:boolean,
+ via:Record<string,number|null>,walkVia:Record<string,number|null>,reviewed:string[]}
+export type Inspection={exit:string,site:string,office:string,routeId:string,walk:number|null,wait:number,
+ slack:number|null,testWait:number|null,after:Plan|null,reason:string}
 export type Gap = {
  missed:string[],unknown:number,origins:{id:string,count:number,weight:number}[],
  options:{id:string,covered:string[],weight:number,rent:number,extraBudget:number,extraSlots:number}[]
 }
 export type Finance={id:string,rent:number,threshold:number|null,breakEven:number|null,maxRent:number,conservative:number,base:number,optimistic:number}
-export type Result={best:Plan,balanced:Plan,context:Context,gap:Gap,second:Plan|null,baseline:Plan,singles:Plan[],plans:Plan[],total:number,existing:number,checked:number,uncertain:number,routes:Route[],finance:Finance[],stability:{label:string,ids:string[],gain:number,weight:number}[],methods:{label:string,ids:string[],gain:number,rent:number}[],warnings:string[]}
+export type Result={best:Plan,balanced:Plan,context:Context,gap:Gap,inspections:Inspection[],second:Plan|null,baseline:Plan,singles:Plan[],plans:Plan[],total:number,existing:number,checked:number,uncertain:number,routes:Route[],finance:Finance[],stability:{label:string,ids:string[],gain:number,weight:number}[],methods:{label:string,ids:string[],gain:number,rent:number}[],warnings:string[]}
 export type Data={network:Network,settings:Settings,result:Result}
 export type Config={web:boolean,live:boolean,jsKey:string,llm:boolean,model:string,
   amap?:{source:'env'|'session'|'none',missing:string[],options:OnlineOptions,revision:string}}

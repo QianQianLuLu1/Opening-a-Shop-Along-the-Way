@@ -1,12 +1,13 @@
 """Exact maximum coverage for a small store network. No model output enters the objective."""
 from dataclasses import dataclass
+from functools import cache
 from itertools import combinations
 from math import cos, hypot, radians
 
 import numpy as np
 
 from .models import Network, Point, Settings
-from .context import coverage_gap, evidence
+from .context import coverage_gap, evidence, inspections
 
 
 def _metres(a: Point, b: Point):
@@ -25,17 +26,25 @@ class _Data:
     candidates: list
     stores: list
     walking: np.ndarray
+    walk_detour: np.ndarray
     detour: np.ndarray
+    reviewed: np.ndarray
     straight: np.ndarray
     weights: np.ndarray
     rents: np.ndarray
     missing: int
     inconsistent: int
+    stale: int
+    outside: int
 
     @classmethod
     def prepare(cls, net: Network, s: Settings):
         candidates = sorted((p for p in net.candidates if p.id not in s.exclude), key=lambda p: p.id)
         sites = candidates + net.stores
+        # A review belongs to three exact anchors. Even when the shop keeps
+        # its ID after a move, never copy the old journey onto the new pin.
+        coords = {p.id: f"{p.lng:.6f},{p.lat:.6f}" for p in net.exits + sites + net.offices} if s.reviews else {}
+        reviews = {(v.exit, v.site, v.office): v for v in s.reviews}
         pairs, missing = [], 0
         for a in net.exits:
             if a.id in s.closed:
@@ -47,23 +56,44 @@ class _Data:
                 elif direct <= 900:
                     pairs.append((a, b, direct))
         shape = (len(sites), len(pairs))
-        walking, detour, straight = [np.empty(shape) for _ in range(3)]
-        inconsistent = 0
+        walking, walk_detour, straight = [np.empty(shape) for _ in range(3)]
+        reviewed = np.zeros(shape, dtype=bool)
+        inconsistent = stale = outside = 0
         for i, site in enumerate(sites):
             for j, (a, b, direct) in enumerate(pairs):
                 walking[i, j] = _leg(net, a, site)
-                via = walking[i, j] + _leg(net, site, b)
+                review = reviews.get((a.id, site.id, b.id))
+                if review and review.coords != "|".join((coords[a.id], coords[site.id], coords[b.id])):
+                    stale += 1
+                    review = None
+                # Use a matched triple as a whole. Mixing a detailed first
+                # leg with a matrix direct time breaks detour comparisons.
+                if review:
+                    via = review.first + review.second
+                    reference = review.direct
+                else:
+                    via = walking[i, j] + _leg(net, site, b)
+                    reference = direct
                 # One second is possible when separately rounded. Larger shortcuts
                 # point to incompatible route snaps or costs and require verification.
-                if via < direct - 1:
+                if reference > 900:
+                    outside += 1
+                    walk_detour[i, j] = np.nan
+                elif via < reference - 1:
                     inconsistent += 1
-                    detour[i, j] = np.nan
+                    walk_detour[i, j] = np.nan
                 else:
-                    detour[i, j] = max(via - direct, 0.)
+                    walk_detour[i, j] = max(via - reference, 0.)
+                    reviewed[i, j] = review is not None
                 straight[i, j] = _metres(a, site)
-        return cls(pairs, candidates, net.stores, walking, detour, straight,
+        # Compare walking times before adding a queue. A wait must never
+        # turn an inconsistent pair of legs into credible evidence.
+        waits = np.array([s.waitSeconds.get(p.id, 0) for p in sites], dtype=float)
+        detour = walk_detour + waits[:, None]
+        return cls(pairs, candidates, net.stores, walking, walk_detour, detour, reviewed, straight,
                    np.array([s.weights.get(a.id, 1) for a, _, _ in pairs], dtype=float),
-                   np.array([s.rents.get(p.id, p.rent) for p in candidates], dtype=float), missing, inconsistent)
+                   np.array([s.rents.get(p.id, p.rent) for p in candidates], dtype=float),
+                   missing, inconsistent, stale, outside)
 
     @property
     def route_ids(self):
@@ -75,10 +105,10 @@ def _sets(n, k):
 
 
 class _Scores:
-    def __init__(self, data: _Data, costs, limit: int, count: int):
+    def __init__(self, data: _Data, costs, limit: int, count: int, *, options=None):
         self.data = data
         n = len(data.candidates)
-        self.options = _sets(n, max(count, 1))
+        self.options = _sets(n, max(count, 1)) if options is None else list(options)
         self.index = {c: i for i, c in enumerate(self.options)}
         self.options.append(())  # always available, including zero-budget cases
         self.index[()] = len(self.options) - 1
@@ -174,6 +204,9 @@ class _Scores:
             {"id": f"{a.id}-{b.id}", "exit": a.id, "office": b.id,
              "direct": direct, "weight": float(self.data.weights[i]),
              "old": bool(self.old[i]), "unknown": bool(self.unknown[i]),
+               "reviewed": [p.id for p, used in zip(sites, self.data.reviewed[:, i]) if used],
+               "walkVia": {p.id: None if np.isnan(t) else float(t)
+                           for p, t in zip(sites, self.data.walk_detour[:, i])},
              "via": {p.id: None if np.isnan(t) else float(t)
                      for p, t in zip(sites, self.data.detour[:, i])}}
             for i, (a, b, direct) in enumerate(self.data.pairs)
@@ -235,6 +268,97 @@ def _stability(scores, s, net, best):
     return rows
 
 
+def _adjusted_values(scores: _Scores, quality, count: int):
+    """Each covered route contributes at most one site's coefficient."""
+    adjusted = np.zeros_like(scores.minima)
+    for j in range(count):
+        ix = np.flatnonzero(scores.sizes > j)
+        if ix.size:
+            site = np.array([scores.options[i][j] for i in ix])
+            adjusted[ix] = np.maximum(adjusted[ix], scores.hits[site] * quality[site, None])
+    # Sum rounded contributions as integers to avoid different reduction orders in JS.
+    return np.rint(adjusted * scores.confirmed * scores.data.weights * 1e8).sum(axis=1) / 1e8
+
+
+def _wait_trials(scores: _Scores, ranked: list[int], totals, quality, s: Settings):
+    """Rescore just the portfolios that can win after increasing one queue.
+
+    Longer waits cannot add coverage, improve quality or shorten a covered
+    walk. In the original ranking the first portfolio without this site is
+    an unchanged alternative. All portfolios below it can be skipped.
+    """
+    order = sorted(ranked, key=lambda i: -totals[i]) if s.strategy == "balanced" else ranked
+    indices = {p.id: j for j, p in enumerate(scores.data.candidates)}
+
+    @cache
+    def contenders(j):
+        prefix = []
+        for i in order:
+            prefix.append(i)
+            if j not in scores.options[i]:
+                break
+        # Preserve size/lexical tie breaking in the reduced search.
+        ix = np.array(sorted(prefix), dtype=int)
+        weights = scores.data.weights
+        # In a dense network one critical site can occur in 1,160 portfolios.
+        # Sweep its thresholds once. Only tied leaders need a new average
+        # detour. For arbitrary decimal weights retain the full sum order to
+        # avoid changing an 8-digit rounding tie by subtracting in stages.
+        if len(ix) < 12 or not np.all(weights * 1024 == np.rint(weights * 1024)):
+            return lambda wait: ix
+        routes = np.flatnonzero(scores.confirmed[j] & (weights > 0))
+        walk = scores.data.walk_detour[j, routes]
+        event_order = np.argsort(-walk)
+        routes = routes[event_order]
+        triggers = np.floor(s.limit - walk[event_order]) + 1
+        without = np.array([scores.index[tuple(k for k in scores.options[i] if k != j)] for i in ix])
+        changed = scores.mask[ix, j, None]
+        lost = changed & ~scores.confirmed[np.ix_(without, routes)]
+        loss = np.cumsum(lost * weights[routes], axis=1)
+        if s.strategy == "balanced":
+            # A shared trip may lose quality without losing coverage.
+            alternative = np.zeros_like(loss)
+            for k, factor in enumerate(quality):
+                if k != j:
+                    served = scores.mask[ix, k, None] & scores.hits[k, routes]
+                    np.maximum(alternative, factor, where=served, out=alternative)
+            diff = np.rint(quality[j] * weights[routes] * 1e8) - np.rint(alternative * weights[routes] * 1e8)
+            value_loss = np.cumsum(changed * np.maximum(0, diff), axis=1)
+
+        def leaders(wait):
+            event = np.searchsorted(triggers, wait, side="right") - 1
+            if event < 0:
+                return ix
+            weight = scores.weight[ix] - loss[:, event]
+            keep = weight > 0
+            if not keep.any():
+                return ix[keep]
+            if s.strategy == "balanced":
+                value = np.rint(totals[ix] * 1e8) - value_loss[:, event]
+                keep &= value == value[keep].max()
+            keep &= weight == weight[keep].max()
+            keep &= scores.rent[ix] == scores.rent[ix][keep].min()
+            return ix[keep]
+
+        return leaders
+
+    @cache
+    def trial(site: str, wait: int) -> dict:
+        j = indices[site]
+        times = scores.data.detour.copy()
+        times[j] = scores.data.walk_detour[j] + wait
+        options = [scores.options[i] for i in contenders(j)(wait)]
+        tested = _Scores(scores.data, times, s.limit, s.count, options=options)
+        eligible = [int(i) for i in tested.order if tested.weight[i] > 0]
+        selected = eligible[0] if eligible else tested.index[()]
+        if eligible and s.strategy == "balanced":
+            values = _adjusted_values(tested, quality, s.count)
+            selected = min(eligible, key=lambda i: -values[i])
+        return tested.plan(selected)
+
+    return trial
+
+
 def solve(net: Network, settings: Settings) -> dict:
     """Solve all valid portfolios, including those using fewer than the allowed stores."""
     s = settings
@@ -250,6 +374,10 @@ def solve(net: Network, settings: Settings) -> dict:
         warnings.append(f"{data.missing} 条直达路线缺失，未纳入 15 分钟样本。")
     if data.inconsistent:
         warnings.append(f"{data.inconsistent} 个经过门店的用时比直达少超过 1 秒，已按未知处理，请核对导航入口。")
+    if data.stale:
+        warnings.append(f"{data.stale} 条复核记录与当前坐标不符，已忽略并沿用步行矩阵。")
+    if data.outside:
+        warnings.append(f"{data.outside} 条详细复核的直达用时超过 15 分钟，相关经店路径按未知处理。")
     unknown = int((scores.unknown | scores.missing.any(axis=0)).sum())
     if unknown:
         warnings.append(f"{unknown} 条样本存在未核实路段，按确定新增下界排序。")
@@ -267,24 +395,20 @@ def solve(net: Network, settings: Settings) -> dict:
                     "gain": int(scores.gain[best]), "rent": float(scores.rent[best])})
     context = evidence(net, settings, data.candidates)
     quality = np.array([context["sites"][p.id]["factor"] for p in data.candidates])
-    # A route contributes the highest coefficient among the stores that can serve it.
-    # Accumulate once per portfolio, irrespective of number of overlapping sites.
-    adjusted = np.zeros_like(scores.minima)
-    for j in range(s.count):
-        ix = np.flatnonzero(scores.sizes > j)
-        if ix.size:
-            site = np.array([scores.options[i][j] for i in ix])
-            adjusted[ix] = np.maximum(adjusted[ix], scores.hits[site] * quality[site, None])
-    # Sum rounded contributions as integers to avoid different reduction orders in JS.
-    totals = np.rint(adjusted * scores.confirmed * data.weights * 1e8).sum(axis=1) / 1e8
+    totals = _adjusted_values(scores, quality, s.count)
     balanced = min(ranked, key=lambda i: -totals[i], default=best)
     context.update(coverageValue=float(totals[best]), balancedValue=float(totals[balanced]))
     routes = scores.routes()
     preferred, alternative = scores.plan(best), scores.plan(balanced)
-    gap = coverage_gap(routes, alternative if s.strategy=="balanced" else preferred, singles, s)
+    active = alternative if s.strategy == "balanced" else preferred
+    second = plans[1] if len(plans) >= 2 else None
+    compare = preferred if active["ids"] != preferred["ids"] else second
+    gap = coverage_gap(routes, active, singles, s)
+    checks = inspections(routes, active, compare, singles, net.stores, s,
+                         _wait_trials(scores, ranked, totals, quality, s))
     return {
-        "balanced": alternative, "context": context, "gap": gap,
-        "best": preferred, "second": plans[1] if len(plans) >= 2 else None,
+        "balanced": alternative, "context": context, "gap": gap, "inspections": checks,
+        "best": preferred, "second": second,
         "baseline": scores.plan(scores.baseline(s)), "singles": singles, "plans": plans,
         "total": len(data.pairs), "existing": int(scores.old.sum()),
         "checked": int(feasible.sum()) - 1, "uncertain": unknown,
