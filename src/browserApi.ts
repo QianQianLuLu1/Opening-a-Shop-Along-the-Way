@@ -1,4 +1,5 @@
 import {solve,refreshDemo} from './browserEngine'
+import {localRequest,inspectionText,explainEdit,fieldReport} from './agent'
 import {Data,Settings,Network,label,Industry,currentPlan,profiles,gapSummary} from './types'
 
 const seed=(industry:Industry='coffee')=>(window as unknown as {__SHUNLU_CASE__:Record<Industry,{network:Network,settings:Settings}>}).__SHUNLU_CASE__[industry]
@@ -17,8 +18,7 @@ function parse(text:string, settings:Settings, n:Network){
  if(limit&&(limit[0]===q||!/^(\d+\.?\d*)(分钟|秒)$/.test(limit[0])))s.limit=Math.round(+limit[1]*(limit[2]==='分钟'?60:1))
  if(price)s.price=+price[1]
  if(orders)s.orders=+orders[1]
- const offer=q.match(/(?:([A-T])点?的?)?(?:月租金?|租金|预算)(?:总预算)?(上调|下调|提高|减少|上涨|降低|增加|下降|降|涨|调高|调低|上限|只剩)?[为改到成是]*(\d+\.?\d*)(万|%|％|成)?/i)
- if(offer){
+ for(const offer of q.matchAll(/(?:([A-T])(?:点位|点|店|号)?的?)?(?:月租金?|租金|预算)(?:总预算)?(上调|下调|提高|减少|上涨|降低|增加|下降|降|涨|调高|调低|上限|只剩)?[为改到成是至]*(\d+\.?\d*)(万|%|％|成)?/gi)){
   const id=offer[1]?.toUpperCase(),adjust=offer[2]||'',num=+offer[3],unit=offer[4]
   const before=id?s.rents[id]??n.candidates.find(p=>p.id===id)?.rent??0:s.budget
   const sign=/减|降|低|下/.test(adjust)?-1:1
@@ -43,6 +43,11 @@ function parse(text:string, settings:Settings, n:Network){
 
 function explanation(q:string,{settings:s,result:r,network:n}:Data){
  const b=currentPlan({settings:s,result:r,network:n}),alt=label(b)===label(r.best)?r.second:r.best
+ if(/复核|先查|实勘|现场|风险|临界|核查|推翻|为什么选|排队/.test(q)){
+    const target=q.toUpperCase().match(/(?<![A-Z0-9])[A-T](?![A-Z0-9]|口)/)?.[0]
+    const check=r.inspections.find(x=>!target||x.site===target)
+    if(check)return inspectionText({settings:s,result:r,network:n},check)
+ }
  if(/缺口|未覆盖|盲区|补点/.test(q))return gapSummary({network:n,result:r,settings:s})
  if(/双方案|综合|覆盖优先|两套方案/.test(q)){
    const a=r.best,c=r.balanced
@@ -82,23 +87,29 @@ function printout(data:Data){
  '## 单店经营门槛','单均贡献 '+(s.price-s.variable).toFixed(2)+' 元，月固定支出（除租金）'+s.fixed+' 元，营业 '+s.days+' 天，日均 '+s.orders+' 单。',
  '|点位|月租|保本单量/日|保守结余|基准结余|乐观结余|','|---|---:|---:|---:|---:|---:|',
  ...r.finance.map(f=>'|'+[f.id,f.rent,f.breakEven??'无法保本',f.conservative,f.base,f.optimistic].join('|')+'|'),
- '## 实勘核查','- 复走目标时段动线，核实门禁、过街与步行时间。','- 分时段记录客流和转化，取得真实报价，回填复算。'].join('\n')
+ ...fieldReport(data),'## 实勘核查','- 复走目标时段动线，核实门禁、过街与步行时间。','- 分时段记录客流和转化，取得真实报价，回填复算。'].join('\n')
 }
 
 export function offline(path:string,body:unknown){
  if(path==='status')return {live:false,web:false,jsKey:'',llm:false,model:'浏览器规则'}
- const req=body as {network:Network,settings:Settings,text?:string}
+ const req=body as {network:Network,settings:Settings,text?:string,focusSite?:string}
  if(path==='demo'||path.startsWith('demo?')){
    const data=structuredClone(seed((new URLSearchParams(path.split('?')[1]).get('industry')||'coffee') as Industry))
    return {...data,result:solve(data.network,data.settings)}
  }
  if(!req?.network||req.network.source!=='demo')throw Error('此版本仅计算合成案例')
  const n=path==='analyze'?refreshDemo(req.network):req.network
- const s=path==='chat'?parse(req.text!,req.settings,n):req.settings
+ const intent=path==='chat'?localRequest(req.text!,req.settings,n,parse,req.focusSite):undefined
+ const s=intent?.settings??req.settings
  const result=solve(n,s)
  const data={network:n,settings:s,result}
  if(path==='simulate')return result
- if(path==='chat')return {...data,text:explanation(req.text!,data)}
+ if(intent){
+   const focusSite=intent.focusSite
+   const text='message' in intent?intent.message:'changed' in intent&&intent.changed&&focusSite?
+      explainEdit(data,{...req,result:solve(n,req.settings)},focusSite):explanation(req.text!,data)
+   return {...data,text,focusSite}
+ }
  if(path==='report')return {markdown:printout(data)}
  if(path==='analyze')return data
  throw Error('请在完整版中连接高德')

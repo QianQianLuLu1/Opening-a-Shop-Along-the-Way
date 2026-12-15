@@ -28,9 +28,9 @@ from .models import Network, OnlineOptions, Point, POI_ID_PATTERN, Settings, Ind
 from .profiles import defaults as industry_defaults
 from .sample import demo_network, refresh_demo
 from .engine import solve
-from .advisor import local_intent, respond, report
+from .advisor import scenario_intent, scenario_answer, respond, report
 
-app = FastAPI(title="顺路开店", version="3.0")
+app = FastAPI(title="顺路开店", version="4.0")
 providers_lock = asyncio.Semaphore(2)
 ledger = deque()
 sessions = amap_config.Sessions()
@@ -225,7 +225,7 @@ async def search(req: Search, request: Request):
 @app.post("/api/amap/detail")
 async def detail(req: Detail, request: Request):
     with amap_config.bind(resolve(request, online=True)):
-        return await providers.detail(req.poiId, req.lng, req.lat)
+        return await providers.detail(req.poiId, req.lng, req.lat, extended=True)
 
 
 def _jsonp(callback: str, content: bytes) -> Response:
@@ -296,6 +296,7 @@ class Case(BaseModel):
 
 class Chat(Case):
     text:str=Field(min_length=1,max_length=600)
+    focusSite:str|None=Field(default=None,max_length=128)
 
 
 class RouteQuery(BaseModel):
@@ -379,7 +380,13 @@ def simulate(req:Case):
 async def chat(req:Chat):
     warning=""
     patch={}
-    if LLM:
+    explicit, focus, clarification = scenario_intent(req.text, req.settings, req.network, req.focusSite)
+    if clarification:
+        return dict(text=clarification, focusSite=focus, settings=req.settings.model_dump(),
+                    result=await run_in_threadpool(solve,req.network,req.settings))
+    scenario = "waitSeconds" in explicit or "rents" in explicit
+    # Unambiguous local operations should not be reinterpreted by a model.
+    if LLM and not scenario and not re.search(r"(?i)(?:[a-f0-9]{32}|sk-[a-z0-9_-]{16,})", req.text):
         from .providers import parse_intent
         charge()
         try:
@@ -394,7 +401,6 @@ async def chat(req:Chat):
             if c in req.text and a in req.text:
                 city,area=c,a
                 break
-    explicit=local_intent(req.text,req.settings,req.network)
     if "rents" in explicit and "budget" not in explicit:
         patch.pop("budget",None)
     patch.update(explicit)
@@ -408,8 +414,12 @@ async def chat(req:Chat):
                     result=await run_in_threadpool(solve,req.network,req.settings))
     result=await run_in_threadpool(solve,req.network,settings)
     query=req.text+" "+TOPICS.get(topic,"")
-    return dict(text=warning+respond(query,req.network,settings,result,patch),
-                settings=settings.model_dump(),result=result)
+    answer = ""
+    if scenario and focus:
+        before = await run_in_threadpool(solve, req.network, req.settings)
+        answer = scenario_answer(req.network, settings, result, before, focus)
+    return dict(text=warning+(answer or respond(query,req.network,settings,result,patch)),
+                settings=settings.model_dump(),result=result,focusSite=focus)
 
 
 @app.post("/api/report")
