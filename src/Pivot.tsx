@@ -4,6 +4,7 @@ import {ArrowRight,ArrowUpRight,Check,ChevronDown,ClipboardPenLine,Clock3,Footpr
 import {currentPlan,label,profiles} from './types'
 import type {Data,Inspection} from './types'
 import {ui,useApp,standAlone} from './store'
+import {OfferButton} from './OfferPanel'
 import {scenarioSummary,yuan} from './scenarios'
 import {changedWalks,changeTrace} from './changeTrace'
 
@@ -81,6 +82,7 @@ export function PivotCard(){
       {eligible&&<button disabled={blocked} aria-label={'记录 '+site+' 店实勘'} onClick={()=>openReview(site)}><ClipboardPenLine size={15}/>实勘与报价</button>}
       {!!fallback.length&&<button aria-expanded={more} onClick={()=>setMore(!more)}>另 {fallback.length} 条待查<ChevronDown size={14}/></button>}
     </div>
+    <OfferButton site={site}/>
     {more&&<div className="more-pivots">{fallback.map(x=><button key={x.site+x.routeId} disabled={blocked} onClick={()=>{
       ui({probe:x,focusSite:x.site});setMore(false);root.current?.scrollIntoView({block:'nearest'})
     }}>

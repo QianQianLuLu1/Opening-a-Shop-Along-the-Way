@@ -5,6 +5,7 @@ import type { Data, Point, Route } from './types'
 import {ComparisonTable} from './Decision'
 import { currentPlan, profiles, duration, label, gapSummary } from './types'
 import { api, useApp } from './store'
+import {OfferButton} from './OfferPanel'
 import {FieldLinks} from './RouteWorkbench'
 import {inspectionText} from './agent'
 import {changeTrace} from './changeTrace'
@@ -298,6 +299,7 @@ function Lab({data,onRoute}:Props) {
     <section className="in-card">
       <div className="in-title"><h2>覆盖优先方案的敏感性</h2><span className="in-muted">{switches.length} / {r.stability.length} 种情景发生变化</span></div>
       <p className="in-note">以覆盖优先的 {label(r.best)} 为基准，每次改变一个条件重新计算。入口关闭时移除其样本，变化次数不代表开店成功概率。</p>
+      <OfferButton/>
       <div className="in-events in-expand" id="in-scenarios" ref={scenarios.box}>{[...switches,...stable].slice(0,scenarios.limit).map(p=>
         <div className="in-event" key={p.label}><span>{p.label}</span><b className={names(p.ids)===label(r.best)?'in-muted':''}>{names(p.ids)}</b>
           <small>{p.gain} 条</small></div>)}</div>

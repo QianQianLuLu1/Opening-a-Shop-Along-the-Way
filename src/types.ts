@@ -33,7 +33,7 @@ export type Data={network:Network,settings:Settings,result:Result}
 export type Config={web:boolean,live:boolean,jsKey:string,llm:boolean,model:string,
   amap?:{source:'env'|'session'|'none',missing:string[],options:OnlineOptions,revision:string}}
 export type View='desk'|'lab'|'report'
-export type Module='city'|'cost'|'help'|'trace'|'import'|'site'|'options'|'comparison'|'point'|'route'|'add'|'footfall'
+export type Module='offers'|'city'|'cost'|'help'|'trace'|'import'|'site'|'options'|'comparison'|'point'|'route'|'add'|'footfall'
 // Private, temporary observations. Deliberately outside Network and Settings.
 export type Footfall={day:string,times:string[],counts:Record<string,(number|null)[]>,slot:number}
 export type Message={q:string,a:string,error?:boolean}

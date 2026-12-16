@@ -10,7 +10,8 @@ import {allPoints,profiles,label,money,duration,Point,Settings} from './types'
 import './dialogs.css'
 import {Online,PlaceDetails} from './Online'
 import {FootfallEditor} from './Footfall'
-const titles={city:'演示模式与商圈',cost:'经营测算参数',help:'使用顺路开店',trace:'分析依据',import:'导入已有门店',site:'候选点详情',options:'模拟条件',comparison:'方案对比',point:'地图点位',route:'步行路线核对',add:'新增候选点',footfall:'分时人流记录'}
+import {OfferPanel} from './OfferPanel'
+const titles={offers:'等待与报价试算表',city:'演示模式与商圈',cost:'经营测算参数',help:'使用顺路开店',trace:'分析依据',import:'导入已有门店',site:'候选点详情',options:'模拟条件',comparison:'方案对比',point:'地图点位',route:'步行路线核对',add:'新增候选点',footfall:'分时人流记录'}
 function ValidatedInput({title,...props}:InputHTMLAttributes<HTMLInputElement>&{title:string}){
  const id=useId()
  const ref=useRef<HTMLInputElement>(null)
@@ -144,6 +145,7 @@ function ModalBody({state,closing}:{state:ReturnType<typeof useApp.getState>,clo
   <Field key={key} title={title} v={s[key]} min={min} max={max} step={step} update={v=>patch({[key]:v})}/>
  let content:ReactNode
  if(modal==='city')content=<Online state={state} closing={closing}/>
+ else if(modal==='offers'&&active)content=<OfferPanel data={data!} initial={active} locked={locked}/>
  else if(modal==='footfall')content=<FootfallEditor network={n} disabled={locked}/>
  else if(modal==='trace')content=<>
   <p>{n.city} · {n.area}　{n.source==='demo'?'合成街区':'高德开放平台在线检索'}</p>
@@ -229,7 +231,7 @@ function ModalBody({state,closing}:{state:ReturnType<typeof useApp.getState>,clo
    onCancel={e=>{e.preventDefault();if(!closing)show()}}
    onClick={e=>{if(!closing&&e.target===e.currentTarget)show()}}
    onSubmitCapture={e=>{if(locked){e.preventDefault();e.stopPropagation()}}}
-   className={'modal '+(modal==='city'&&!standAlone?'online-dialog ':'')+(closing?'leaving':'')}>
+   className={'modal '+(modal==='offers'?'offer-dialog ':'')+(modal==='city'&&!standAlone?'online-dialog ':'')+(closing?'leaving':'')}>
    <div className="dialog-body">
     <div className="modal-head"><h2 id="modal-title">{titles[modal!]}</h2><button title="关闭" aria-label="关闭" onClick={()=>show()}><X size={19}/></button></div>
     {content}

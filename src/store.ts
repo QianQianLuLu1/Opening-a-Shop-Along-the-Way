@@ -357,7 +357,7 @@ export const useApp=create<State>((set,get)=>({
   },
   show(modal,active){
     const {temp,visible}=get()
-    if(get().tour&&modal&&['city','cost','import','options','add','footfall'].includes(modal)){
+    if(get().tour&&modal&&['city','cost','import','options','add','footfall','offers'].includes(modal)){
       get().toast('演示使用固定条件。退出演示后可编辑自己的方案。','info')
       return
     }

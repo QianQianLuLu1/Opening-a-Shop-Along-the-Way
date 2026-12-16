@@ -37,6 +37,27 @@ def verify(browser, url, shots=None):
         expect(button("发送")).to_be_enabled()
     shot("01-工作台")
     panel=page.locator('.pivot-card').first
+    def compare_offers(width):
+        button("比较等待与报价").click()
+        dialog=page.get_by_role("dialog",name="等待与报价试算表")
+        expect(dialog.locator("td button")).to_have_count(9)
+        expect(dialog).to_contain_text("整元月租上限为 22,999 元")
+        dialog.get_by_role("button",name="等待 16 秒，月租 23,000 元，B + H",exact=True).click()
+        expect(dialog.locator(".offer-choice")).to_contain_text("36.3 秒")
+        shot("报价对照-"+str(width))
+        dialog.get_by_role("button",name="等待 16 秒，月租 22,999 元，B + C",exact=True).click()
+        expect(dialog.locator(".offer-choice")).to_contain_text("50,999 元")
+        assert dialog.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+        if width==1440:
+            button("应用这组条件").click()
+            plan("B + C",16)
+            expect(page.locator(".stats")).to_contain_text("50,999")
+            button("撤销上一步").first.click()
+            plan("B + C",17)
+        else:
+            page.keyboard.press("Escape")
+            expect(dialog).not_to_be_visible()
+    compare_offers(1440)
     expect(panel).to_contain_text("165 秒")
     expect(panel).to_contain_text("江锦路 C 口")
     panel.get_by_role("button",name="试算等待 16 秒").click()
@@ -149,6 +170,8 @@ def verify(browser, url, shots=None):
             page.locator('.mobile-pivot').click()
             expect(panel).to_be_visible()
             shot("工作台-助手-"+str(width))
+            if width<400:
+                compare_offers(width)
             page.locator('[data-nav=map]').click()
         shot("工作台-"+str(width))
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),width

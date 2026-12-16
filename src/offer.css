@@ -1,0 +1,55 @@
+.offer-open{display:flex;align-items:center;justify-content:flex-start;width:100%;gap:8px;color:#08684f;line-height:1.4;font-weight:600;font-size:13px;padding:9px 11px;margin:2px 0 11px;border-radius:8px;background:#eef7f2}
+.offer-open:hover{background:#e1f1e9}
+.offer-open svg:last-child{margin-left:auto}
+.in-card .offer-open{max-width:245px;margin-top:14px}
+.modal.offer-dialog{width:min(574px,95vw);max-height:94dvh}
+.offer-dialog .modal-head{margin-bottom:10px}
+.offer-body{font-variant-numeric:tabular-nums;font-size:13px;line-height:1.5;color:#163a31}
+.offer-pick,.offer-pick label,.offer-key,.offer-key span,.offer-guide,.offer-choice{display:flex;align-items:center;gap:9px}
+.offer-body .offer-pick{justify-content:space-between;flex-wrap:wrap;color:#5b6f65;font-size:12px}
+.offer-body .offer-pick label{margin:0;flex:1;white-space:nowrap;font-size:13px;flex-direction:row;gap:12px}
+.offer-body .offer-pick select{width:auto;max-width:205px;min-width:86px;font-weight:600;margin:0;height:34px;padding:0 8px;border:1px solid #dce8e0;border-radius:7px;color:var(--ink);background:#fff}
+.offer-progress{display:grid;place-items:center;height:230px}
+.offer-key{margin:15px 5px 1px;justify-content:flex-end;color:#496254;font-size:12px;gap:14px}
+.offer-key strong{font-size:14px;line-height:25px;margin-right:auto;color:#095945}
+.offer-key span{gap:5px}
+.offer-key i{width:10px;height:10px;background:#d9f2e3;border-radius:3px;outline:1px solid #a7d6bd}
+.offer-key span:last-child i{background:#f0f3f1;outline-color:#e0e6e2}
+.offer-body table{table-layout:fixed;border-collapse:separate;border-spacing:5px;margin:0 -5px;width:calc(100% + 10px)}
+.offer-body th{font-weight:600;color:#38584b;font-size:14px;line-height:1.2;text-align:center}
+.offer-body tr>th:first-child{width:17%}
+.offer-body thead th:first-child{font-size:12px;color:#547163;text-align:left;padding:3px}
+.offer-body td{padding:0}
+.offer-body td button{width:100%;height:65px;position:relative;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:1px;color:#52645d;background:#f0f3f1;border-radius:9px;transition:background .15s}
+.offer-body td button[data-included=true]{background:#daf2e6;color:#065a43}
+.offer-body td button:hover{box-shadow:inset 0 0 0 1px #08856a}
+.offer-body td button[aria-pressed=true]{color:#fff;background:#084f41;box-shadow:inset 0 0 0 2px #083e34}
+.offer-body td b{font:600 16px/1.25 Arial,sans-serif}
+.offer-body td small{font-size:12px;color:inherit}
+.offer-body td button[aria-pressed=true] small{color:#fff}
+.offer-body td button[aria-pressed=true][data-included=false]{background:#394f56;box-shadow:inset 0 0 0 2px #203e47}
+.offer-body td span{display:grid;place-items:center;position:absolute;top:4px;right:4px;width:14px;height:14px;border-radius:50%;background:#fff;color:#09634e}
+.offer-guide{align-items:flex-start;gap:6px;font-size:12px;line-height:1.6;margin:7px 0 11px;color:#4e645a}
+.offer-guide svg{flex:none;margin-top:3px}
+.offer-choice{background:#f7f7ee;line-height:1.5;padding:11px 14px;gap:4px 8px;justify-content:space-between;flex-wrap:wrap;border-radius:11px}
+.offer-choice strong{font-size:14px}
+@media(min-width:501px){.offer-choice{min-height:88px}}
+.offer-choice p{width:100%;line-height:1.5;margin:1px 0;color:#435847;font-size:13px}
+.offer-body .primary{display:flex;gap:5px;width:100%;min-height:41px;margin:14px 0 0}
+.offer-body .offer-foot{margin:8px 0 0;line-height:1.45;font-size:12px;color:#627469}
+@media(max-width:500px){
+ .offer-dialog .dialog-body{padding:15px}
+ .offer-body .offer-pick select{max-width:60vw}
+ .offer-body .offer-pick label{gap:6px}
+ .offer-body .offer-pick{gap:5px}
+ .offer-body table{border-spacing:3px;width:calc(100% + 6px);margin-inline:-3px}
+ .offer-body th{font-size:12px}
+ .offer-body thead th:first-child{font-size:10px}
+ .offer-key{margin-top:9px}
+ .offer-body td b{font-size:13px}
+ .offer-body td small{font-size:11px}
+ .offer-body td button{height:58px}
+ .offer-body td span{top:1px;right:1px;width:11px;height:11px}
+ .offer-choice{padding:9px}
+ .offer-choice p{font-size:12px}
+}
