@@ -3,6 +3,7 @@ import {beforeLocalWork,presentation} from './timing'
 import type {Data,Settings,Network,View,Module,Point,Message,Config,TipKind,OnlineInput,Industry,Footfall,RouteReview,Inspection} from './types'
 import {profiles,currentPlan,label} from './types'
 import {pointSignature,scenarioSettings,pruneEvidence,scenarioSummary} from './scenarios'
+import {changeTrace} from './changeTrace'
 import {OnlineError,testMap} from './amap'
 import type {HeatScope} from './mapScene'
 
@@ -103,7 +104,7 @@ type State={
   connect:(input:OnlineInput,start:boolean)=>Promise<boolean>,clearOnline:()=>Promise<void>,returnDemo:()=>void,
   mapReady:(epoch:number,error?:OnlineError)=>void,
   view:View,panel:'chat'|'map'|'result',modal?:Module, mode:Mode,
-  place?:{city:string,area:string},evidence?:{direct?:Leg|null,legs?:Leg[],seconds:number,meters:number,mcpFirstLegSeconds?:number,steps:string[],warnings:string[],tools:string[],calls?:number},routeError?:string,
+  place?:{city:string,area:string},evidence?:{direct?:Leg|null,legs?:Leg[],seconds:number,meters:number,mcpFirstLegSeconds?:number,steps:string[],warnings:string[],tools:string[],calls?:number,stopReason?:Network['stopReason']},routeError?:string,
   active?:string,hovered?:string,routeId?:string,temp?:Point,visible?:string[], messages:Message[],
   task?:Task,taskSource?:TaskSource,tip:string,tipKind:TipKind,tipId:number,progress:string,busy:boolean,failure:string,
   routeAttempt:number,retryRoute:()=>void,
@@ -228,7 +229,7 @@ export const useApp=create<State>((set,get)=>({
     const {data:previous,messages}=get()
     if(get().task==='init'||get().task==='restore')return
     const signal=begin()
-    const restore=previous?presentation(600,signal):undefined
+    const restore=previous?presentation(190,signal):undefined
     clearTimeout(hide)
     set({...clearSelection,...activity(previous?'restore':'init'),draft:undefined,tip:'',failure:'',checking:false,opening:undefined,
       progress:previous?'正在恢复杭州示例':'',messages:messages.filter(m=>m.a)})
@@ -386,7 +387,7 @@ export const useApp=create<State>((set,get)=>({
     const settings=network?pruneEvidence(data,network):{...data.settings,...(kind!==data.network.industry?{...profiles[kind].finance,days:30}:{}),closed:[],exclude:[],rents:{},weights:{},waitSeconds:{},reviews:[],fieldNotes:{},observedSites:[]}
     const source=!network?'city':network.stores!==data.network.stores?'import':
       network.candidates.length>data.network.candidates.length?'add':'move'
-    const reveal=presentation(source==='city'?1200:650,signal)
+    const reveal=presentation(source==='city'?320:220,signal)
     const progress={city:'正在准备商圈分析',import:'正在导入门店并重算',add:'正在计算新候选点的覆盖范围',move:'正在更新点位和步行路径'}[source]
     set({...clearSelection,...activity('analyze',source),preview:undefined,progress,panel:'map',tip:'',
       ...(live?{view:'desk',onlineError:''}:{}),
@@ -522,7 +523,7 @@ export const useApp=create<State>((set,get)=>({
     // Rapid slider events share a single visible loading interval. The 62 ms
     // input debounce is already part of that interval.
     if(!draft||source!=='slider'||taskSource!=='slider')simulationStart=performance.now()
-    const reveal=presentation(scenario?0:source==='reset'?600:400,signal,simulationStart)
+    const reveal=presentation(scenario?0:source==='reset'?200:170,signal,simulationStart)
     set({draft:settings,...activity('simulate',source),tip:''})
     timer=window.setTimeout(async()=>{
       try{
@@ -548,6 +549,13 @@ export const useApp=create<State>((set,get)=>({
     const {data,busy,pending,messages}=get()
     q=q.trim()
     if(!q||!data||busy||pending||get().tour)return false
+    const last=get().history.at(-1)
+    if(last&&/^(?:(?:刚刚|刚才|这次|推荐|方案|结果|推荐方案|请解释|为什么|为何|怎么|又|会|还是|没有|没|不|变|更换|换店|改选|了|的|变化|原因|是|什么|改|成|[A-Ta-t]|[+＋？?。！!\s]))+$/.test(q)&&
+        /为什么|怎么|原因|为何/.test(q)&&/变|更换|换店|改选/.test(q)){
+      const change=changeTrace(last,data)
+      set({messages:[...messages,{q,a:change.title+'。'+change.reason+change.text+'，'+change.rent+'。'}]})
+      return true
+    }
     if(/^(?:请)?(?:撤销|回到上一步|退回上一步|撤回)(?:上一步|上次修改|刚才的修改)?[。！!？?]?$/.test(q)){
       const prior=get().history.at(-1)
       if(prior)get().undo()
@@ -560,7 +568,7 @@ export const useApp=create<State>((set,get)=>({
       if(id!==data.network.industry)return get().switchIndustry(id)
     }
     const signal=begin()
-    const reveal=presentation(900,signal)
+    const reveal=presentation(200,signal)
     set({...activity('chat'),tip:'',messages:[...messages,{q,a:''}]})
     try{
       const resp=await api<{text:string,result:Data['result'],settings:Settings,search?:State['place'],focusSite?:string|null}>(

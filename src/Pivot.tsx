@@ -1,10 +1,11 @@
-import {useLayoutEffect,useRef,useState} from 'react'
+import {useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {ArrowRight,ArrowUpRight,Check,ChevronDown,ClipboardPenLine,Clock3,Footprints,
   MapPin,Minus,Play,Plus,Route as RouteIcon,Undo2,X,Target,Navigation,ArrowLeft} from 'lucide-react'
 import {currentPlan,label,profiles} from './types'
 import type {Data,Inspection} from './types'
 import {ui,useApp,standAlone} from './store'
 import {scenarioSummary,yuan} from './scenarios'
+import {changedWalks,changeTrace} from './changeTrace'
 
 function routeEnds(d:Data,item:Inspection){
   return [d.network.exits.find(p=>p.id===item.exit)?.name||item.exit,d.network.offices.find(p=>p.id===item.office)?.name||item.office]
@@ -117,15 +118,27 @@ export function SessionTools(){
 }
 
 export function HistorySummary(){
-  const {history,data,undo,busy,pending,tour}=useApp()
+  const {history,data,undo,busy,pending,tour,traceRoute}=useApp()
   const previous=history.at(-1)
-  if(!previous||tour)return null
-  const now=currentPlan(data!),prior=currentPlan(previous)
-  const delta=scenarioSummary(prior,now)
-  return <div className="change-summary" role="status">
-    <div><b>{delta.changed?label(prior)+' → '+label(now):'仍选 '+label(now)}</b>
+  const delta=useMemo(()=>previous&&data&&!tour?changeTrace(previous,data):undefined,[previous,data,tour])
+  const [expanded,setExpanded]=useState(false)
+  useLayoutEffect(()=>setExpanded(false),[data])
+  const walks=useMemo(()=>expanded&&previous&&data?changedWalks(previous,data):[],[expanded,previous,data])
+  if(!previous||!delta||!data)return null
+  return <div className="change-summary">
+    <div><b>{delta.title}</b>
       <button disabled={busy||pending} onClick={undo} aria-label="撤销上一步"><Undo2 size={15}/>撤销</button></div>
-    <p>{delta.rent}，获得 {delta.gained.length} 条，失去 {delta.lost.length} 条。</p>
+    <p role="status">{delta.reason}</p>
+    {delta.gained.length+delta.lost.length>0&&
+      <details open={expanded} onToggle={e=>setExpanded(e.currentTarget.open)}>
+        <summary>{delta.text}<ChevronDown size={14}/></summary>
+        {walks.map(w=><button key={w.id} data-change={w.change} disabled={!w.canTrace||busy||pending}
+          title={!w.canTrace?'该路线不在当前样本中':data.network.source==='live'?'用高德核对当前路线':'在地图上查看这条路线'}
+          onClick={()=>w.site&&traceRoute(w.id,w.site)}>
+          <span>{w.change==='lost'?'失去':'获得'}</span><span>{w.name}<small>{w.status}</small></span>
+          {w.canTrace&&<ArrowUpRight size={13}/>}
+        </button>)}
+      </details>}
   </div>
 }
 

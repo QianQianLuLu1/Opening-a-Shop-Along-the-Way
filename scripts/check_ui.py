@@ -88,7 +88,7 @@ def verify(browser,url):
     p.mouse.move(ab['x']+15,ab['y']+15)
     p.mouse.down()
     p.mouse.move(ab['x']+100,ab['y']+70,steps=8)
-    with measured(p,'拖动点位',650,'.pin.map-wait .pin-spinner','.results[aria-busy=false]'):
+    with measured(p,'拖动点位',220,'.pin.map-wait .pin-spinner','.results[aria-busy=false]'):
         p.mouse.up()
         expect(p.locator('.map-scan[data-operation=move]')).to_be_visible()
     wait_ready()
@@ -97,7 +97,7 @@ def verify(browser,url):
     click('button[aria-label="添加点位"]')
     p.mouse.click(x+w*.26,y+h*.29)
     expect(p.locator('dialog')).to_contain_text("新增候选点")
-    with measured(p,'新增点位',650,'.drop-preview.map-wait .pin-spinner','.results[aria-busy=false]'):
+    with measured(p,'新增点位',220,'.drop-preview.map-wait .pin-spinner','.results[aria-busy=false]'):
         click('dialog .primary')
         expect(p.locator('.map-scan[data-operation=add]')).to_be_visible()
     wait_ready()
@@ -105,7 +105,7 @@ def verify(browser,url):
     click('.input-wrap button')
     p.locator('input[type=file]').set_input_files(dict(name="demo.csv",mimeType="text/csv",buffer="name,lng,lat\n首店,120.212,30.251\n".encode()))
     expect(p.locator('dialog[open] .csv-ready')).to_contain_text('已校验 1 家门店')
-    with measured(p,'导入门店复算',650,'.map-scan[data-operation=import]:not(.map-out)',
+    with measured(p,'导入门店复算',220,'.map-scan[data-operation=import]:not(.map-out)',
                   '.results[aria-busy=false]'):
         click('dialog[open] .primary')
     wait_ready()

@@ -4,7 +4,6 @@ import {BusyLabel,Spinner,useActivity} from './Feedback'
 import {play} from './motion'
 import {presentation} from './timing'
 import {Check, X,ArrowRight,ClipboardEdit,CircleAlert} from 'lucide-react'
-import Papa from 'papaparse'
 import {useApp,standAlone} from './store'
 import {ComparisonTable,SiteEvidence} from './Decision'
 import {allPoints,profiles,label,money,duration,Point,Settings} from './types'
@@ -107,7 +106,7 @@ function ModalBody({state,closing}:{state:ReturnType<typeof useApp.getState>,clo
    const controller=new AbortController()
    csvRequest.current=controller
    const current=()=>!controller.signal.aborted&&csvRequest.current===controller&&useApp.getState().modal==='import'
-   const reveal=presentation(500,controller.signal)
+   const reveal=presentation(180,controller.signal)
    setReading(true)
    const reject=(message:string)=>{
      if(!current())return
@@ -124,6 +123,8 @@ function ModalBody({state,closing}:{state:ReturnType<typeof useApp.getState>,clo
      const invalid='请核对表头、门店名称、经纬度及行数'
      let rows:Point[]
      try{
+       const {default:Papa}=await import('papaparse')
+       if(!current())return
        const result=Papa.parse<Record<string,string>>(String(reader.result),{header:true,skipEmptyLines:'greedy'})
        if(result.errors.length||!result.data.length||result.data.length>40)return reject(invalid)
        rows=result.data.map((a,i)=>({id:'S'+(i+1),name:a.name?.trim(),lng:+a.lng,lat:+a.lat,rent:0}))

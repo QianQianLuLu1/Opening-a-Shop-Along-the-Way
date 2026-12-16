@@ -7,6 +7,7 @@ import { currentPlan, profiles, duration, label, gapSummary } from './types'
 import { api, useApp } from './store'
 import {FieldLinks} from './RouteWorkbench'
 import {inspectionText} from './agent'
+import {changeTrace} from './changeTrace'
 import { useReducedMotion } from './motion'
 import { AnimatedNumber } from './MotionUI'
 import { BusyLabel, Spinner, StateSwap, useActivity } from './Feedback'
@@ -182,7 +183,7 @@ function Lab({data,onRoute}:Props) {
     if(immediate || reduced || (next.active===active && next.filter===filter)) return commit()
     const controller=new AbortController()
     pending.current=controller
-    const reveal=presentation(250,controller.signal)
+    const reveal=presentation(160,controller.signal)
     void reveal().then(()=>{
       if(controller.signal.aborted || pending.current!==controller) return
       pending.current=undefined
@@ -379,7 +380,7 @@ function useReportAction(data:Data) {
     if(request.current || !current()) return
     const controller = new AbortController()
     request.current=controller
-    const reveal = presentation(700,controller.signal)
+    const reveal = presentation(260,controller.signal)
     setStatus(mode)
     try {
       const result = await fetchData(controller.signal)
@@ -406,9 +407,11 @@ function Report({data,onSite}: Props) {
   const blocked=useApp(s=>s.pending||s.busy)
   const openReview=useApp(s=>s.openReview)
   const tour=useApp(s=>s.tour)
+  const previous=useApp(s=>s.history.at(-1))
+  const delta=previous&&changeTrace(previous,data)
   const best=currentPlan(data)
   const chosen = n.candidates.filter(p=>best.ids.includes(p.id))
-  const compare = best===r.best||label(best)===label(r.best)?r.second:r.best
+  const compare = r.alternatives ? r.alternatives.runnerUp : best===r.best||label(best)===label(r.best)?r.second:r.best
   const premium = compare ? best.rent-compare.rent : 0
   const margin = s.price-s.variable
   return <div className="in-doc">
@@ -417,6 +420,7 @@ function Report({data,onSite}: Props) {
       <p className="in-lead">{best.ids.length ? chosen.map(p=>p.id+' '+p.name).join('　+　') : '暂缓开店'}</p>
       {best.ids.length?<p>选中位置合计月租 {fmt(best.rent)} 元，预算剩余 {fmt(s.budget-best.rent)} 元。已有门店覆盖 {r.existing} 条，扣除重叠后新增 {best.gain} 条，合计覆盖 {r.existing+best.gain} / {r.total} 条顺路样本。</p>:
         <p>在当前预算、位置与绕行条件下，没有能够确认新增覆盖的开店组合。请优先检查路线完整性，再调整预算和候选位置。</p>}
+      {delta&&<p className="in-note"><b>上一步　{delta.title}　</b>{delta.reason}{delta.text}。</p>}
       {best.ids.length>0&&<div className="in-facts">
         <div>新增样本平均额外耗时<b><AnimatedNumber value={best.detour} format={elapsed}/></b></div>
         <div>与已有店重叠<b><AnimatedNumber value={best.overlap}/> 条</b></div>
@@ -501,7 +505,10 @@ export default function Insights(props: Props) {
     start(mode,async signal=>{
       const {markdown}=await api<{markdown:string}>('report',{network,settings},signal)
       if(typeof markdown!=='string' || !markdown.trim()) throw Error('报告内容为空')
-      return markdown
+      const previous=useApp.getState().history.at(-1)
+      if(!previous)return markdown
+      const delta=changeTrace(previous,props.data)
+      return markdown+'\n\n## 上一步如何影响了推荐\n\n'+delta.title+'。'+delta.reason+delta.text+'，'+delta.rent+'。\n'
     },markdown=>{
       if(mode==='print') {
         printText(markdown)

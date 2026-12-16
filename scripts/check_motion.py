@@ -233,38 +233,38 @@ def fast_actions(p, offline):
     p.locator('.chat').evaluate('el=>Promise.allSettled(el.getAnimations().map(a=>a.finished))')
     box = p.locator('.composer textarea')
     box.fill('只开一家')
-    with measured(p, '助手', 900, '.chat:has(.thinking) .send[aria-busy=true] .turn',
+    with measured(p, '助手', 200, '.chat:has(.thinking) .send[aria-busy=true] .turn',
                   '.messages .reply-text'):
         box.press('Enter')
         expect(p.locator('.thinking')).to_be_visible()
     settled(p, 11)
-    with measured(p, '恢复示例', 600, '.notice-feedback.kind-working:not(.leaving)',
+    with measured(p, '恢复示例', 190, '.notice-feedback.kind-working:not(.leaving)',
                   '.stats > div:first-child .motion-number[aria-label="17"]'):
         p.locator('[aria-label="恢复杭州示例"]').click()
     settled(p, 17)
-    with measured(p, '验证实验室', 350, '.view-skeleton', '.in-chart'):
+    with measured(p, '验证实验室', 170, '.view-skeleton', '.in-chart'):
         navigate(p, 2)
     expect(p.locator('.in-bars svg')).to_have_count(1)
-    with measured(p, '合成路线', 700, '.route-workbench[open] .route-wait', '.route-workbench[open] .route-summary'):
+    with measured(p, '合成路线', 200, '.route-workbench[open] .route-wait', '.route-workbench[open] .route-summary'):
         p.locator('[aria-label="M3-O8 经 C 的绕行证据"]').click()
         expect(p.locator('.route-workbench[open] .route-skeleton')).to_be_visible()
         expect(p.locator('.route-line')).to_have_count(1)
     expect(p.locator('dialog[open]')).to_contain_text('165 秒')
     expect(p.locator('.route-workbench .route-wait')).to_have_count(0)
     dismiss(p)
-    with measured(p, '决策报告', 350, '.view-skeleton', '.in-buttons'):
+    with measured(p, '决策报告', 170, '.view-skeleton', '.in-buttons'):
         navigate(p, 3)
     for key, selector in [('导出', '.in-solid'), ('打印', 'button:first-child')]:
         button = '.in-buttons ' + selector
         if not offline:
             hold(p, 'report', key)
-        with measured(p, key, 700, button+'[aria-busy=true] .turn', button+'[aria-busy=false]'):
+        with measured(p, key, 260, button+'[aria-busy=true] .turn', button+'[aria-busy=false]'):
             p.locator(button).click()
             if not offline:
                 request(p, key)
                 reply(p, key, {'markdown':'# 扩店决策书\n## 单店经营门槛'})
     assert '单店经营门槛' in p.evaluate('window.printedReport')
-    with measured(p, '返回工作台', 350, '.desk-skeleton', '.workspace .stats'):
+    with measured(p, '返回工作台', 170, '.desk-skeleton', '.workspace .stats'):
         navigate(p, 1)
     settled(p, 17)
 
@@ -283,7 +283,7 @@ def transitions(p):
     for index in (1, 0):
         choice = p.locator('.choice-tabs button').nth(index)
         result = '[data-site-id=A]' if index else '.stats'
-        with measured(p, '候选点位' if index else '推荐组合', 300,
+        with measured(p, '候选点位' if index else '推荐组合', 160,
                       '.right-scroll[aria-busy=true] .results-skeleton',
                       '.right-scroll:not([aria-busy=true]) '+result):
             choice.press('Enter')
@@ -305,7 +305,7 @@ def transitions(p):
     p.locator('[aria-label="地图图层"]').click()
     navigate(p, 2)
     expect(p.locator('.in-bars svg')).to_have_count(1)
-    with measured(p, '对照组', 250, '.in-contrast[aria-busy=true] .in-scan',
+    with measured(p, '对照组', 160, '.in-contrast[aria-busy=true] .in-scan',
                   '.in-contrast[aria-busy=false]'):
         p.locator('button.in-chart-row').first.press('Enter')
     expect(p.locator('button.in-chart-row').first).to_have_attribute('aria-pressed', 'true')
@@ -319,7 +319,7 @@ def transitions(p):
         expand.press('Enter')
     expect(expand).to_have_attribute('aria-expanded', 'false')
     expect(p.locator('.in-traces tbody tr')).to_have_count(6)
-    with measured(p, '路线筛选', 250, '#in-samples[aria-busy=true] .in-scan',
+    with measured(p, '路线筛选', 160, '#in-samples[aria-busy=true] .in-scan',
                   '#in-samples[aria-busy=false]'):
         p.locator('.in-filters button').nth(1).click()
     search = p.locator('.in-search input')
@@ -379,7 +379,7 @@ def transitions(p):
     expect(dialog.locator('.field-error')).to_have_count(0)
     dismiss(p)
     p.locator('.input-wrap button').first.click()
-    with measured(p, 'CSV 校验', 500, 'dialog[open] .csv-reading', 'dialog[open] .csv-ready'):
+    with measured(p, 'CSV 校验', 180, 'dialog[open] .csv-reading', 'dialog[open] .csv-ready'):
         dialog.locator('input[type=file]').set_input_files({
             'name':'valid.csv','mimeType':'text/csv','buffer':b'name,lng,lat\nshop,120.212,30.251\n'})
     expect(dialog.locator('.primary')).to_be_enabled()
@@ -393,7 +393,7 @@ def transitions(p):
 
 def decision_change(p):
     # Sample the displayed digits separately from the instantly committed label.
-    with measured(p, '条件复算', 400, 'body:has(.results[aria-busy=true]) .pending-note:not(.leaving)',
+    with measured(p, '条件复算', 170, 'body:has(.results[aria-busy=true]) .pending-note:not(.leaving)',
                   '.stats > div:first-child .motion-number[aria-label="14"]'):
         p.evaluate("""()=>{
             const node=document.querySelector('.stats .motion-number')
@@ -412,7 +412,7 @@ def decision_change(p):
     expect(p.locator('.departing-card')).to_have_count(0)
     displayed=p.evaluate('()=>{measureDigits.disconnect();return values}')
     assert '16' in displayed or '15' in displayed,displayed
-    with measured(p, '重置参数', 600, '.reset[aria-busy=true] .turn',
+    with measured(p, '重置参数', 200, '.reset[aria-busy=true] .turn',
                   '.stats > div:first-child .motion-number[aria-label="17"]'):
         p.locator('.reset').click()
     settled(p,17)
@@ -569,7 +569,7 @@ def mock_trip(p):
     expect(p.locator('.in-trip [role=alert]')).to_be_visible()
     hold(p, 'trip', 'tripRetry')
     url = 'amapuri://workInAmap/create?polymericId=mock-trip'
-    with measured(p, '实勘地图', 700, '.in-trip button[aria-busy=true] .turn',
+    with measured(p, '实勘地图', 240, '.in-trip button[aria-busy=true] .turn',
                   f'.in-trip a[href="{url}"]'):
         trip.click()
         assert request(p, 'tripRetry')['points'] == points
@@ -595,7 +595,7 @@ def mock_live(p, seed):
     p.evaluate("fixture.failMapOnce=true")
     hold(p, 'analyze', 'fast')
     p.locator('.sample').click()
-    with measured(p, '商圈分析', 1200, '.right-scroll[aria-busy=true] .results-skeleton',
+    with measured(p, '商圈分析', 320, '.right-scroll[aria-busy=true] .results-skeleton',
                   '.results[aria-busy=false] .stats'):
         p.locator('dialog .primary').click()
         assert request(p, 'fast')['source'] == 'live'
@@ -627,7 +627,13 @@ def mock_live(p, seed):
         points = request(p, token)['points']
         assert frame.evaluate("node => node === document.querySelector('.live-base iframe')")
         expect(p.locator('.route-workbench .route-wait')).to_be_visible()
-        assert [pt['id'] for pt in points] == ['M3','C','O8']
+        # Only send generic routing anchors. Check the selected walk by
+        # coordinate, with no branch names, quotations or field notes.
+        assert [pt['id'] for pt in points] == ['start','site','end']
+        expected={pt["id"]:(pt["lng"],pt["lat"]) for group in ("exits","candidates","offices")
+                  for pt in seed["network"][group]}
+        assert [(pt['lng'],pt['lat']) for pt in points]==[expected[k] for k in ('M3','C','O8')]
+        assert all(set(pt) <= {'id','name','lat','lng','poiId','indoor'} for pt in points)
         evidence = {'seconds':712,'meters':888,'steps':['模拟第一段','模拟第二段'],
                     'warnings':[],'tools':['mock'],'path':[[pt['lng'],pt['lat']] for pt in points]}
         if token=='cancel':

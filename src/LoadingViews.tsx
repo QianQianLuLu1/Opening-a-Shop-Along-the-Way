@@ -53,7 +53,7 @@ function AnalysisSkeleton({lab}:{lab:boolean}){
 // Bind the skeleton to a visit, even if the module is already cached.
 function analysisPage(signal:AbortSignal){
   return lazy(async()=>{
-    const reveal=presentation(350,signal)
+    const reveal=presentation(170,signal)
     const page=await import('./Insights')
     await reveal()
     return page

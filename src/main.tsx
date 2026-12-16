@@ -148,7 +148,7 @@ function Results(){
  useLayoutEffect(()=>{
    if(!switching)return
    const controller=new AbortController()
-   presentation(300,controller.signal)().then(()=>{
+   presentation(160,controller.signal)().then(()=>{
      if(!controller.signal.aborted)setList(choice)
    })
    return ()=>controller.abort()
@@ -228,7 +228,7 @@ function WorkspacePanels({returning}:{returning:boolean}){
  useLayoutEffect(()=>{
    if(!loading)return
    const controller=new AbortController()
-   presentation(350,controller.signal)().then(()=>{
+   presentation(170,controller.signal)().then(()=>{
      if(!controller.signal.aborted)setLoading(false)
    })
    return ()=>controller.abort()

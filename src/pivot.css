@@ -70,6 +70,15 @@
 .change-summary>div{justify-content:space-between}
 .change-summary button,.change-summary p{font-size:12px}
 .change-summary p{margin-top:5px;line-height:1.6}
+.change-summary details{margin-top:8px;border-top:1px solid #eedabc}
+.change-summary summary{display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:600;padding-top:8px;cursor:pointer}
+.change-summary details[open] summary svg{transform:rotate(180deg)}
+.change-summary [data-change]{width:100%;display:grid;grid-template-columns:30px minmax(0,1fr) 14px;align-items:start;gap:4px;line-height:1.55;text-align:left;padding:8px 0;color:#453823}
+.change-summary [data-change] span:first-child{font-weight:600;color:#9b4219}
+.change-summary [data-change=gained] span:first-child{color:#04664f}
+.change-summary [data-change] small{display:block;color:#6c6555;font-size:11px}
+.change-summary [data-change] svg{margin-top:3px}
+.change-summary [data-change]:enabled:hover{background:#ffedc9}
 .site-observation{justify-content:space-between;color:#73511b;font-size:12px;margin-top:8px}
 .mobile-shelf,.mobile-pivot{display:none}
 @container pivot (width <260px){
