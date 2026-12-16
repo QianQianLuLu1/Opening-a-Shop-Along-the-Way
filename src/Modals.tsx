@@ -55,7 +55,7 @@ export default function Modals(){
 }
 function ModalBody({state,closing}:{state:ReturnType<typeof useApp.getState>,closing:boolean}){
  const {modal,data,active,config,show,change,run,goto,temp,visible,busy,pending}=state
- const locked=busy||pending||closing
+ const locked=busy||pending||closing||!!state.tour
  const {network:n,result:r,settings:s}=data!
  const [form,set]=useState(s)
  const [error,fail]=useState(''),[stores,load]=useState<Point[]>([])

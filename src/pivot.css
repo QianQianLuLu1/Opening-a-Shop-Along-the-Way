@@ -13,6 +13,9 @@
 .quick-live:hover{background:#085844}
 .undo-edit{padding:0 3px}
 .top,.workspace,.field-dialog{font-variant-numeric:tabular-nums}
+.stats .exact-rent b{font-size:clamp(18px,1.56vw,25px);white-space:nowrap;letter-spacing:-.5px}
+.stats .exact-rent{min-width:0;overflow-wrap:anywhere}
+.in-tour :is(.controls,.strategy-pair) :disabled{opacity:.88;cursor:default}
 .top .brand{letter-spacing:-.3px}
 .opening-answer{margin:0 0 15px}
 .opening-answer p{font-size:14px;line-height:1.75;margin:6px 0 0;letter-spacing:.04px}

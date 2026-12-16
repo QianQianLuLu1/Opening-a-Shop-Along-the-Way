@@ -3,7 +3,7 @@ import {ArrowRight,ArrowUpRight,Check,ChevronDown,ClipboardPenLine,Clock3,Footpr
   MapPin,Minus,Play,Plus,Route as RouteIcon,Undo2,X,Target,Navigation,ArrowLeft} from 'lucide-react'
 import {currentPlan,label,profiles} from './types'
 import type {Data,Inspection} from './types'
-import {ui,useApp,standAlone,compactLayout} from './store'
+import {ui,useApp,standAlone} from './store'
 import {scenarioSummary,yuan} from './scenarios'
 
 function routeEnds(d:Data,item:Inspection){
@@ -117,9 +117,9 @@ export function SessionTools(){
 }
 
 export function HistorySummary(){
-  const {history,data,undo,busy,pending}=useApp()
+  const {history,data,undo,busy,pending,tour}=useApp()
   const previous=history.at(-1)
-  if(!previous)return null
+  if(!previous||tour)return null
   const now=currentPlan(data!),prior=currentPlan(previous)
   const delta=scenarioSummary(prior,now)
   return <div className="change-summary" role="status">
@@ -168,7 +168,7 @@ export function FieldDialog({id}:{id:string}){
 }
 
 export function DecisionTour(){
-  const {tour,data,busy,pending,previewScenario,endTour,traceRoute,goto}=useApp()
+  const {tour,data,busy,pending,nextTour,endTour,traceRoute}=useApp()
   if(!tour||!data)return null
   const {initial,check,step}=tour
   const {site,routeId,walk}=check
@@ -192,15 +192,6 @@ export function DecisionTour(){
     ['同价，为什么还没选它？','当 '+site+' 店降到 '+yuan(quote)+' 元，两组租金相同。'+label(now)+' 平均额外耗时更短，仍排第一。房东愿意再让 1 元吗？','再降 1 元'],
     ['带着底价去谈租','这次 '+site+' 店重新入选。'+yuan(quote)+' 元是当前等待假设下的整元报价上限。接下来去核对门禁、排队时间和真实租约。','阅读决策报告'],
   ]
-  const next=()=>{
-    if(busy||pending)return
-    if(step===5){goto('report');return}
-    if(step===2)previewScenario(site,trigger)
-    if(step===1)previewScenario(site,allowance)
-    if(step===3)previewScenario(site,trigger,tie)
-    if(step===4)previewScenario(site,trigger,quote-1)
-    ui({tour:{...tour,step:step+1},topic:'overview',panel:compactLayout.matches?'chat':'map'})
-  }
   return <aside className="chat side tour-steps" aria-label="决策演示">
     <div className="tour-caption"><span><Play size={14} fill="currentColor"/>演示　{step+1} / 6</span><button onClick={endTour} aria-label="退出演示">退出演示<X size={15}/></button></div>
     <div className="tour-track" aria-hidden="true">{texts.map((t,i)=><i key={i} className={i<=step?'visited':''}/>)}</div>
@@ -220,7 +211,7 @@ export function DecisionTour(){
       <div className="tour-outcome"><b>{label(now)}</b><span>新增 {now.gain} 条</span><span>{yuan(now.rent)} 元/月</span></div>
     </div>
     <div className="tour-actions">
-      <button className="primary" onClick={next} disabled={busy||pending} data-next>{texts[step][2]}<ArrowRight size={17}/></button>
+      <button className="primary" onClick={nextTour} disabled={busy||pending} data-next>{texts[step][2]}<ArrowRight size={17}/></button>
       <small>退出演示后会恢复此前的方案</small>
     </div>
   </aside>

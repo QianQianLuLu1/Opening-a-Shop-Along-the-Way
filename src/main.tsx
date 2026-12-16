@@ -42,7 +42,7 @@ function Top(){
   <nav ref={nav} aria-label="主导航">{tabs.map(([id,name,Icon])=><button key={id} disabled={!!opening||taskSource==='city'} aria-current={view===id?'page':undefined} className={view===id?'current':''} onClick={()=>goto(id)}><Icon size={17}/>{name}</button>)}</nav>
   <div className="right"><SessionTools/>{!tour&&<IndustrySwitch/>}<button title="切换演示模式与配置高德地图" disabled={!!tour} aria-haspopup="dialog" className={'sample '+(data!.network.source==='live'?'connected':'')+(onlineError?' has-warning':'')} onClick={()=>show('city')}><i/>{data!.network.source==='demo'?'合成演示':'在线演示'}<ChevronDown size={13}/></button>
   <button className="help" aria-label="使用帮助" onClick={()=>show('help')}><CircleHelp size={20}/></button>
-  <button className="head-user" aria-label="经营参数" onClick={()=>show('cost')}><Coffee size={18}/></button></div>
+  <button className="head-user" aria-label="经营参数" disabled={!!tour} onClick={()=>show('cost')}><Coffee size={18}/></button></div>
  </header>
 }
 function Badge(){return <div className="agentbadge"><Sparkles size={17} fill="currentColor"/></div>}
@@ -165,7 +165,7 @@ function Results(){
  </aside>
 }
 function ResultBody({list}:{list:boolean}){
- const {data,show,hovered,pending,busy}=useApp()
+ const {data,show,hovered,pending,busy,tour}=useApp()
  const {network:n,settings:s,result:r}=data!,b=currentPlan(data!)
  const ids=list?n.candidates.map(p=>p.id):b.ids
  const listRef=useRef<HTMLDivElement>(null)
@@ -175,7 +175,12 @@ function ResultBody({list}:{list:boolean}){
    {!list&&<>
      <HistorySummary/>
      <StrategySwitch/>
-    <div className="stats"><div><span>新增覆盖</span><b>+<NumberTween value={b.gain}/></b>条</div><div><span>月租合计</span><b><NumberTween value={b.rent} format={v=>String(+(v/10000).toFixed(2))}/></b>万元</div></div>
+    <div className="stats"><div><span>新增覆盖</span><b>+<NumberTween value={b.gain}/></b>条</div>
+      <div className={b.rent%1000===0?'':'exact-rent'}><span>月租合计</span>
+        {b.rent%1000===0?<><b><NumberTween value={b.rent} format={v=>String(+(v/10000).toFixed(1))}/></b>万元</>:
+          <><b><NumberTween value={b.rent} format={yuan}/></b>元</>}
+      </div>
+    </div>
     <div className="coverage"><div>顺路样本覆盖率<b><NumberTween value={Math.round((r.existing+b.gain)/Math.max(r.total,1)*100)}/>%</b></div>
     <div className="bar"><i style={{width:pct(r.existing)}}/><i style={{width:pct(b.gain)}}/></div>
     <div className="bar-labels"><span>已有 <NumberTween value={r.existing}/></span><span>新增 <NumberTween value={b.gain}/></span><span>{r.uncertain?'未确认':'未覆盖'} <NumberTween value={r.total-r.existing-b.gain}/></span></div></div>
@@ -197,13 +202,14 @@ function ResultBody({list}:{list:boolean}){
       {!list&&<div className="little-rule"><span>每日保本</span><b>{f?.breakEven!=null?<><NumberTween value={f.breakEven}/> 单</>:'无法保本'}</b></div>}
      </button>
     })}</div>
-    {!list&&<><div className="section-head"><b>经营测算</b><button onClick={()=>show('cost')}><SlidersHorizontal size={14}/>调整</button></div>
+    {!list&&<><div className="section-head"><b>经营测算</b><button disabled={!!tour} onClick={()=>show('cost')}><SlidersHorizontal size={14}/>调整</button></div>
      <div className="finance-mini"><div>月租预算余额 <b>¥ <NumberTween value={s.budget-b.rent}/></b></div><div>单均贡献 <b>¥ <NumberTween value={s.price-s.variable} format={v=>String(+v.toFixed(2))}/></b></div><div>新店重复覆盖 <b><NumberTween value={b.duplicate}/> 条</b></div></div></>}
     <button onClick={()=>show('trace')} className="footnote">{n.source==='demo'?'合成样本与假设租金，点击查看口径':'样本覆盖不代表真实客流，查看口径'}<ChevronRight size={12}/></button>
  </>
 }
 function Controls(){
- const {data,draft,change,defaults,show,busy,pending,taskSource}=useApp()
+ const {data,draft,change,defaults,show,busy:working,pending,taskSource,tour}=useApp()
+ const busy=working||!!tour
  const s=draft??data!.settings
  return <div className="controls" data-pending={pending||undefined} aria-busy={pending}>
   <div className="ctrl-title"><Settings2 size={17}/><b>条件模拟</b><button disabled={busy||pending} onClick={()=>show('options')}>更多条件 <ChevronRight size={13}/></button><PlanChange data={data!}/><button className="reset" aria-busy={taskSource==='reset'} disabled={busy||taskSource==='reset'} onClick={()=>change(defaults!,'已恢复默认条件')}><RotateCcw className={taskSource==='reset'?'turn':''} size={13}/>重置</button></div>

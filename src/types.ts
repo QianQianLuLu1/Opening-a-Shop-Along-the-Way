@@ -60,7 +60,7 @@ export const samePlace=(a:Point,b:Point)=>!!a.poiId&&a.poiId===b.poiId||a.name==
 // An observation can already be a sampled competitor. Keep one geographic
 // marker without changing which POIs are allowed to affect the model.
 export const showRivals=(items:Point[])=>items.filter(p=>!p.observed||!items.some(x=>!x.observed&&samePlace(p,x)))
-export const money=(x:number)=>Number((x/10000).toFixed(4))+' 万'
+export const money=(x:number)=>Number((x/10000).toFixed(6))+' 万'
 export const label=(p:Plan)=>p.ids.join(' + ')||'暂缓开店'
 export const duration=(s:number)=>s<60?Math.round(s)+' 秒':Math.floor(s/60)+' 分'+(s%60>=1?' '+Math.floor(s%60)+' 秒':'')
 

@@ -405,6 +405,7 @@ function Report({data,onSite}: Props) {
   const [done,setDone]=useState<number[]>([])
   const blocked=useApp(s=>s.pending||s.busy)
   const openReview=useApp(s=>s.openReview)
+  const tour=useApp(s=>s.tour)
   const best=currentPlan(data)
   const chosen = n.candidates.filter(p=>best.ids.includes(p.id))
   const compare = best===r.best||label(best)===label(r.best)?r.second:r.best
@@ -478,7 +479,7 @@ function Report({data,onSite}: Props) {
           onClick={()=>setDone(items=>items.includes(i)?items.filter(v=>v!==i):[...items,i])}>
           <span aria-hidden="true"><Check size={13} strokeWidth={3}/></span>{text}</button>)}
         <p className="in-note">勾选进度仅保留在当前页面。</p>
-        {n.candidates.length>0&&<button className="in-btn in-solid" disabled={blocked} onClick={()=>openReview(chosen[0]?.id??n.candidates[0].id)}>填写实勘记录<ArrowUpRight size={15}/></button>}
+        {n.candidates.length>0&&!tour&&<button className="in-btn in-solid" disabled={blocked} onClick={()=>openReview(chosen[0]?.id??n.candidates[0].id)}>填写实勘记录<ArrowUpRight size={15}/></button>}
         <FieldLinks points={chosen}/>
       </section>
       <section className="in-card"><h2>解读边界</h2>
