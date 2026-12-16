@@ -46,7 +46,7 @@ export function PivotCard(){
   const fallback=r.inspections.filter(x=>x.routeId!==routeId||x.site!==site)
   const update=(v:number)=>previewScenario(site,Math.min(3600,Math.max(0,v)))
   const blocked=busy||pending
-  const last=history.at(-1)
+  const last=history.at(-1)?.data
   const delta=last?scenarioSummary(currentPlan(last),active):null
   const max=Math.max(1,budget,used??0)
   const eligible=n.candidates.some(p=>p.id===site)
@@ -121,7 +121,7 @@ export function SessionTools(){
 
 export function HistorySummary(){
   const {history,data,undo,busy,pending,tour,traceRoute}=useApp()
-  const previous=history.at(-1)
+  const previous=history.at(-1)?.data
   const delta=useMemo(()=>previous&&data&&!tour?changeTrace(previous,data):undefined,[previous,data,tour])
   const [expanded,setExpanded]=useState(false)
   useLayoutEffect(()=>setExpanded(false),[data])

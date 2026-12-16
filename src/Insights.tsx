@@ -409,7 +409,7 @@ function Report({data,onSite}: Props) {
   const blocked=useApp(s=>s.pending||s.busy)
   const openReview=useApp(s=>s.openReview)
   const tour=useApp(s=>s.tour)
-  const previous=useApp(s=>s.history.at(-1))
+  const previous=useApp(s=>s.history.at(-1)?.data)
   const delta=previous&&changeTrace(previous,data)
   const best=currentPlan(data)
   const chosen = n.candidates.filter(p=>best.ids.includes(p.id))
@@ -507,7 +507,7 @@ export default function Insights(props: Props) {
     start(mode,async signal=>{
       const {markdown}=await api<{markdown:string}>('report',{network,settings},signal)
       if(typeof markdown!=='string' || !markdown.trim()) throw Error('报告内容为空')
-      const previous=useApp.getState().history.at(-1)
+      const previous=useApp.getState().history.at(-1)?.data
       if(!previous)return markdown
       const delta=changeTrace(previous,props.data)
       return markdown+'\n\n## 上一步如何影响了推荐\n\n'+delta.title+'。'+delta.reason+delta.text+'，'+delta.rent+'。\n'

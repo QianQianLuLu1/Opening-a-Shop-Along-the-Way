@@ -89,8 +89,10 @@ export type Leg={path:[number,number][],seconds:number,meters:number|null,checks
   segments?:{path:[number,number][],instruction:string,walkType?:string,label?:string,seconds?:number,meters?:number,road?:string}[],alternatives?:Leg[]}
 export type Tour={step:number,initial:Data,check:Inspection,
   saved:Pick<State,'data'|'history'|'messages'|'defaults'|'probe'|'focusSite'|'tally'|'topic'|'panel'|'heatScope'|'deltaAgainst'|'focus'|'view'>}
+type ScenarioFocus={focusSite?:string,probe?:Inspection}
+type HistoryEntry=ScenarioFocus & {data:Data}
 type State={
-  history:Data[],reviewSite?:string,focusSite?:string,probe?:Inspection,tour?:Tour,
+  history:HistoryEntry[],reviewSite?:string,focusSite?:string,probe?:Inspection,tour?:Tour,
   applyReview:()=>void,previewScenario:(site:string,wait:number,rent?:number)=>void,openReview:(site:string)=>void,
   saveField:(site:string,wait:number,rent:number,note:string,closed:boolean)=>void,
   undo:()=>void,startTour:()=>Promise<void>,endTour:()=>void,nextTour:()=>void,
@@ -109,12 +111,12 @@ type State={
   task?:Task,taskSource?:TaskSource,tip:string,tipKind:TipKind,tipId:number,progress:string,busy:boolean,failure:string,
   routeAttempt:number,retryRoute:()=>void,
   init:()=>Promise<void>,run:(network?:Network,city?:string,area?:string,centerPoiId?:string,industry?:Industry)=>Promise<boolean>,
-  change:(patch:Partial<Settings>,successMessage?:string,scenario?:boolean,advance?:Tour)=>void,ask:(q:string)=>Promise<boolean>,
+  change:(patch:Partial<Settings>,successMessage?:string,scenario?:boolean,commit?:ScenarioFocus & {tour?:Tour})=>void,ask:(q:string)=>Promise<boolean>,
   goto:(view:View)=>void,show:(modal?:Module,active?:string)=>void,traceRoute:(routeId:string,siteId:string)=>void,
   toast:(s:string,kind?:TipKind)=>void
 }
 let request:AbortController|undefined,timer=0,hide=0,simulationStart=0
-let lastDemo:{data:Data,messages:Message[]}|undefined
+let lastDemo:(HistoryEntry & {messages:Message[],history:HistoryEntry[]})|undefined
 export const compactLayout=window.matchMedia('(max-width:1000px)')
 export function chatVisible({modal,view,panel}:Pick<State,'modal'|'view'|'panel'>,mobile=compactLayout.matches){
   return !modal&&view==='desk'&&(!mobile||panel==='chat')
@@ -135,10 +137,15 @@ const clearSelection={
   modal:undefined,active:undefined,hovered:undefined,routeId:undefined,evidence:undefined,
   routeError:undefined,place:undefined,mode:'pan',temp:undefined,visible:undefined,reviewSite:undefined
 } as const
-const clearScenario={history:[] as Data[],probe:undefined,focusSite:undefined,tour:undefined}
-function remember(history:Data[],previous:Data,next:Settings){
+const clearScenario={history:[] as HistoryEntry[],probe:undefined,focusSite:undefined,tour:undefined}
+function remember({history,focusSite,probe}:State,previous:Data,next:Settings){
   if(JSON.stringify(previous.settings)===JSON.stringify(next))return history
-  return [...history.slice(-19),previous]
+  // A relative follow-up ("one more second") must refer to the shop at
+  // this point in the conversation, even after a later edit is undone.
+  return [...history.slice(-19),{data:previous,focusSite,probe}]
+}
+function saveDemo(data:Data,{messages,history,probe,focusSite}:State){
+  return {data,messages:messages.filter(m=>m.a),history,probe,focusSite}
 }
 
 async function analyze(
@@ -186,7 +193,7 @@ function freshMap(epoch:number){
 }
 function backToDemo(message='',keepDialog=false){
   const state=useApp.getState()
-  const snapshot=state.data?.network.source==='demo'?{data:state.data,messages:state.messages.filter(m=>m.a)}:lastDemo
+  const snapshot=state.data?.network.source==='demo'?saveDemo(state.data,state):lastDemo
   begin()
   clearTimeout(hide)
   ui({...clearSelection,...clearScenario,...snapshot,...activity(),panel:'map',view:'desk',tip:'',progress:'',draft:undefined,
@@ -238,7 +245,7 @@ export const useApp=create<State>((set,get)=>({
         api<Config>('status',undefined,standAlone?signal:AbortSignal.any([signal,AbortSignal.timeout(4000)])).catch(()=>undefined)])
       if(restore)await restore()
       if(signal.aborted)return
-      lastDemo={data,messages:[]}
+      lastDemo={data,messages:[],history:[]}
       set({...clearSelection,...clearScenario,data,config:config??offlineConfig,defaults:data.settings,preview:undefined,topic:'overview',focus:undefined,industryChoice:undefined,progress:'',...activity(),
         onlineError:config?'':'未能读取在线配置。已加载合成演示，可在演示模式中重新配置。',
         checks:config?.amap?.revision===get().config?.amap?.revision?get().checks:{},
@@ -269,7 +276,7 @@ export const useApp=create<State>((set,get)=>({
       next.settings={...defaults,budget:settings.budget,count:settings.count,strategy:settings.strategy}
       next.result=await api<Data['result']>('simulate',{network:next.network,settings:next.settings},signal)
       signal.throwIfAborted()
-      lastDemo={data:next,messages:[]}
+      lastDemo={data:next,messages:[],history:[]}
       set({...clearSelection,...clearScenario,...activity(),data:next,defaults,messages:[],progress:'',focus:undefined,topic:'overview',view:'desk',panel:'map',...freshMap(get().mapEpoch)})
       return true
     }catch(e){
@@ -381,7 +388,7 @@ export const useApp=create<State>((set,get)=>({
       fallback(new OnlineError('请先完成高德在线配置。','config'))
       return false
     }
-    if(live&&data.network.source==='demo')lastDemo={data,messages:get().messages}
+    if(live&&data.network.source==='demo')lastDemo=saveDemo(data,get())
     const signal=begin()
     const kind=network?.industry??industry??data.network.industry
     const settings=network?pruneEvidence(data,network):{...data.settings,...(kind!==data.network.industry?{...profiles[kind].finance,days:30}:{}),closed:[],exclude:[],rents:{},weights:{},waitSeconds:{},reviews:[],fieldNotes:{},observedSites:[]}
@@ -460,27 +467,27 @@ export const useApp=create<State>((set,get)=>({
     }
     // Do not advance the narrative until this precise scenario has committed.
     const settings=scenarioSettings(data.settings,site,step===1?trigger-1:trigger,quote??undefined)
-    get().change(settings,undefined,true,next)
+    get().change(settings,undefined,true,{tour:next})
   },
   openReview(site){
     const {data,busy,pending}=get()
     if(!data||busy||pending||get().tour||!data.network.candidates.some(p=>p.id===site))return
-    set({...clearSelection,reviewSite:site,focusSite:site,tip:''})
+    set({...clearSelection,reviewSite:site,tip:''})
   },
   saveField(site,wait,rent,note,closed){
     const {data,reviewSite,busy,pending}=get()
     if(!data||!reviewSite||busy||pending||get().tour||!data.network.candidates.some(p=>p.id===site))return
     const settings=scenarioSettings(data.settings,site,wait,rent,{note,closed})
-    set({...clearSelection,focusSite:site,probe:data.result.inspections.find(v=>v.site===site),
-      view:'desk',panel:compactLayout.matches?'result':'map',topic:'overview'})
-    get().change(settings,'已应用 '+site+' 店记录并重新选址',true)
+    set({...clearSelection,view:'desk',panel:compactLayout.matches?'result':'map',topic:'overview'})
+    get().change(settings,'已应用 '+site+' 店记录并重新选址',true,
+      {focusSite:site,probe:data.result.inspections.find(v=>v.site===site)})
   },
   previewScenario(site,wait,rent){
     const {data,draft,busy,probe}=get()
     if(!data||busy||get().tour||![...data.network.candidates,...data.network.stores].some(p=>p.id===site))return
     const check=probe?.site===site?probe:data.result.inspections.find(item=>item.site===site)
-    set({...clearSelection,probe:check,focusSite:site,view:'desk',topic:'overview',focus:undefined})
-    get().change(scenarioSettings(draft??data.settings,site,wait,rent),undefined,true)
+    set({...clearSelection,view:'desk',topic:'overview',focus:undefined})
+    get().change(scenarioSettings(draft??data.settings,site,wait,rent),undefined,true,{probe:check,focusSite:site})
   },
   applyReview(){
     const {data,modal,active,routeId,evidence,pending,busy}=get()
@@ -499,21 +506,21 @@ export const useApp=create<State>((set,get)=>({
     const review:RouteReview={exit:start.id,site:point.id,office:end.id,first:legs[0].seconds,
       second:legs[1].seconds,direct,coords:pointSignature([start,point,end])}
     const reviews=(data.settings.reviews??[]).filter(r=>r.exit!==start.id||r.site!==active||r.office!==end.id)
-    set({...clearSelection,probe:data.result.inspections.find(x=>x.routeId===routeId&&x.site===active),
-      focusSite:active,topic:'overview',focus:undefined,panel:compactLayout.matches?'result':'map'})
-    get().change({reviews:[...reviews,review]},'已采用高德详细规划，原测距基线保留',true)
+    set({...clearSelection,topic:'overview',focus:undefined,panel:compactLayout.matches?'result':'map'})
+    get().change({reviews:[...reviews,review]},'已采用高德详细规划，原测距基线保留',true,
+      {focusSite:active,probe:data.result.inspections.find(x=>x.routeId===routeId&&x.site===active)})
   },
   undo(){
     const {history,busy,pending}=get()
     const prior=history.at(-1)
     if(!prior||busy||pending||get().tour)return
     begin()
-    set({...clearSelection,data:prior,history:history.slice(0,-1),draft:undefined,topic:'overview',focus:undefined,tip:''})
-    get().toast('已撤销上一步，恢复 '+label(currentPlan(prior)),'success')
+    set({...clearSelection,...prior,history:history.slice(0,-1),draft:undefined,topic:'overview',focus:undefined,tip:''})
+    get().toast('已撤销上一步，恢复 '+label(currentPlan(prior.data)),'success')
   },
-  change(patch,successMessage,scenario=false,advance){
+  change(patch,successMessage,scenario=false,commit){
     const {data,draft,busy,defaults,taskSource,tour}=get()
-    if(!data||busy||tour&&!advance)return
+    if(!data||busy||tour&&!commit?.tour)return
     const settings={...(draft??data.settings),...patch}
     if(patch.rents&&!scenario&&patch!==defaults){
       settings.observedSites=(settings.observedSites??[]).filter(id=>settings.rents[id]===data.settings.rents[id])
@@ -531,8 +538,8 @@ export const useApp=create<State>((set,get)=>({
         await reveal()
         if(signal.aborted)return
         const next={...data,settings,result}
-        set({data:next,history:remember(get().history,data,settings),draft:undefined,...activity(),
-          ...(advance?{tour:advance,topic:'overview' as const,focus:undefined}:{}),
+        set({data:next,history:remember(get(),data,settings),draft:undefined,...activity(),...commit,
+          ...(commit?.tour?{topic:'overview' as const,focus:undefined}:{}),
           ...(source==='reset'?{probe:undefined,focusSite:undefined}:{})})
         if(successMessage){
           const delta=scenarioSummary(currentPlan(data),currentPlan(next))
@@ -549,7 +556,7 @@ export const useApp=create<State>((set,get)=>({
     const {data,busy,pending,messages}=get()
     q=q.trim()
     if(!q||!data||busy||pending||get().tour)return false
-    const last=get().history.at(-1)
+    const last=get().history.at(-1)?.data
     if(last&&/^(?:(?:刚刚|刚才|这次|推荐|方案|结果|推荐方案|请解释|为什么|为何|怎么|又|会|还是|没有|没|不|变|更换|换店|改选|了|的|变化|原因|是|什么|改|成|[A-Ta-t]|[+＋？?。！!\s]))+$/.test(q)&&
         /为什么|怎么|原因|为何/.test(q)&&/变|更换|换店|改选/.test(q)){
       const change=changeTrace(last,data)
@@ -557,7 +564,7 @@ export const useApp=create<State>((set,get)=>({
       return true
     }
     if(/^(?:请)?(?:撤销|回到上一步|退回上一步|撤回)(?:上一步|上次修改|刚才的修改)?[。！!？?]?$/.test(q)){
-      const prior=get().history.at(-1)
+      const prior=get().history.at(-1)?.data
       if(prior)get().undo()
       set({messages:[...messages,{q,a:prior?'已恢复到 '+label(currentPlan(prior))+'，新增覆盖 '+currentPlan(prior).gain+' 条。':'当前已经是最初的方案。'}]})
       return true
@@ -577,7 +584,7 @@ export const useApp=create<State>((set,get)=>({
       if(signal.aborted)return false
       const key=resp.focusSite??undefined
       set({data:{...data,settings:resp.settings,result:resp.result},...activity(),focusSite:key,
-        history:remember(get().history,data,resp.settings),
+        history:remember(get(),data,resp.settings),
         probe:key?(get().probe?.site===key?get().probe:data.result.inspections.find(x=>x.site===key)):undefined,
         messages:[...messages,{q,a:resp.text}],
         ...mapIntent(q,data),...(resp.search?{...clearSelection,place:resp.search,modal:'city' as const}:{})})
