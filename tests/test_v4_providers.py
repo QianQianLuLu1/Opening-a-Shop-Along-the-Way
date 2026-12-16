@@ -244,6 +244,7 @@ def test_optional_quota_stop_keeps_finished_samples_and_separates_historical_cal
     transport(monkeypatch, upstream)
     net = asyncio.run(providers.refresh(_network(), idle, enhance=True))
     assert seen == ["咖啡", "咖啡", "商务园区", "商务园区"]
+    assert net.stopReason == "quota"
     assert net.sampled == {"A": ["competition", "商务园区"], "B": ["competition"]}
     assert len(net.competitors) == 1 and net.competitors[0].sampledBy == ["A", "B"]
     assert len(net.amenities) == 1 and net.amenities[0].sampledBy == ["A"]
@@ -251,6 +252,7 @@ def test_optional_quota_stop_keeps_finished_samples_and_separates_historical_cal
     assert net.historyTools == ["MCP · tools/list", "MCP · maps_search_detail"]
     assert any("配额" in msg for msg in net.warnings)
     reused = asyncio.run(providers.refresh(net, idle))
+    assert reused.stopReason is None
     assert reused.calls == 0 and not reused.tools
     assert reused.historyTools == net.historyTools + net.tools
 

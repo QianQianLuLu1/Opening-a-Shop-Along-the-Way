@@ -14,7 +14,7 @@ export type Settings={
  rents:Record<string,number>,weights:Record<string,number>,price:number,variable:number,fixed:number,days:number,orders:number,
  waitSeconds?:Record<string,number>,reviews?:RouteReview[],fieldNotes?:Record<string,string>,observedSites?:string[]
 }
-export type Network={industry:Industry,center?:[number,number]|null,centerPoiId?:string|null,amenities:Point[],sampled:Record<string,string[]>,clipped?:Record<string,string[]>,measured:Record<string,string>,calls:number,source:'live'|'demo',city:string,area:string,exits:Point[],offices:Point[],candidates:Point[],stores:Point[],competitors:Point[],times:Record<string,Record<string,number|null>>,tools:string[],historyTools?:string[],warnings:string[]}
+export type Network={industry:Industry,center?:[number,number]|null,centerPoiId?:string|null,amenities:Point[],sampled:Record<string,string[]>,clipped?:Record<string,string[]>,measured:Record<string,string>,calls:number,stopReason?:'auth'|'budget'|'quota'|'rate',source:'live'|'demo',city:string,area:string,exits:Point[],offices:Point[],candidates:Point[],stores:Point[],competitors:Point[],times:Record<string,Record<string,number|null>>,tools:string[],historyTools?:string[],warnings:string[]}
 export type SiteContext={counts:Record<string,number|null>,amenities:number|null,rivals:number|null,nearest:number|null,competition:number|null,walking:number|null,factor:number}
 export type Context={sites:Record<string,SiteContext>,notes:string[],weights:number[],coverageValue:number,balancedValue:number}
 export type Plan={ids:string[],gain:number,upper:number,weight:number,detour:number,overlap:number,duplicate:number,rent:number,covered:string[]}

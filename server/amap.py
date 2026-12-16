@@ -1,7 +1,7 @@
 """Small, request-scoped AMap REST and Streamable HTTP MCP clients.
 
 Never put upstream request URLs (which include the service key) in user errors.
-Only the rate limiter and the number of dispatched requests are process-wide.
+The optional verification guard is used only in a dedicated local test process.
 """
 from __future__ import annotations
 
@@ -11,6 +11,9 @@ import logging
 import os
 import threading
 import time
+from contextlib import contextmanager
+from dataclasses import dataclass
+from functools import wraps
 from typing import Any
 
 import httpx
@@ -81,6 +84,54 @@ _next_slot = 0.0
 _request_count = 0
 
 
+@dataclass
+class Verification:
+    limit: int
+    start: int
+    stopped: str | None = None
+
+    @property
+    def calls(self):
+        return process_call_count() - self.start
+
+    def halt(self, reason: str):
+        with _pace_lock:
+            if not self.stopped:
+                self.stopped = reason
+
+
+_verification: Verification | None = None
+
+
+@contextmanager
+def limited_verification(max_calls: int):
+    """One isolated run. Share the cap across browser, ASGI and provider jobs."""
+    global _verification
+    if type(max_calls) is not int or not 1 <= max_calls <= 60:
+        raise ValueError("杭州联调需指定 1 至 60 次请求上限。")
+    with _pace_lock:
+        if _verification is not None:
+            raise RuntimeError("已有联调任务在运行。")
+        _verification = audit = Verification(max_calls, _request_count)
+    try:
+        yield audit
+    finally:
+        with _pace_lock:
+            _verification = None
+
+
+def _stop_on_rejection(call):
+    @wraps(call)
+    async def invoke(*args, **kwargs):
+        try:
+            return await call(*args, **kwargs)
+        except (BudgetError, Throttled) as error:
+            if _verification is not None:
+                _verification.halt(error.code)
+            raise
+    return invoke
+
+
 def process_call_count() -> int:
     """Count all REST and MCP HTTP attempts in this process, excluding JS proxy calls."""
     with _pace_lock:
@@ -88,16 +139,23 @@ def process_call_count() -> int:
 
 
 def _test_limit() -> int:
-    try:
-        return max(0, int(os.getenv("AMAP_TEST_MAX_CALLS", "0")))
-    except ValueError:
+    raw = os.getenv("AMAP_TEST_MAX_CALLS")
+    if raw is None:
         return 0
+    if not raw.isdecimal() or len(raw)>9 or int(raw)<1:
+        raise ConfigError("AMAP_TEST_MAX_CALLS 需要填写正整数。")
+    return int(raw)
 
 
 def remaining_calls(job_remaining: int) -> int:
     """Estimate budget for optional work. The hard check is atomic at dispatch."""
     limit = _test_limit()
-    return min(job_remaining, max(0, limit - process_call_count())) if limit else job_remaining
+    with _pace_lock:
+        if _verification:
+            if _verification.stopped:
+                return 0
+            job_remaining=min(job_remaining, max(0, _verification.limit+_verification.start-_request_count))
+        return min(job_remaining, max(0, limit - _request_count)) if limit else job_remaining
 
 
 def _count_dispatch() -> None:
@@ -106,6 +164,10 @@ def _count_dispatch() -> None:
     global _request_count
     with _pace_lock:
         limit = _test_limit()
+        if _verification:
+            if _verification.stopped or _request_count >= _verification.start+_verification.limit:
+                _verification.stopped = _verification.stopped or "budget"
+                raise BudgetError("本轮杭州联调已停止，未继续请求。")
         if limit and _request_count >= limit:
             raise BudgetError("高德联调已达进程请求上限（AMAP_TEST_MAX_CALLS），本次未发出请求。")
         _request_count += 1
@@ -219,6 +281,7 @@ class AMap:
         if name not in self.tools:
             self.tools.append(name)
 
+    @_stop_on_rejection
     async def rest(self, path: str, **params: Any) -> dict:
         for attempt in range(2):
             await self._reserve()
@@ -231,7 +294,7 @@ class AMap:
                 self.record(f"Web · {path}")
                 return data
             except Throttled:
-                if attempt:
+                if attempt or _verification:
                     raise
                 await asyncio.sleep(1.1)
             except (httpx.ConnectTimeout, httpx.ConnectError):
@@ -307,6 +370,7 @@ class AMap:
         self._available = found
         self.record("MCP · tools/list")
 
+    @_stop_on_rejection
     async def mcp(self, name: str, **args: Any) -> Any:
         if self._available is None:
             await self._discover()

@@ -78,6 +78,7 @@ class Network(_FiniteModel):
     clipped: dict[str, list[str]] = Field(default_factory=dict, exclude_if=lambda v: not v)
     measured: dict[str, str] = Field(default_factory=dict)
     calls: int = Field(default=0, ge=0, le=200)
+    stopReason: Literal["auth", "budget", "quota", "rate"] | None = Field(default=None, exclude_if=lambda v: v is None)
     city: str = Field(min_length=1, max_length=80)
     area: str = Field(min_length=1, max_length=160)
     source: Literal['demo', 'live']

@@ -22,10 +22,13 @@ class StopCheck(Exception):
 
 
 def _check_account(event: dict) -> None:
-    if event.get("code") in {"config", "auth"}:
+    code = event.get("stopReason") or event.get("code")
+    if code in {"config", "auth"}:
         raise StopCheck("高德配置或授权不可用")
-    if event.get("code") == "quota":
+    if code == "quota":
         raise StopCheck("高德配额已用尽")
+    if code in {"budget", "rate"}:
+        raise StopCheck("已达请求上限或受到限流")
 
 
 def _status(error: str) -> str:
@@ -64,6 +67,7 @@ async def _check(client: httpx.AsyncClient, city: str, area: str, metrics: dict)
     if data is None or preview is None or not metrics.get("preview"):
         return False, "分析流不完整"
     net, result = data["network"], data["result"]
+    _check_account(net)
     if net["source"] != "live" or city != net["city"] or area != net["area"]:
         return False, "数据来源或商圈不匹配"
     if not {"Web · v5/place/around", "Web · v3/distance"}.issubset(net["tools"]):
@@ -104,6 +108,7 @@ async def _check(client: httpx.AsyncClient, city: str, area: str, metrics: dict)
         _check_account(response.json())
         return False, f"步行复核 HTTP {response.status_code}"
     route = response.json()
+    _check_account(route)
     if not (route["seconds"] > 0 and route["meters"] > 0 and len(route["path"]) >= 2
             and "Web · v5/direction/walking" in route["tools"]):
         return False, "步行路线无效"
@@ -121,11 +126,11 @@ async def _check(client: httpx.AsyncClient, city: str, area: str, metrics: dict)
     )
 
 
-async def run() -> int:
+async def run(locations=LOCATIONS) -> int:
     required = {"AMAP_WEB_KEY":main.WEB, "AMAP_JS_KEY":main.JS, "AMAP_JS_SECURITY_CODE":main.SECRET}
     missing = [name for name, value in required.items() if not value.strip()]
     if missing:
-        print("跳过四城联网验收，未发起请求。请在 .env 配置 " + "、".join(missing) + "。")
+        print("跳过联网验收，未发起请求。请在 .env 配置 " + "、".join(missing) + "。")
         return 2
     passed = 0
     # httpx buffers in-process ASGI streams. Time the actual event on send,
@@ -139,7 +144,7 @@ async def run() -> int:
             await send(message)
         await main.app(scope, receive, timed)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=instrumented), base_url="http://testserver") as client:
-        for city, area in LOCATIONS:
+        for city, area in locations:
             metrics.clear()
             start = perf_counter()
             try:
@@ -153,10 +158,12 @@ async def run() -> int:
                 ok, note = False, "接口或响应解析异常"
             print(f"{city}  {'通过' if ok else '未通过'}  总耗时 {perf_counter()-start:.1f} 秒  {note}", flush=True)
             passed += int(ok)
-    print(f"通过 {passed} / {len(LOCATIONS)} 城。浏览器地图展示、专属地图、模型和真实经营表现另行核验。")
-    return 0 if passed == len(LOCATIONS) else 1
+    print(f"通过 {passed} / {len(locations)} 城。浏览器地图展示、专属地图、模型和真实经营表现另行核验。")
+    return 0 if passed == len(locations) else 1
 
 
 if __name__ == "__main__":
     logging.disable(logging.CRITICAL)
-    raise SystemExit(asyncio.run(run()))
+    from server.amap import limited_verification
+    with limited_verification(60):
+        raise SystemExit(asyncio.run(run(LOCATIONS[:1])))

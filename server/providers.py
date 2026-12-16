@@ -524,7 +524,7 @@ async def _matrix(api: AMap, net: Network, progress: Progress) -> Network:
     if missing:
         warnings.append(f"未知步行时间共 {missing} 段，可能超出测距范围、无路或请求失败，未按零时长计算。")
     return Network.model_validate({
-        **net.model_dump(exclude={"times", "warnings", "tools"}), "times": times,
+        **net.model_dump(exclude={"times", "warnings", "tools", "stopReason"}), "times": times,
         "tools": list(api.tools), "historyTools": list(dict.fromkeys(net.historyTools + net.tools)),
         "warnings": warnings,
         "measured": locations, "sampled": {k:v for k,v in net.sampled.items() if k in same},
@@ -743,6 +743,7 @@ async def _surroundings(api: AMap, net: Network, progress: Progress) -> Network:
         return [p.model_copy(update={"id":f"{prefix}{i}"}) for i,p in enumerate(kept,1)]
 
     return Network.model_validate({**net.model_dump(), "sampled":sampled, "clipped":clipped,
+        "stopReason":stop.code if isinstance(stop,(BudgetError,Throttled)) else None,
         "competitors":compact(groups.pop("competition"), "K"),
         "amenities":compact([p for g in groups.values() for p in g], "P"),
         "calls":current().options.maxRequests-api.remaining,
@@ -853,6 +854,7 @@ async def route(points: list[Point], compare_direct=False) -> dict:
     path, steps, warnings, legs, direct = [], [], [], [], None
     seconds = meters = 0
     mcp_seconds = None
+    stop_reason = None
     async with _client() as client:
         api = AMap(client)
         # The two via-store legs and the direct baseline take priority over
@@ -878,6 +880,7 @@ async def route(points: list[Point], compare_direct=False) -> dict:
             except ProviderError as exc:
                 if isinstance(exc, (BudgetError, Throttled)):
                     allow_mcp = False
+                    stop_reason = exc.code
                 warnings.append(f"直达路线复核未完成。{exc}")
         if allow_mcp and remaining_calls(api.remaining) >= 4:
             try:
@@ -890,11 +893,14 @@ async def route(points: list[Point], compare_direct=False) -> dict:
             except AuthError:
                 raise
             except ProviderError as exc:
+                if isinstance(exc, (BudgetError, Throttled)):
+                    stop_reason = exc.code
                 warnings.append(f"MCP 步行复核未完成，以 Web 路线为准。{exc}")
         elif allow_mcp:
             warnings.append("余量不足以发起 MCP 交叉核验，本次只采用 Web 步行路线。")
         return dict(path=[list(pair) for pair in path], seconds=seconds, meters=meters, legs=legs, direct=direct,
-                    steps=steps, tools=api.tools, calls=api.calls, warnings=warnings, mcpFirstLegSeconds=mcp_seconds)
+                    steps=steps, tools=api.tools, calls=api.calls, warnings=warnings, mcpFirstLegSeconds=mcp_seconds,
+                    **({"stopReason":stop_reason} if stop_reason else {}))
 
 
 def _links(value: Any) -> Iterable[str]:
