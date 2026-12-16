@@ -4,17 +4,15 @@ import unicodedata
 
 from .models import Network, Settings
 from .profiles import defaults, PROFILES
+from .money import ADJUST as _ADJUST, KEYS, MODIFIERS, PRICE_HINT, money_text
 
 
 _DIGITS = str.maketrans("零〇一二两三四五六七八九", "001223456789")
 _AMOUNT = r"(?:\d{1,12}(?:\.\d{1,4})?|[零〇一二两三四五六七八九十百千]{1,9}(?:点[零一二三四五六七八九]+)?)"
-_ADJUST = r"提高|增加|上涨|上调|调高|加|涨|提升|降低|减少|下降|下调|调低|缩减|削减|下浮|降|减|少|压缩|砍掉|收紧|缩短|放宽|延长"
 _PARAMETERS = re.compile(
-    r"(?P<key>月租总预算|租金预算|总预算|预算|总月租|月租总额|总租金|月租金?|租金?|"
-    r"客单价?|每单成本|单均变动成本|变动成本|固定成本|固定支出|日均订单|日订单)"
-    rf"(?:上限|最高|只剩|剩下|只有|仅有|再|为|是|按|改成|调整|改|设|打|调)*"
-    rf"(?P<op>{_ADJUST})?(?P<to>到|至|为|成)?(?P<percent>百分之)?"
-    rf"(?P<num>{_AMOUNT})(?P<unit>%|成|折|万|千)?(?P<minor>\d千|[一二两三四五六七八九]千)?"
+    rf"(?P<key>{KEYS}){MODIFIERS}"
+    rf"(?P<op>{_ADJUST})?(?P<to>到|至|为|成)?"
+    r"(?P<num>[0-9]{1,10}(?:\.[0-9]{1,2})?)(?![0-9.万千])(?P<unit>%|成|折)?"
 )
 
 
@@ -69,13 +67,15 @@ _FOLLOW_UP_PRICE = re.compile(rf"^(?P<target>(?:[A-Z]|S\d+)(?:店|号店|点位|
 
 def scenario_intent(text, current, net, focus=None):
     """Resolve a follow-up only against an explicit, still present site."""
-    clean = _normalize(text).replace("半分钟", "30秒")
+    clean = money_text(text)
+    if clean is None:
+        return {}, None, PRICE_HINT
+    clean = _normalize(clean).replace("半分钟", "30秒")
     if re.search("重置|恢复默认", clean):
         return local_intent(clean, current, net), None, ""
     if _NEGATIVE.search(clean):
         return {}, None, "请填写非负的等待时间、月租或预算。本次未改变任何条件。"
     clean = _NEXT_SHOP.sub(",", clean)
-    clean = re.sub(r"(?<=[\d一二两三四五六七八九]万)([1-9一二两三四五六七八九])(?=元|[,;。!?、]|$)", r"\1千", clean)
     sites = {p.id:p for p in net.candidates + net.stores}
     site = sites.get(focus)
     waits = dict(current.waitSeconds)
@@ -124,6 +124,8 @@ def scenario_intent(text, current, net, focus=None):
             part = re.sub(r"(?<=元)再(?=降|减|涨|加)", "租金再", part)
         pieces.append(part)
     patch = local_intent(",".join(pieces), current, net)
+    if any(not 0 <= value <= 1e9 for value in (patch.get("budget", 0), *patch.get("rents", {}).values())):
+        return {}, None, PRICE_HINT
     if waits != current.waitSeconds:
         patch["waitSeconds"] = waits
     # A new hypothesis must not be labelled as an earlier verified observation.
@@ -153,22 +155,16 @@ def _amounts(text, current, net, patch):
                "固定成本": "fixed", "固定支出": "fixed", "日均订单": "orders",
                "日订单": "orders"}.get(label, "budget")
         old = rents.get(site.id, site.rent) if site else patch.get(key, getattr(current, key))
-        value = _number(m["num"])
-        if value is None:
-            continue
+        value = float(m["num"])
         before = re.search(rf"({_ADJUST})$", prefix)
         op = m["op"] or (before[1] if before else "")
         relative = op and not m["to"]
         direction = -1 if re.search("降|减|少|下|低|缩|砍|收紧", op) else 1
-        if m["unit"] in ("%", "成", "折") or m["percent"]:
+        if m["unit"] in ("%", "成", "折"):
             ratio = value / (10 if m["unit"] in ("成", "折") else 100)
             value = old * (1 + direction * ratio if relative else ratio)
-        else:
-            value *= {"万": 10000, "千": 1000}.get(m["unit"], 1)
-            if m["minor"]:
-                value += _number(m["minor"][0]) * 1000
-            if relative:
-                value = old + direction * value
+        elif relative:
+            value = old + direction * value
         if site:
             rents[site.id] = round(value, 4)
         else:
@@ -180,6 +176,9 @@ def _amounts(text, current, net, patch):
 
 
 def local_intent(text: str, current: Settings, net: Network) -> dict:
+    text = money_text(text)
+    if text is None:
+        return {}
     text = _normalize(text)
     if re.search("重置|恢复默认", text):
         return defaults(net.industry).model_dump()

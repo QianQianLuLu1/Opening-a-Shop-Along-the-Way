@@ -1,6 +1,7 @@
 import {currentPlan,label} from './types'
 import type {Data,Inspection,Settings,Network} from './types'
 import {decisionReason,scenarioSummary,yuan} from './scenarios'
+import {adjustment,modifiers,moneyText,priceHint} from './money'
 
 const digits:Record<string,number>={'一':1,'二':2,'两':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9,'〇':0,'零':0}
 const scale:Record<string,number>={'千':1000,'百':100,'十':10}
@@ -26,16 +27,16 @@ export function normalize(text:string){
 
 type Parse=(text:string,settings:Settings,network:Network)=>Settings
 const waitPattern=/(多|少)?(?:排队(?:等候|等待|时间|时长)?|等候|等待|等|取餐耗时|结账耗时)(?:要|了|需要|为|是|调整为|调整到|改到|改成|改为|设为|到|用时|再)*(增加|减少|多|少)?(\d+(?:\.\d+)?)(秒钟?|分钟|分半|分(?!之))(?:(\d+)秒)?/
-const adjustment='提高|增加|上涨|上调|调高|加|涨|提升|降低|减少|下降|下调|调低|缩减|削减|下浮|降|减|少|压缩|砍掉|收紧|缩短|放宽|延长'
 const prefixOp=new RegExp('('+adjustment+')$')
 const amountPattern=new RegExp('(月租总预算|租金预算|总预算|预算|总月租|月租总额|总租金|月租金?|租金?)'+
-  '(?:上限|最高|只剩|剩下|只有|仅有|再|为|是|按|改成|调整|改|设|打|调)*'+
-  '('+adjustment+')?(到|至|为|成)?(\\d{1,12}(?:\\.\\d{1,4})?)(%|成|折|万|千)?','g')
+  modifiers+
+  '('+adjustment+')?(到|至|为|成)?(\\d{1,10}(?:\\.\\d{1,2})?)(?![\\d.万千])(%|成|折)?','g')
 const shopRent=(key:string)=>/^(月租金?|租金?)$/.test(key)
 const shopPattern=/(?<![A-Z0-9])([A-Z]|S\d+)(?![A-Z0-9]|号?口|出入口|出口)/g
 const nextShop=/(?<=[秒分元半万千%折成])(?:和|且|并|还有)?(?=(?:[A-Z]|S\d+)(?:店|号店|点位|点|号)?(?:再|的|排队|等|取餐耗时|结账耗时|报价|租金|房租|月租|涨租|降租|谈到))/g
 const negative=/(?:等|等待|等候|取餐耗时|结账耗时|排队|报价|租金|房租|月租|预算)(?:要|了|需要|为|是|调整为|调整到|改到|改成|改为|设为|到|谈到|时间)*[-−]\d/
 const timePattern=new RegExp('('+adjustment+')?(\\d+(?:\\.\\d+)?)(分钟|分半|分(?!之)|秒)(?:(\\d+)秒)?')
+class InvalidPrice extends Error {}
 export function applyLimit(part:string,s:Settings){
   const m=part.match(timePattern)
   if(!m||(!/绕行|绕路|多走|多花|上限|限制|延长|缩短|放宽|改到|改为|调为/.test(part)&&m[0]!==part))return
@@ -61,17 +62,17 @@ export function applyOffers(part:string,s:Settings,n:Network){
     if(['%','成','折'].includes(unit)){
       const ratio=value/(unit==='%'?100:10)
       value=old*(relative?1+sign*ratio:ratio)
-    }else{
-      value*=unit==='万'?10000:unit==='千'?1000:1
-      if(relative)value=old+sign*value
-    }
+    }else if(relative)value=old+sign*value
     value=Math.round((value+Number.EPSILON*Math.abs(value))*100)/100
+    if(value<0||value>1e9)throw new InvalidPrice()
     if(point)s.rents[point.id]=value
     else s.budget=value
   }
 }
 export function localRequest(text:string,settings:Settings,n:Network,parse:Parse,focus?:string){
-  const q=normalize(text)
+  const canonical=moneyText(text)
+  if(canonical===null)return {settings,message:priceHint,focusSite:undefined}
+  const q=normalize(canonical)
   if(/重置|恢复默认/.test(q))return {settings:parse(q,settings,n),focusSite:undefined}
   const candidates=[...n.candidates,...n.stores]
   let site=candidates.find(p=>p.id===focus)
@@ -112,7 +113,12 @@ export function localRequest(text:string,settings:Settings,n:Network,parse:Parse
     if(named&&n.candidates.includes(named))part=part.replace(normalize(named.name),named.id)
     parts.push(part)
   }
-  const next=parse(parts.join(','),settings,n)
+  let next:Settings
+  try{next=parse(parts.join(','),settings,n)}
+  catch(error){
+    if(error instanceof InvalidPrice)return clarify(priceHint)
+    throw error
+  }
   if(edited)next.waitSeconds=waits
   const change=(id:string)=>settings.waitSeconds?.[id]!==next.waitSeconds?.[id]||settings.rents[id]!==next.rents[id]
   if(next.observedSites?.some(change))next.observedSites=next.observedSites.filter(id=>!change(id))
