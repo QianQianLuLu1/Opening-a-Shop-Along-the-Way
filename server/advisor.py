@@ -62,7 +62,8 @@ _SHOP = re.compile(r"(?<![A-Z0-9])([A-Z]|S\d+)(?![A-Z0-9]|号?口|出入口|出�
 _NEXT_SHOP = re.compile(r"(?<=[秒分元半万千%折成])(?:和|且|并|还有)?"
                         r"(?=(?:[A-Z]|S\d+)(?:店|号店|点位|点|号)?(?:再|的|排队|等|取餐耗时|结账耗时|报价|租金|房租|月租|涨租|降租|谈到))")
 _NEGATIVE = re.compile(r"(?:等|等待|等候|取餐耗时|结账耗时|排队|报价|租金|房租|月租|预算)(?:要|了|需要|为|是|调整为|调整到|改到|改成|改为|设为|到|谈到|时间)*[-−]\d")
-_FOLLOW_UP_PRICE = re.compile(rf"^(?:那|再|还能|能否|能不能)*(?P<op>降|减|涨|加|便宜|让)(?P<to>到|至)?"
+_FOLLOW_UP_PRICE = re.compile(rf"^(?P<target>(?:[A-Z]|S\d+)(?:店|号店|点位|点|号)?)?"
+                              rf"(?:那|再|还能|能否|能不能)*(?P<op>降|减|涨|加|便宜|让)(?P<to>到|至)?"
                               rf"(?P<price>{_AMOUNT}(?:万|千|成|%|元))")
 
 
@@ -114,12 +115,13 @@ def scenario_intent(text, current, net, focus=None):
         part = re.sub(r"报价|房租", "租金", part)
         if follow := _FOLLOW_UP_PRICE.match(part):
             op = "降" if follow["op"] in ("便宜", "让") else follow["op"]
-            part = "租金" + op + (follow["to"] or "") + follow["price"] + part[follow.end():]
+            part = (follow["target"] or "") + "租金" + op + (follow["to"] or "") + follow["price"] + part[follow.end():]
         if any(m["key"] in _RENT_LABELS for m in _PARAMETERS.finditer(part)):
             if not site or site not in net.candidates:
                 return {}, None, "请指定谈租的候选店，例如“C 店租金谈到 23000 元”。调整总额请说“总预算”。"
             if not named and not found:
                 part = site.id + "店" + part
+            part = re.sub(r"(?<=元)再(?=降|减|涨|加)", "租金再", part)
         pieces.append(part)
     patch = local_intent(",".join(pieces), current, net)
     if waits != current.waitSeconds:
@@ -134,6 +136,7 @@ def scenario_intent(text, current, net, focus=None):
 
 def _amounts(text, current, net, patch):
     rents = dict(patch.get("rents", current.rents))
+    bound = _candidate(text, net)
     previous = 0
     for m in _PARAMETERS.finditer(text):
         label = m["key"]
@@ -142,8 +145,8 @@ def _amounts(text, current, net, patch):
         site = None
         if label in _RENT_LABELS:
             target = re.search(r"([A-T])(?:点位|点|店|号)?的?$", prefix)
-            site = _candidate(prefix, net)
-            if target and not site:  # Unknown point must not change the total budget.
+            site = _candidate(prefix, net) or (None if target else bound)
+            if not site:  # Only an explicit total/预算 label may change the budget.
                 continue
         key = {"客单价": "price", "客单": "price", "每单成本": "variable",
                "单均变动成本": "variable", "变动成本": "variable",

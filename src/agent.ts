@@ -45,10 +45,11 @@ export function applyLimit(part:string,s:Settings){
 }
 export function applyOffers(part:string,s:Settings,n:Network){
   let start=0
+  const bound=part.match(/(?<![A-Z0-9])([A-T])(?![A-Z0-9]|号?口|出入口|出口)/)?.[1]
   for(const m of part.matchAll(amountPattern)){
     const prefix=part.slice(start,m.index)
     start=m.index+m[0].length
-    const id=shopRent(m[1])?prefix.match(/(?<![A-Z0-9])([A-T])(?![A-Z0-9]|号?口|出入口|出口)/)?.[1]:undefined
+    const id=shopRent(m[1])?bound:undefined
     const point=n.candidates.find(p=>p.id===id)
     if(shopRent(m[1])&&!point)continue
     const old=point?s.rents[point.id]??point.rent:s.budget
@@ -101,11 +102,12 @@ export function localRequest(text:string,settings:Settings,n:Network,parse:Parse
       part=part.replace(m[0],'')
     }
     part=part.replace(/(?:月租|租金|报价|房租)?(?:再)?谈到/g,'租金改为').replace(/报价|房租/g,'租金')
-      .replace(/^(?:那|再|还能|能否|能不能)*(降|减|涨|加|便宜|让)(到|至)?(?=\d+(?:\.\d+)?[万千成%元])/,
-        (_,op,to)=>'租金'+(/便宜|让/.test(op)?'降':op)+(to||''))
+      .replace(/^((?:[A-Z]|S\d+)(?:店|号店|点位|点|号)?)?(?:那|再|还能|能否|能不能)*(降|减|涨|加|便宜|让)(到|至)?(?=\d+(?:\.\d+)?[万千成%元])/,
+        (_,target,op,to)=>(target||'')+'租金'+(/便宜|让/.test(op)?'降':op)+(to||''))
     if([...part.matchAll(amountPattern)].some(m=>shopRent(m[1]))){
       if(!site||!n.candidates.includes(site))return clarify('请指定谈租的候选店，例如“C 店租金谈到 23000 元”。调整总额请说“总预算”。')
       if(!named&&!found)part=site.id+'店'+part
+      part=part.replace(/(?<=元)再(?=降|减|涨|加)/g,'租金再')
     }
     if(named&&n.candidates.includes(named))part=part.replace(normalize(named.name),named.id)
     parts.push(part)

@@ -37,6 +37,8 @@ CASES = {
     "spoken": ["C 店报价 2 万 3，B 店租金两万八"],
     "mixed": ["C 店等 15 秒，报价 23000 元，B 店等 10 秒，M1 权重翻倍"],
     "cents": ["C 店等 16 秒，报价 23000 元", "月租降到 22999.99 元"],
+    "adjacent": ["C 店等 15 秒预算 6 万报价 23000 元"],
+    "renegotiate": ["C 店报价 24000 元再降 1000 元", "C 店再降一千元"],
 }
 
 
@@ -236,3 +238,15 @@ def test_cent_below_the_tie_wins_even_above_whole_yuan_ceiling(dialogue):
     row = dialogue["cents"][1]
     assert row["best"]["ids"] == ["B", "C"] and row["best"]["rent"] == 50999.99
     assert "0.01 元" in row["text"] and "整元" in row["text"]
+
+
+def test_adjacent_budget_does_not_steal_the_quote_target(dialogue):
+    settings = dialogue["adjacent"][0]["settings"]
+    assert settings["budget"] == 60000 and settings["rents"] == {"C": 23000}
+    assert settings["waitSeconds"] == {"C": 15}
+
+
+def test_renegotiation_tracks_most_recent_quote_in_order(dialogue):
+    first, second = dialogue["renegotiate"]
+    assert first["settings"]["rents"] == {"C": 23000}
+    assert second["settings"]["rents"] == {"C": 22000}
