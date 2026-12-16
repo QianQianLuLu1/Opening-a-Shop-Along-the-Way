@@ -19,9 +19,9 @@ from urllib.request import urlopen
 import zipfile
 
 if __package__:
-    from .package_windows import OUTPUT, ROOT, files, staged_output, write_zip
+    from .package_windows import OUTPUT, ROOT, app_payload, files, staged_output, write_zip
 else:
-    from package_windows import OUTPUT, ROOT, files, staged_output, write_zip
+    from package_windows import OUTPUT, ROOT, app_payload, files, staged_output, write_zip
 
 
 CACHE = ROOT / ".artifacts" / "runtime-v4"
@@ -130,60 +130,32 @@ def embedded(cache: Path, wheels: Path, fetch: bool):
                     yield "runtime/Lib/site-packages/" + entry.filename, z.read(entry)
 
 
-def web_notices() -> bytes:
-    """Retain licenses and notices for production npm packages, including nested notices."""
-    packages = json.loads((ROOT / "package-lock.json").read_bytes())["packages"]
+def portable_payload(app: dict[str, bytes], cache: Path, wheels: Path, *, fetch: bool) -> dict[str, bytes]:
+    payload = dict(app)
     lines = ["顺路开店 · 第三方组件", "CPython 3.12.10 许可见 runtime/LICENSE.txt。",
              "CPython 组件清单和补充说明见 runtime/notices。应用自定义的运行时配置仅有 python312._pth。",
              PYTHON_URL, "SHA-256 " + PYTHON_DIGEST, "",
              "下列 Python 依赖完整保留于 runtime/Lib/site-packages，各包许可见对应的 .dist-info/licenses 目录。",
-             *(f"{name}  SHA-256 {value}" for name, value in WHEELS.items()), "", "前端依赖"]
-    modules = (ROOT / "node_modules").resolve()
-    for folder, info in sorted(packages.items()):
-        if not folder or info.get("dev"):
-            continue
-        package = (ROOT / folder).resolve()
-        if not package.is_relative_to(modules) or not (package / "package.json").is_file():
-            raise SystemExit(f"缺少前端依赖，打包前请运行 npm ci。{folder}")
-        manifest = json.loads((package / "package.json").read_bytes())
-        if info["version"] != manifest["version"]:
-            raise SystemExit(f"前端依赖版本不一致。{folder}")
-        lines.extend(["", "=" * 72, f"{manifest['name']} {manifest['version']}  {info.get('license', '')}"])
-        sources = [p for p in package.iterdir() if p.is_file()
-                   and p.name.lower().startswith(("license", "licence", "notice", "copyright"))]
-        sources.extend(p for p in (package / "licenses").glob("**/*") if p.is_file())
-        if not sources:
-            # The official loader declares MIT and its author in package.json,
-            # but the published npm archive does not carry a separate license.
-            if manifest["name"] != "@amap/amap-jsapi-loader" or manifest.get("license") != "MIT":
-                raise SystemExit(f"请核对前端依赖的许可文件。{folder}")
-            grant = (modules / "react/LICENSE").read_text(encoding="utf8")
-            lines += [f"Author (npm metadata)  {manifest['author']}", "MIT License",
-                      grant[grant.index("Permission is hereby granted"):]]
-        for p in sorted(sources):
-            if not p.resolve().is_relative_to(package):
-                raise SystemExit("许可文件路径异常。")
-            lines += [p.relative_to(package).as_posix(), p.read_text(encoding="utf-8-sig")]
-    return "\r\n".join(lines).encode("utf-8-sig")
-
-
-def build(output: Path | None, cache: Path, wheels: Path, *, fetch: bool,
-          dist: Path | None = None, run_smoke: bool = False) -> None:
-    if output is not None and (output.suffix.lower() != ".zip" or output.exists()):
-        raise SystemExit("请用 --output 指定一个尚未存在的 ZIP 路径。")
-    app = files(None, dist=dist)
-    payload = {name: path.read_bytes() for name, path in app.items()}
-    payload["start.cmd"] = payload["start.cmd"].replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+             *(f"{name}  SHA-256 {value}" for name, value in WHEELS.items()), "",
+             app["THIRD_PARTY_NOTICES.txt"].decode("utf-8-sig")]
     payload["PORTABLE.txt"] = ("顺路开店 V4 · Windows x64 免安装版\r\n\r\n"
         "请完整解压，双击 start.cmd，保持启动窗口开启。无须管理员、Python、Node.js 或联网安装。\r\n"
         "浏览器未自动打开时，请访问窗口显示的本机网址。按 Ctrl+C 停止服务。\r\n"
         "初次使用为合成演示。高德在线分析需网络与自己的授权，勿向他人发送凭据。\r\n"
         "自检与故障处理见 docs/Windows免安装.md。第三方许可见 THIRD_PARTY_NOTICES.txt。\r\n"
     ).encode("utf-8-sig")
-    payload["THIRD_PARTY_NOTICES.txt"] = web_notices()
+    payload["THIRD_PARTY_NOTICES.txt"] = "\r\n".join(lines).encode("utf-8-sig")
     payload.update(embedded(cache, wheels, fetch))
     if len({p.casefold() for p in payload}) != len(payload):
         raise SystemExit("存在 Windows 文件名冲突。")
+    return payload
+
+
+def build(output: Path | None, cache: Path, wheels: Path, *, fetch: bool,
+          dist: Path | None = None, run_smoke: bool = False) -> None:
+    if output is not None and (output.suffix.lower() != ".zip" or output.exists()):
+        raise SystemExit("请用 --output 指定一个尚未存在的 ZIP 路径。")
+    payload = portable_payload(app_payload(files(None, dist=dist)), cache, wheels, fetch=fetch)
     print(f"预构建网页、源代码、内置 Python、{len(WHEELS)} 个依赖和许可文件通过检查，共 {len(payload)} 个文件。")
     if output is None:
         return

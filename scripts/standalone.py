@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from base64 import b64encode
 from hashlib import sha256
+from html import escape
 import json
 from pathlib import Path
 import re
@@ -13,7 +14,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from scripts.package_windows import OUTPUT, VERSION, check_credentials, staged_output
+from scripts.package_windows import OUTPUT, VERSION, check_credentials, staged_output, web_notices
 from server.profiles import PROFILES, defaults
 from server.sample import demo_network
 
@@ -57,6 +58,8 @@ def render() -> bytes:
               'form-action \'none\'">')
     page = page.replace('<meta charset="UTF-8">', '<meta charset="UTF-8">\n  ' + policy)
     page = page.replace("/mark.svg", icon).replace("</head>", f"<style>{styles}</style>\n</head>")
+    notices = escape(web_notices().decode("utf-8-sig"))
+    page = page.replace("</body>", f'<template id="third-party-notices"><pre>{notices}</pre></template></body>')
     page = page.replace(entry, f"<script>window.__SHUNLU_CASE__={data};</script><script>{script}</script>")
     output = page.encode("utf-8")
     if policy not in page:

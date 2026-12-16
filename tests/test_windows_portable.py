@@ -172,6 +172,15 @@ def test_portable_does_not_silently_replace_user_archive(tmp_path):
     assert existing.read_bytes() == b"existing"
 
 
+def test_web_distribution_normalizes_launcher_and_keeps_component_notices(tmp_path, monkeypatch):
+    launch_file = tmp_path / "start.cmd"
+    launch_file.write_bytes(b"@echo off\nrem test\r\n")
+    monkeypatch.setattr(package_windows, "web_notices", lambda: b"MIT notice")
+    payload = package_windows.app_payload({"start.cmd": launch_file})
+    assert payload == {"start.cmd": b"@echo off\r\nrem test\r\n", "THIRD_PARTY_NOTICES.txt": b"MIT notice"}
+    assert launch_file.read_bytes() == b"@echo off\nrem test\r\n"
+
+
 def test_single_file_does_not_replace_an_existing_demo(tmp_path):
     existing = tmp_path / "已有 演示.html"
     existing.write_bytes(b"preserve")

@@ -163,6 +163,47 @@ def files(wheels: Path | None, *, dist: Path | None = None) -> dict[str, Path]:
     return picked
 
 
+def web_notices() -> bytes:
+    """Preserve npm notices in the offline page and both ZIP editions."""
+    packages = json.loads((ROOT / "package-lock.json").read_bytes())["packages"]
+    lines = ["顺路开店 · 前端组件和许可"]
+    modules = (ROOT / "node_modules").resolve()
+    for folder, info in sorted(packages.items()):
+        if not folder or info.get("dev"):
+            continue
+        package = (ROOT / folder).resolve()
+        if not package.is_relative_to(modules) or not (package / "package.json").is_file():
+            raise SystemExit(f"缺少前端依赖，打包前请运行 npm ci。{folder}")
+        manifest = json.loads((package / "package.json").read_bytes())
+        if info["version"] != manifest["version"]:
+            raise SystemExit(f"前端依赖版本不一致。{folder}")
+        lines.extend(["", "=" * 72, f"{manifest['name']} {manifest['version']}  {info.get('license', '')}"])
+        sources = [p for p in package.iterdir() if p.is_file()
+                   and p.name.lower().startswith(("license", "licence", "notice", "copyright"))]
+        sources.extend(p for p in (package / "licenses").glob("**/*") if p.is_file())
+        if not sources:
+            # The official loader declares MIT and its author in package.json,
+            # but the published npm archive does not carry a separate license.
+            if manifest["name"] != "@amap/amap-jsapi-loader" or manifest.get("license") != "MIT":
+                raise SystemExit(f"请核对前端依赖的许可文件。{folder}")
+            grant = (modules / "react/LICENSE").read_text(encoding="utf8")
+            lines += [f"Author (npm metadata)  {manifest['author']}", "MIT License",
+                      grant[grant.index("Permission is hereby granted"):]]
+        for p in sorted(sources):
+            if not p.resolve().is_relative_to(package):
+                raise SystemExit("许可文件路径异常。")
+            lines += [p.relative_to(package).as_posix(), p.read_text(encoding="utf-8-sig")]
+    return "\r\n".join(lines).encode("utf-8-sig")
+
+
+def app_payload(picked: dict[str, Path]) -> dict[str, bytes]:
+    payload = {name: path.read_bytes() for name, path in picked.items()}
+    payload["start.cmd"] = payload["start.cmd"].replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    payload["THIRD_PARTY_NOTICES.txt"] = web_notices()
+    check_credentials("THIRD_PARTY_NOTICES.txt", payload["THIRD_PARTY_NOTICES.txt"])
+    return payload
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="打包顺路开店 V4 源码和预构建网页。")
     parser.add_argument("--dist", type=Path, help="指定当前源码的前端构建目录，默认为 dist")
@@ -176,8 +217,7 @@ def main() -> None:
         return
     if args.output.suffix.lower() != ".zip" or args.output.exists():
         raise SystemExit("请使用 --output 指定一个尚未存在的 ZIP 路径。")
-    payload = {name: path.read_bytes() for name, path in picked.items()}
-    payload["start.cmd"] = payload["start.cmd"].replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    payload = app_payload(picked)
     with staged_output(args.output) as stage:
         write_zip(stage, payload)
     print(args.output)
