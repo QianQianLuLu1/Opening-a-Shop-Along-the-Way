@@ -41,7 +41,8 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
  const active=chosen&&observed.find(p=>identical(chosen,p))
  const entrance=chosen&&entry&&!demo?pointAt(entry):undefined
  const entryDistance=chosen&&entrance?distance(chosen,entrance):0
- const located=useMemo(()=>chosen&&entry&&atEntry?{...chosen,...pointAt(entry)}:chosen,[chosen,entry,atEntry])
+ const located=useMemo<Item|undefined>(()=>chosen&&entry&&atEntry?
+  {...chosen,...pointAt(entry),anchor:'entrance'}:chosen,[chosen,entry,atEntry])
  const priority=useMemo(()=>{
    const list=watch?observed:(result?.items??[]).filter(p=>{
     const matchesBrand=!brand.trim()||p.brand?.toLowerCase().includes(brand.trim().toLowerCase())
@@ -168,7 +169,8 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
      <p>{chosen.category||chosen.group||'地点'} · 距参考点 {distance(chosen,center)} 米</p>
      {chosen.address&&<p>{chosen.address}</p>}
      {(chosen.brand||chosen.rating!=null||chosen.hours)&&<p>{[chosen.brand,chosen.rating!=null?chosen.rating+' 分':'',chosen.hours].filter(Boolean).join(' · ')}</p>}
-     {!demo&&<PlaceDetails key={chosen.id} point={chosen} closing={false} onEntrance={value=>{
+     {!demo&&<PlaceDetails key={chosen.id} point={chosen} closing={false}
+       onIndoor={indoor=>choose(p=>p&&p.id===chosen.id?{...p,indoor}:p)} onEntrance={value=>{
        const point=xy(value)
        if(point){setEntry(point);setAtEntry(false)}
      }}/>}

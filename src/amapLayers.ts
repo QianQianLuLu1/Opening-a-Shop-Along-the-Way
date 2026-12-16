@@ -1,7 +1,8 @@
 import type {AMapSession} from './amap'
+import type {Indoor,Point} from './types'
 import {colors,coord,heatRadius,type Edge,type Pair,type Scene} from './mapScene'
 
-export type Track = {key:string,path:Pair[],legs?:{path:Pair[]}[],direct?:{path:Pair[]}|null}
+export type Track = {key:string,path:Pair[],legs?:{path:Pair[]}[],direct?:{path:Pair[]}|null,highlight?:Pair[]}
 export type OverlayStatus = {route:boolean,circle:boolean,loca:boolean}
 export type RenderOptions = {scene:Scene,track?:Track,reach:boolean,reduced:boolean,exploring:boolean}
 type Feature = {properties?:{value?:number,color?:string}}
@@ -74,6 +75,7 @@ export function nativeScene(session:AMapSession){
   function visuals({scene,track,reach,reduced}:RenderOptions){
     const {topic,dots,flows,edges}=scene
     if(track){
+      if(track.highlight)return
       if(!reduced){
         const parts=track.legs?.length?track.legs.map(p=>line(p.path)):[line(track.path)]
         addLayer('PulseLineLayer',parts,{lineWidth:3,interval:.35,duration:3000,altitude:2,
@@ -126,13 +128,18 @@ export function nativeScene(session:AMapSession){
       if(track&&A.Polyline){
         const draw=(path:Pair[],direct=false)=>addVector(new A.Polyline(data({
           path,isOutline:!direct,outlineColor:'#fff',borderWeight:2,
-          strokeColor:direct?'#576574':'#1864d7',strokeOpacity:.98,strokeWeight:direct?4:6,
+          strokeColor:direct?'#576574':'#1864d7',strokeOpacity:track.highlight ? .42 : .98,strokeWeight:direct?4:6,
           strokeStyle:direct?'dashed':'solid',lineJoin:'round',lineCap:'round',
           showDir:!direct,zIndex:direct?91:92,bubble:true,
         })))
         if(track.direct)draw(track.direct.path,true)
         if(track.legs?.length)track.legs.forEach(leg=>draw(leg.path))
         else draw(track.path)
+        if(track.highlight)addVector(new A.Polyline(data({
+          path:track.highlight,isOutline:true,outlineColor:'#fff',borderWeight:2,
+          strokeColor:'#de6518',strokeWeight:7,strokeStyle:'solid',lineJoin:'round',lineCap:'round',
+          showDir:true,zIndex:156,bubble:true
+        })))
         status.route=true
       }else if(!track&&scene.target&&A.Circle&&(scene.topic==='rivals'||scene.topic==='amenities')){
         const color=colors[scene.topic]
@@ -168,3 +175,78 @@ export function nativeScene(session:AMapSession){
   return {load,render,setAnimation,satellite,dispose}
 }
 export type NativeScene = ReturnType<typeof nativeScene>
+
+// Only the background text participates in automatic collision avoidance.
+// Important pins remain buttons with full names, keyboard focus and drag support.
+export function labelPoints(session:AMapSession,exits:Point[],offices:Point[]){
+  const {map,A,frame}=session
+  if(!A.LabelsLayer||!A.LabelMarker||!(exits.length+offices.length))return
+  const pending=layerGroup()
+  try{
+    const layer=new A.LabelsLayer({zooms:frame.Array.of(14,20),collision:true,allowCollision:true,zIndex:64})
+    pending.keep(()=>map.remove(layer))
+    map.add(layer)
+    const labels=frame.Array.from([...exits,...offices],point=>{
+      const exit=exits.includes(point)
+      return new A.LabelMarker(asMapData(session,{
+        position:coord(point),rank:exit?12:4,zooms:[exit?14:16,20],
+        text:{content:point.name.slice(0,15),direction:'bottom',offset:[0,18],style:{
+          fontSize:12,fontWeight:'bold',fillColor:exit?'#225ab0':'#476678',strokeColor:'#fff',strokeWidth:2
+        }}
+      }))
+    })
+    pending.keep(()=>layer.clear?.())
+    layer.add(labels)
+    return pending.clear
+  }catch{pending.clear()}
+}
+
+export type IndoorRequest={point:Point,indoor:Indoor}
+// POI details can open either inside a map search or from a separate dialog.
+// Scope the command to the currently mounted, verified map.
+const indoorRequests=new EventTarget()
+export function inspectIndoor(request:IndoorRequest){
+  indoorRequests.dispatchEvent(new CustomEvent('inspect',{detail:request}))
+}
+export function onIndoorRequest(open:(request:IndoorRequest)=>void){
+  const handler=(event:Event)=>open((event as CustomEvent<IndoorRequest>).detail)
+  indoorRequests.addEventListener('inspect',handler)
+  return ()=>indoorRequests.removeEventListener('inspect',handler)
+}
+
+// Independent plugin, so a floor request cannot change the normal city view.
+export function indoorLayer(session:AMapSession,request:IndoorRequest,report:(ok:boolean)=>void){
+  const {map,A}=session,{indoor,point}=request
+  const cleanup=layerGroup()
+  let alive=true
+  const failed=()=>{
+    if(!alive)return
+    alive=false
+    cleanup.clear()
+    report(false)
+  }
+  const timer=window.setTimeout(failed,8500)
+  cleanup.keep(()=>clearTimeout(timer))
+  const mount=()=>{
+    if(!alive)return
+    try{
+      const layer=new A.IndoorMap({alwaysShow:true})
+      cleanup.keep(()=>map.remove(layer))
+      layer.on?.('error',failed)
+      cleanup.keep(()=>layer.off?.('error',failed))
+      map.add(layer)
+      if(!alive)return
+      if(indoor.floor!=null){
+        if(point.poiId&&point.poiId!==indoor.cpid)layer.showIndoorMap(indoor.cpid,indoor.floor,point.poiId)
+        else layer.showIndoorMap(indoor.cpid,indoor.floor)
+      }else layer.showIndoorMap(indoor.cpid)
+      clearTimeout(timer)
+      if(alive)report(true)
+    }catch{failed()}
+  }
+  try{
+    if(A.IndoorMap)mount()
+    else A.plugin('AMap.IndoorMap',mount)
+  }catch{failed()}
+  return ()=>{alive=false;cleanup.clear()}
+}

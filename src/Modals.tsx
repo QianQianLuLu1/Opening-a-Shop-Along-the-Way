@@ -3,7 +3,7 @@ import {AnimatedNumber,Notice,useExit} from './MotionUI'
 import {BusyLabel,Spinner,useActivity} from './Feedback'
 import {play} from './motion'
 import {presentation} from './timing'
-import {Check, X,ArrowRight,RefreshCw,CircleAlert} from 'lucide-react'
+import {Check, X,ArrowRight,ClipboardEdit,CircleAlert} from 'lucide-react'
 import Papa from 'papaparse'
 import {useApp,standAlone} from './store'
 import {ComparisonTable,SiteEvidence} from './Decision'
@@ -48,12 +48,13 @@ function Field({title,v,update,min=0,max=1000000,step=1}:{title:string,v:number,
 }
 export default function Modals(){
  const state=useApp()
- const {item,closing}=useExit(state.modal?state:undefined)
- if(!item)return null
+ // A walking review docks in the workspace so the map remains interactive.
+ const {item,closing}=useExit(state.modal&&state.modal!=='route'?state:undefined)
+ if(!item||state.modal==='route')return null
  return <ModalBody key={[item.modal,item.active,item.routeId].join('/')} state={item} closing={closing}/>
 }
 function ModalBody({state,closing}:{state:ReturnType<typeof useApp.getState>,closing:boolean}){
- const {modal,data,active,config,show,change,run,goto,routeId,routeAttempt,temp,visible,evidence,routeError,busy,pending}=state
+ const {modal,data,active,config,show,change,run,goto,temp,visible,busy,pending}=state
  const locked=busy||pending||closing
  const {network:n,result:r,settings:s}=data!
  const [form,set]=useState(s)
@@ -61,28 +62,12 @@ function ModalBody({state,closing}:{state:ReturnType<typeof useApp.getState>,clo
  const dia=useRef<HTMLDialogElement>(null)
  const csvRequest=useRef<AbortController>()
  const [reading,setReading]=useState(false)
- const [drawnAttempt,setDrawnAttempt]=useState<number>()
- const demoRoute=modal==='route'&&n.source==='demo'
- const checkingRoute=modal==='route'&&(demoRoute?drawnAttempt!==routeAttempt:!routeError&&!evidence)
- useActivity(!closing&&(reading||checkingRoute))
- // The sample has its own local geometry. Let the two route legs draw while
- // the dialog holds their place, without making a provider request.
- useLayoutEffect(()=>{
-   if(!demoRoute||closing)return
-   const controller=new AbortController()
-   const reveal=presentation(700,controller.signal)
-   void reveal().then(()=>{
-     const current=useApp.getState()
-     if(!controller.signal.aborted&&current.modal==='route'&&current.routeAttempt===routeAttempt)setDrawnAttempt(routeAttempt)
-   })
-   return ()=>controller.abort()
- },[demoRoute,closing,routeAttempt])
+ useActivity(!closing&&reading)
  const edited=useRef<Partial<Settings>>({})
  const patch=(values:Partial<Settings>)=>{edited.current={...edited.current,...values};set({...form,...values})}
  const points=allPoints(n),point=points.find(p=>p.id===active)
  const [newPoint,edit]=useState(temp)
  const calc=r.finance.find(f=>f.id===active),single=r.singles.find(p=>p.ids[0]===active)
- const route=r.routes.find(t=>t.id===routeId)
  useLayoutEffect(()=>{
    const dialog=dia.current!
    if(closing){
@@ -170,7 +155,7 @@ function ModalBody({state,closing}:{state:ReturnType<typeof useApp.getState>,clo
   <ComparisonTable data={data!}/>
   <h3>计算过程</h3>
   {n.tools.map((t,i)=><div key={i} className="tool-line"><Check size={15}/>{t}</div>)}
-  <p>先从绕经门店的两段步行时间中减去直达时间，再按 {s.limit} 秒阈值筛选。扣除旧店覆盖、合并重复路线后，覆盖优先按加权新增覆盖、低租金、少绕行排序。综合权衡再引入配套和竞争。热力只表示起终点的加权需求，连线表示潜在联系。真实道路以步行复核为准。</p>
+  <p>先从绕经门店的两段步行时间中减去直达时间，再加门店等待时间，按 {s.limit} 秒上限筛选。采用复核只更新对应起点、门店和终点的测算。扣除旧店覆盖、合并重复路线后，覆盖优先按加权新增覆盖、低租金、少绕行排序。综合权衡再引入配套和竞争。热力只表示起终点的加权需求，连线表示潜在联系。真实道路以步行复核为准。</p>
   {r.warnings.map((v,i)=><div key={i} className="notice">{v}</div>)}
   <button className="primary" onClick={()=>goto('lab')}>逐条核对 <ArrowRight size={15}/></button></>
  else if(modal==='help')content=<><h3>从地图选店</h3><p>绿色字母代表推荐位置，橙色图标是已有门店。拖动字母可重算位置，点击可修改报价。用地图右上角的框选工具比较多个点。</p>
@@ -219,31 +204,6 @@ function ModalBody({state,closing}:{state:ReturnType<typeof useApp.getState>,clo
  {line('单店顺选 '+label(r.baseline),'新增 '+r.baseline.gain+' 条')}
  {r.plans.map((p,i)=><div className="d-row" key={label(p)}><b>{i+1}　{label(p)}</b><span>{money(p.rent)}元 · 重叠 {p.duplicate}</span><b>新增 {p.gain} 条</b></div>)}
  <button className="primary" onClick={()=>goto('lab')}>查看差异路线</button></>}</>
- else if(modal==='route'&&point&&route){
-  const a=points.find(p=>p.id===route.exit)!,b=points.find(p=>p.id===route.office)!,extra=route.via[point.id]
-  content=<><p>{a.name} → {point.id} {point.name} → {b.name}</p>
-   {checkingRoute?<div key={routeAttempt}>
-     <div className="route-skeleton" aria-hidden="true">
-       {['直接步行','出口至门店','门店至目的地'].map(title=><div className="d-row" key={title}><span>{title}</span><i/></div>)}
-     </div>
-     <div role="status" className="notice route-wait"><Spinner/>{demoRoute?'正在核对合成路线的两段步行时间…':'正在调用高德规划和复核两段步行路线…'}</div>
-   </div>:<>
-   {line('直接步行',route.direct+' 秒')}{line('出口至门店', (n.times[a.id]?.[point.id]??'未知')+' 秒')}{line('门店至目的地',(n.times[point.id]?.[b.id]??'未知')+' 秒')}
-   <div className="notice route-summary" role={demoRoute?'status':undefined}>{extra!=null?'额外绕行 '+extra+' 秒，'+(extra<=s.limit?'符合':'超过')+s.limit+' 秒上限。':'路径信息不足，暂不判断。'}{demoRoute?'蓝线为合成路径。':'按步行矩阵计算，蓝线为详细规划复核。'}</div>
-   {n.source==='live'&&(routeError?<div className="notice" role="alert">{routeError}
-     <button className="retry" onClick={state.retryRoute}><RefreshCw size={14}/>重新复核</button>
-   </div>:evidence?<><h3>高德步行复核</h3>
-    {line('详细规划总计',evidence.meters+' 米 · '+evidence.seconds+' 秒')}
-    {evidence.direct&&line('直达复核 · 灰色虚线',evidence.direct.seconds+' 秒')}
-    {evidence.direct&&line('实线经店与直达之差',Math.round(evidence.seconds-evidence.direct.seconds)+' 秒')}
-    {evidence.legs?.map((leg,i)=><div key={i}>{line('经店第 '+(i+1)+' 段',leg.meters+' 米 · '+leg.seconds+' 秒')}{leg.checks?.length>0&&<p>实勘留意　{leg.checks.join('、')}</p>}</div>)}
-    {evidence.mcpFirstLegSeconds!=null&&line('MCP 首段用时',evidence.mcpFirstLegSeconds+' 秒')}
-    {evidence.warnings.map((v,i)=><p key={i}>{v}</p>)}
-    <details><summary>展开导航步骤与调用依据</summary>{evidence.steps.map((a,i)=><p key={i}>{i+1}. {a}</p>)}<small>{evidence.tools.join(' · ')}</small></details>
-   </>:null)}
-   </>}
-   <button className="primary" onClick={()=>goto('lab')}>返回验证实验室</button></>
- }
  else if(point){
    const id=point.id,excluded=s.exclude.includes(id)
    content=<><h3>{id}　{point.name}</h3>
@@ -255,6 +215,7 @@ function ModalBody({state,closing}:{state:ReturnType<typeof useApp.getState>,clo
     <SiteEvidence point={point} data={data!}/>
     {calc&&<>{line('保本日单量',calc.breakEven??'无法保本')}{line('覆盖优先最高月租',calc.threshold==null?'仅降租无法入选':money(calc.threshold)+'元')}{line('保守 / 基准 / 乐观月结余',[calc.conservative,calc.base,calc.optimistic].map(v=>'¥'+v.toLocaleString()).join(' / '))}</>}
     <p>以上为本轮测算。更改租金后点击应用查看新结果。</p>{submit('应用报价并重算')}</form>
+    <button className="secondary" disabled={locked} onClick={()=>state.openReview(id)}><ClipboardEdit size={15}/>记录等待与报价</button>
     <button className="secondary" disabled={locked} onClick={()=>{change({exclude:excluded?s.exclude.filter(v=>v!==id):[...s.exclude,id]},excluded?'已恢复此点并复算':'已排除此点并复算');show()}}>{excluded?'重新纳入选址':'排除此点并重算'}</button>
     </>:<>{line('点位类型',n.exits.includes(point)?profiles[n.industry].from:n.stores.includes(point)?'已有门店':n.offices.includes(point)?profiles[n.industry].to:n.amenities.includes(point)?point.group:point.observed?'观察名单':'竞品门店')}
     {point.hours&&line('营业时间',point.hours)}{point.rating!=null&&line('评分',point.rating)}
@@ -262,12 +223,12 @@ function ModalBody({state,closing}:{state:ReturnType<typeof useApp.getState>,clo
     {n.exits.includes(point)&&<button className="primary" onClick={()=>show('options')}>调整出口状态</button>}</>}
    </>
  }
- return <>{closing&&modal!=='route'&&<div aria-hidden="true" className="dismissed-backdrop"/>}
- <dialog ref={dia} aria-labelledby="modal-title" aria-busy={busy||pending||reading||checkingRoute||state.checking}
+ return <>{closing&&<div aria-hidden="true" className="dismissed-backdrop"/>}
+ <dialog ref={dia} aria-labelledby="modal-title" aria-busy={busy||pending||reading||state.checking}
    onCancel={e=>{e.preventDefault();if(!closing)show()}}
    onClick={e=>{if(!closing&&e.target===e.currentTarget)show()}}
    onSubmitCapture={e=>{if(locked){e.preventDefault();e.stopPropagation()}}}
-   className={'modal '+(modal==='route'?'route-dialog ':modal==='city'&&!standAlone?'online-dialog ':'')+(closing?'leaving':'')}>
+   className={'modal '+(modal==='city'&&!standAlone?'online-dialog ':'')+(closing?'leaving':'')}>
    <div className="dialog-body">
     <div className="modal-head"><h2 id="modal-title">{titles[modal!]}</h2><button title="关闭" aria-label="关闭" onClick={()=>show()}><X size={19}/></button></div>
     {content}

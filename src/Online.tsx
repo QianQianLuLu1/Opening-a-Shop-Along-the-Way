@@ -2,6 +2,7 @@ import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react'
 import {ArrowRight,Check,ChevronRight,CircleAlert,Cloud,ExternalLink,Eye,EyeOff,KeyRound,Map,MapPin,Search,SlidersHorizontal} from 'lucide-react'
 import {BusyLabel,Spinner,useActivity} from './Feedback'
 import {onlineApi,standAlone,ui,useApp} from './store'
+import {inspectIndoor} from './amapLayers'
 import {defaultOnlineOptions,profiles,type Industry,type OnlineOptions,type PlaceItem,type PlaceDetail,type Point} from './types'
 import './online.css'
 
@@ -263,7 +264,8 @@ export function Online({state,closing}:Props){
  </>
 }
 
-export function PlaceDetails({point,closing,onEntrance}:{point:Point,closing:boolean,onEntrance?:(entry:string)=>void}){
+export function PlaceDetails({point,closing,onEntrance,onIndoor}:{point:Point,closing:boolean,
+ onEntrance?:(entry:string)=>void,onIndoor?:(info:NonNullable<Point['indoor']>)=>void}){
  const [data,setData]=useState<PlaceDetail>()
  const [error,setError]=useState('')
  const [loading,setLoading]=useState(false)
@@ -281,14 +283,18 @@ export function PlaceDetails({point,closing,onEntrance}:{point:Point,closing:boo
    if(!controller.signal.aborted){
      setData(detail)
      if(detail.entrance)onEntrance?.(detail.entrance)
+      if(detail.indoor)onIndoor?.(detail.indoor)
    }
   }catch(error){
    if(!controller.signal.aborted)setError(error instanceof Error?error.message:'地点详情暂不可用，请重试。')
   }finally{if(!controller.signal.aborted)setLoading(false)}
  }
+ const indoor=data?.indoor??point.indoor
  const entries=[
   ['地点',data?.name!==point.name?data?.name:undefined],['类别',data?.category||point.category],
-  ['所在区域',data&&[data.city,data.district].filter(Boolean).join(' · ')],['地址',data?.address||point.address],['导航入口',data?.entrance]
+  ['所在区域',data&&[data.city,data.district].filter(Boolean).join(' · ')],['地址',data?.address||point.address],['导航入口',data?.entrance],
+  ['测算落点',point.anchor&&({entrance:'导航入口',exit:'出口',poi:'POI 坐标',stop:'站点坐标'})[point.anchor]],
+  ['楼层',indoor?.truefloor??(indoor?.floor!=null?'索引 '+indoor.floor:undefined)]
  ]
  return <section className="online-detail" aria-label="高德地点信息" aria-busy={loading}>
   {entries.map(([label,value])=>value&&<div className="d-row" key={label}><span>{label}</span><b>{value}</b></div>)}
@@ -296,5 +302,8 @@ export function PlaceDetails({point,closing,onEntrance}:{point:Point,closing:boo
   {!data?<button type="button" className="link" disabled={loading||closing} onClick={load}>
     <BusyLabel busy={loading} label="正在查询高德地点"><MapPin size={15}/>{error?'重试地点详情':'查看地点详情'}</BusyLabel>
    </button>:<small role="status">已查询高德{point.poiId?'地点详情':'坐标对应的地址'}</small>}
+  {indoor?.cpid&&<button type="button" className="indoor-launch link" disabled={loading||closing}
+    onClick={()=>inspectIndoor({point,indoor})}><Map size={15}/>查看室内地图</button>}
+  {data&&point.poiId&&!indoor?.cpid&&<small className="indoor-unavailable">未取得室内图信息，楼层与门禁需实勘。</small>}
  </section>
 }

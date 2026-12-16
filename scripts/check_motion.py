@@ -245,12 +245,12 @@ def fast_actions(p, offline):
     with measured(p, '验证实验室', 350, '.view-skeleton', '.in-chart'):
         navigate(p, 2)
     expect(p.locator('.in-bars svg')).to_have_count(1)
-    with measured(p, '合成路线', 700, 'dialog[open] .route-wait', 'dialog[open] .route-summary'):
+    with measured(p, '合成路线', 700, '.route-workbench[open] .route-wait', '.route-workbench[open] .route-summary'):
         p.locator('[aria-label="M3-O8 经 C 的绕行证据"]').click()
-        expect(p.locator('dialog[open] .route-skeleton')).to_be_visible()
+        expect(p.locator('.route-workbench[open] .route-skeleton')).to_be_visible()
         expect(p.locator('.route-line')).to_have_count(1)
     expect(p.locator('dialog[open]')).to_contain_text('165 秒')
-    expect(p.locator('dialog .route-wait')).to_have_count(0)
+    expect(p.locator('.route-workbench .route-wait')).to_have_count(0)
     dismiss(p)
     with measured(p, '决策报告', 350, '.view-skeleton', '.in-buttons'):
         navigate(p, 3)
@@ -626,7 +626,7 @@ def mock_live(p, seed):
         p.locator('[aria-label="M3-O8 经 C 的绕行证据"]').click()
         points = request(p, token)['points']
         assert frame.evaluate("node => node === document.querySelector('.live-base iframe')")
-        expect(p.locator('dialog .route-wait')).to_be_visible()
+        expect(p.locator('.route-workbench .route-wait')).to_be_visible()
         assert [pt['id'] for pt in points] == ['M3','C','O8']
         evidence = {'seconds':712,'meters':888,'steps':['模拟第一段','模拟第二段'],
                     'warnings':[],'tools':['mock'],'path':[[pt['lng'],pt['lat']] for pt in points]}
@@ -637,19 +637,19 @@ def mock_live(p, seed):
             expect(p.locator('.route-line')).to_have_count(0)
         elif token=='error':
             reply(p, token, {'detail':'模拟路线失败'}, 503)
-            expect(p.locator('dialog [role=alert]')).to_contain_text('模拟路线失败')
+            expect(p.locator('.route-workbench [role=alert]')).to_contain_text('模拟路线失败')
             expect(p.locator('.route-line')).to_have_count(0)
             hold(p, 'route', 'recheck')
             p.get_by_role('button', name='重新复核', exact=True).click()
             assert request(p, 'recheck')['points'] == points
-            expect(p.locator('dialog .route-wait')).to_be_visible()
+            expect(p.locator('.route-workbench .route-wait')).to_be_visible()
             reply(p, 'recheck', evidence)
-            expect(p.locator('dialog')).to_contain_text('888 米')
+            expect(p.locator('.route-workbench')).to_contain_text('888 米')
             expect(p.locator('.route-line polyline')).to_have_count(4)
             dismiss(p)
         else:
             reply(p, token, evidence)
-            expect(p.locator('dialog')).to_contain_text('888 米')
+            expect(p.locator('.route-workbench')).to_contain_text('888 米')
             expect(p.locator('.route-line polyline')).to_have_count(4)
             dismiss(p)
     mock_trip(p)
@@ -752,6 +752,6 @@ if __name__=='__main__':
     opts=ap.parse_args()
     with sync_playwright() as pw:
         browser=pw.chromium.launch(channel='msedge',headless=True)
-        standalone=Path(__file__).resolve().parents[1]/'deliverables/顺路开店-V3-浏览器演示.html'
+        standalone=Path(__file__).resolve().parents[1]/'deliverables/V4/顺路开店-V4-浏览器演示.html'
         verify(browser, standalone.as_uri() if opts.standalone else opts.url)
         browser.close()

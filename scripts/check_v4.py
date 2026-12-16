@@ -1,0 +1,132 @@
+"""V4 judging path. Never start a live analysis during an offline browser check."""
+from pathlib import Path
+import argparse
+import re
+from urllib.parse import urlparse
+from playwright.sync_api import expect, sync_playwright
+
+
+def verify(browser, url, shots=None):
+    file = url.startswith("file:")
+    page = browser.new_page(viewport={"width":1440,"height":900},offline=file,reduced_motion="reduce",
+                            service_workers="block",locale="zh-CN")
+    page.set_default_timeout(4200)
+    errors, remote = [], []
+    page.on("pageerror",lambda exc:errors.append(str(exc)))
+    def protect(route):
+        parsed=urlparse(route.request.url)
+        if parsed.scheme in ("http","https") and (file or parsed.hostname not in ("localhost","127.0.0.1")):
+            remote.append(parsed.hostname)
+            return route.abort()
+        return route.continue_()
+    page.route("**/*",protect)
+    page.goto(url)
+    expect(page.locator(".stats")).to_contain_text("+17")
+    button=lambda title:page.get_by_role("button",name=title,exact=True)
+    def shot(name):
+        if shots:
+            page.wait_for_timeout(270)
+            page.screenshot(path=shots/(name+".png"))
+    def plan(ids,gain):
+        expect(page.locator(".results")).to_have_attribute("aria-busy","false")
+        expect(page.locator('.strategy-pair [aria-pressed=true] strong')).to_have_text(ids)
+        expect(page.locator('.stats')).to_contain_text("+"+str(gain))
+    def ask(text):
+        page.get_by_label("询问选址助手").fill(text)
+        button("发送").click()
+        expect(button("发送")).to_be_enabled()
+    shot("01-工作台")
+    panel=page.locator('.pivot-card').first
+    expect(panel).to_contain_text("165 秒")
+    expect(panel).to_contain_text("江锦路 C 口")
+    panel.get_by_role("button",name="试算等待 16 秒").click()
+    plan("B + H",16)
+    expect(panel).to_contain_text("181 秒")
+    expect(panel).to_contain_text("22,999")
+    shot("02-推荐变化")
+    button("撤销上一步").first.click()
+    plan("B + C",17)
+    ask("C 店排队 15 秒")
+    plan("B + C",17)
+    ask("再多等一秒呢")
+    plan("B + H",16)
+    expect(page.locator('.reply-text').last).to_contain_text("江锦路 C 口")
+    ask("租金谈到 23,000 元")
+    plan("B + H",16)
+    ask("C 店月租降到 22999 元")
+    plan("B + C",16)
+    ask("撤销")
+    plan("B + H",16)
+    page.locator('.chat .side-title [aria-label="恢复杭州示例"]').click()
+    plan("B + C",17)
+    panel.get_by_role("button",name="记录 C 店实勘").click()
+    form=page.get_by_role("dialog",name="实勘记录")
+    expect(form).to_be_visible()
+    form.get_by_label("等待时间（秒）").fill("16")
+    form.get_by_label("月租报价（元）").fill("23000")
+    form.get_by_label("现场备注").fill("核实南门早高峰")
+    shot("03-实勘")
+    form.get_by_role("button",name="应用记录并重算").click()
+    plan("B + H",16)
+    button("查看决策报告").click()
+    expect(page.locator('.in-paper')).to_contain_text("核实南门早高峰")
+    shot("04-报告")
+    button("选址工作台").click()
+    button("演示决策过程").first.click()
+    guide=page.locator('.tour-steps:visible')
+    expect(guide).to_contain_text("单店")
+    guide.locator('[data-next]').click()
+    expect(guide).to_contain_text("165 秒")
+    guide.locator('[data-next]').click()
+    plan("B + C",17)
+    expect(guide).to_contain_text("180 秒")
+    guide.locator('[data-next]').click()
+    plan("B + H",16)
+    expect(guide).to_contain_text("6,000")
+    shot("05-临界路线")
+    guide.locator('[data-next]').click()
+    plan("B + H",16)
+    expect(guide).to_contain_text("23,000")
+    guide.locator('[data-next]').click()
+    plan("B + C",16)
+    expect(guide).to_contain_text("22,999")
+    guide.get_by_role("button",name="退出演示").click()
+    plan("B + H",16)
+    expect(page.locator('.tour-steps')).to_have_count(0)
+    page.locator('.chat .side-title [aria-label="恢复杭州示例"]').click()
+    plan("B + C",17)
+    for width,height in [(1024,768),(820,1180),(768,1024),(390,844),(320,680)]:
+        page.set_viewport_size({"width":width,"height":height})
+        page.wait_for_timeout(130)
+        if width<=1000:
+            page.locator('[data-nav=map]').click()
+            expect(page.locator('.mobile-pivot')).to_be_visible()
+            page.locator('.mobile-pivot').click()
+            expect(panel).to_be_visible()
+            shot("工作台-助手-"+str(width))
+            page.locator('[data-nav=map]').click()
+        shot("工作台-"+str(width))
+        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),width
+        assert page.locator('.mapview').bounding_box()["height"]>=215
+        for element in ['.top','.controls','.messages','.right-scroll','.mobile-nav']:
+            if page.locator(element).first.is_visible():
+                assert page.locator(element).first.evaluate("el=>el.scrollWidth<=el.clientWidth+1"),(width,element)
+    assert not errors,errors
+    assert not remote,remote
+    page.close()
+    print("PASS V4 critical route, multi-turn decision, report, tour, undo, 6 viewports")
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("url",nargs="?",default="http://127.0.0.1:8000/")
+    parser.add_argument("--shots",type=Path)
+    args=parser.parse_args()
+    if args.shots:
+        args.shots.mkdir(parents=True,exist_ok=True)
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(channel="msedge",headless=True)
+        try:
+            verify(browser,args.url,args.shots)
+        finally:
+            browser.close()

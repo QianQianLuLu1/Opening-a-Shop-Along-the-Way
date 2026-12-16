@@ -252,8 +252,8 @@ def verify(browser, origin, flat=False, graphics_failure=False):
     with page.expect_request(origin+"/api/route") as route:
         click(".scene-list>button")
     assert route.value.post_data_json["compareDirect"]
-    expect(page.locator("dialog[open]")).to_contain_text("人行横道")
-    expect(page.locator("dialog[open]")).to_contain_text("灰色虚线")
+    expect(page.locator(".route-workbench[open]")).to_contain_text("人行横道")
+    expect(page.locator(".route-workbench[open]")).to_contain_text("灰色虚线")
     assert active().count("Polyline")==3
     assert audit("a.active.some(x=>x.options.strokeStyle==='dashed'&&x.options.path.length===3)")
     wait("a.layers.some(x=>x.name==='PulseLineLayer')")

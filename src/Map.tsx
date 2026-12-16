@@ -4,7 +4,8 @@ import {Plus,Minus,LocateFixed,MapPinPlus,ChevronDown,Layers,Coffee,Building2,Ma
 import {useApp,ui,onlineApi,type Leg,type Topic} from './store'
 import {openMap,OnlineError,type MapViewport,type AMapSession} from './amap'
 import {buildScene,coord,pointAt,type Coordinate,type HeatScope} from './mapScene'
-import {nativeScene,type NativeScene,type Track,type OverlayStatus} from './amapLayers'
+import {nativeScene,labelPoints,indoorLayer,onIndoorRequest,type IndoorRequest,type NativeScene,type Track,type OverlayStatus} from './amapLayers'
+import {RouteWorkbench,type RouteFocus} from './RouteWorkbench'
 import {SceneDrawing,SceneLegend,TopicBar} from './SceneUI'
 import {Explorer} from './Explorer'
 import {allPoints,Point,currentPlan,profiles,showRivals} from './types'
@@ -19,7 +20,7 @@ type Pair=[number,number]
 type Box=[number,number,number,number]
 type Gesture={origin:Pair,offset:Pair,x:number,y:number,id?:string,pointer:number,target:HTMLElement,moved:boolean}
 type Preview={id:string,at:Pair,waiting?:Point,invalid?:boolean}
-type RouteEvidence={path:Pair[],legs?:Leg[],direct?:Leg|null,seconds:number,meters:number,steps:string[],tools:string[],warnings:string[],mcpFirstLegSeconds?:number}
+type RouteEvidence={path:Pair[],legs?:Leg[],direct?:Leg|null,seconds:number,meters:number,steps:string[],tools:string[],warnings:string[],mcpFirstLegSeconds?:number,calls?:number}
 const groupTitles={candidates:'候选点位',stores:'已有门店',exits:'地铁出口',offices:'办公楼宇',competitors:'竞品门店',amenities:'周边配套',reach:'步行范围',flow:'新增路线'}
 type Group=keyof typeof groupTitles
 const groups=['offices','amenities','competitors','exits','stores','candidates'] as const
@@ -27,6 +28,38 @@ const home={scale:1,x:0,y:0}
 const locationKey=(p:Point)=>[p.id,p.lng,p.lat].join('/')
 const frame=(a:Pair,b:Pair):Box=>[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.abs(a[0]-b[0]),Math.abs(a[1]-b[1])]
 const inside=([x,y]:Pair,[a,b,w,h]:Box)=>x>=a&&y>=b&&x<=a+w&&y<=b+h
+const nameTag=(p:Point)=>p.name.length>10?p.name.slice(0,9)+'…':p.name
+
+// Keep the geographic anchor fixed. Slide the label horizontally before
+// trying the other side of the pin so neighboring candidates stay visible.
+function captionLayout(candidates:Point[],ids:string[],screen:(p:Point)=>Pair,width:number,height:number){
+  const small=window.innerWidth<=730, pad=small?36:47, line=small?24:30
+  const top=width<=460?(window.innerHeight<=735?103:114):116
+  const selected=candidates.filter(p=>ids.includes(p.id))
+  const taken:Box[]=candidates.map(p=>{
+    const [x,y]=screen(p),r=ids.includes(p.id)?(small?19:24):(small?14:17)
+    return [x-r,y-r,2*r,2*r]
+  })
+  const labels=new Map<string,{below:boolean,shift:number}>()
+  for(const p of selected){
+    const [x,y]=screen(p)
+    const size=Math.min(160,nameTag(p).length*(small?11:13)+(small?16:24))
+    position:for(const below of [false,true]){
+      const y0=below?y+pad-(small?16:20):y-pad+(small?16:20)-line
+      if(y0<top||y0+line>height-58)continue
+      for(const offset of [0,-12,12,-22,22,-36,36]){
+        const left=Math.max(5,Math.min(width-size-5,x-size/2+offset))
+        const shift=Math.round(left+size/2-x)
+        if(Math.abs(shift)>size/2-6||left+size>width-57&&y0>height-300)continue
+        if(taken.some(([a,b,w,h])=>left<a+w&&left+size>a&&y0<b+h&&y0+line>b))continue
+        labels.set(p.id,{below,shift})
+        taken.push([left-4,y0-3,size+8,line+6])
+        break position
+      }
+    }
+  }
+  return labels
+}
 
 // Keep removed geometry for the exit only. A rapid toggle reuses the node,
 // so there are never two live markers for one site.
@@ -79,15 +112,16 @@ function useCamera(){
  return {camera,stop,moveTo,destination}
 }
 
-function RouteLine({points,via}:{points:Pair[],via:Pair}){
- // The Web service returns one joined path. Split at the nearest actual
- // vertex to the shop without adding any invented road coordinates.
+function splitPath(points:Pair[],via:Pair){
+ // Legacy responses have only a joined path. Split at an actual vertex.
  let cut=0,min=Infinity
  points.forEach(([x,y],i)=>{
    const d=Math.hypot(x-via[0],y-via[1])
    if(d<min){min=d;cut=i}
  })
- const legs=cut>0&&cut<points.length-1?[points.slice(0,cut+1),points.slice(cut)]:[points]
+ return cut>0&&cut<points.length-1?[points.slice(0,cut+1),points.slice(cut)]:[points]
+}
+function RouteLine({legs}:{legs:Pair[][]}){
  return <g className="route-line">{legs.map((leg,i)=>
    <g key={i} style={{'--line-delay':i*350+'ms','--line-time':700/legs.length+'ms'} as CSSProperties}>
     <polyline points={leg.join(' ')} pathLength="1" stroke="white" strokeWidth="8"/>
@@ -106,6 +140,9 @@ export default function MapView(){
  const setScope=(heatScope:HeatScope)=>ui({heatScope})
  const scene=useMemo(()=>buildScene(bundle,topic,scope,deltaAgainst,focus,tally),[bundle,topic,scope,deltaAgainst,focus,tally])
  const [exploring,setExploring]=useState(false)
+ const [indoor,setIndoor]=useState<IndoorRequest>()
+ const [floorStatus,setFloorStatus]=useState<'loading'|'ready'|'missing'>('loading')
+ const [labelsReady,setLabelsReady]=useState(false)
  const [session,setSession]=useState<AMapSession>()
  const [relief,setRelief]=useState(true)
  const [satellite,setSatellite]=useState(false),[flat,setFlat]=useState(false)
@@ -141,14 +178,32 @@ export default function MapView(){
  const revision=useRef(0)
  // Keep the northernmost labels below the floating toolbar, even at 320px.
  const baseScale=Math.min(w/880,h/800), k=baseScale*camera.scale
- const padding=Math.max(14,Math.min(48,(w<=460?151:180)-h/2+232*baseScale))
+ const padding=Math.max(14,Math.min(54,(w<=460?163:180)-h/2+232*baseScale))
  const dx=w/2-486*k+camera.x,dy=h/2-418*k+padding+camera.y
  const points=useMemo(()=>allPoints(n),[n])
  const sub=points.find(p=>p.id===active)
  const route=r.routes.find(p=>p.id===routeId)
  const tripKey=route&&sub?[venue,route.id,locationKey(sub),routeAttempt].join('|'):''
+ const trip=useMemo<[Point,Point,Point]|undefined>(()=>{
+   if(modal!=='route'||!route||!sub)return
+   const a=n.exits.find(p=>p.id===route.exit),b=n.offices.find(p=>p.id===route.office)
+   if(a&&b)return [a,sub,b]
+ },[modal,n,route,sub])
+ const demoPaths=useMemo(()=>{
+   if(!demo||!trip)return
+   const leg=(a:Point,b:Point)=>walk(xy(a),xy(b)).map(([x,y])=>coord(geo(x,y)))
+   return {first:leg(trip[0],trip[1]),second:leg(trip[1],trip[2]),direct:leg(trip[0],trip[2])}
+ },[demo,trip])
+ const [highlight,setHighlight]=useState<RouteFocus>()
  const [track,setTrack]=useState<Track>()
- const routeTrack=modal==='route'&&track?.key===tripKey?track:undefined
+ const routeTrack=useMemo(()=>trip&&track?.key===tripKey?
+   {...track,highlight:highlight?.path}:undefined,[trip,track,tripKey,highlight])
+ const reviewPath=useMemo(()=>highlight?.path??(demoPaths?
+   [...demoPaths.first,...demoPaths.second,...demoPaths.direct]:
+   routeTrack?.path.concat(routeTrack.direct?.path??[])),[demoPaths,routeTrack,highlight])
+ const hideAnalysis=exploring||!!indoor||!!trip
+ useLayoutEffect(()=>{setHighlight(undefined)},[tripKey])
+ useEffect(()=>{if(modal==='route'&&!trip)show()},[trip,modal,show])
  useLayoutEffect(()=>{
   const ob=new ResizeObserver(([e])=>{
    const {width,height}=e.contentRect
@@ -176,7 +231,10 @@ export default function MapView(){
   rollback.current?.cancel()
   if(!initial)ui({focus:undefined})
   if(demo){moveTo(home,340);return}
-  viewport.current?.fit([...n.exits,...n.offices,...n.candidates,...n.stores],initial||isReduced())
+  const height=host.current?.clientHeight||h
+  const top=Math.min(168,Math.max(105,Math.round(height*.29)))
+  const bottom=Math.min(118,Math.max(70,Math.round(height*.21)))
+  viewport.current?.fit([...n.exits,...n.offices,...n.candidates,...n.stores],initial||isReduced(),[top,64,bottom,54])
  }
  useLayoutEffect(()=>{
   if(demo)return
@@ -232,10 +290,57 @@ export default function MapView(){
   session.map.setStatus({dragEnable:mode==='pan',animateEnable:!reduced})
  },[session,mode,reduced])
  useLayoutEffect(()=>{
+   if(!session||demo)return
+   return onIndoorRequest(request=>{
+     const state=useApp.getState()
+     if(state.mapEpoch!==mapEpoch||state.busy||state.pending||state.opening)return
+     setMenu(false);setExploring(false)
+     if(managerRef.current?.satellite(false))setSatellite(false)
+     show()
+     ui({view:'desk',panel:'map',focus:undefined})
+     setFloorStatus('loading')
+     setIndoor(request)
+   })
+ },[session,demo,mapEpoch,show])
+ useLayoutEffect(()=>{
+   if(!session||!indoor)return
+   const {map,buildings}=session
+   const pitch=map.getPitch?.(),rotation=map.getRotation?.()
+   map.setPitch?.(0,true);map.setRotation?.(0,true)
+   buildings?.hide?.()
+   map.setZoomAndCenter?.(18.7,session.frame.Array.from(coord(indoor.point)),true)
+   const remove=indoorLayer(session,indoor,ok=>setFloorStatus(ok?'ready':'missing'))
+   return ()=>{
+     remove()
+     if(!session.frame.document)return
+     buildings?.show?.()
+     if(pitch!=null)map.setPitch?.(pitch,true)
+     if(rotation!=null)map.setRotation?.(rotation,true)
+   }
+ },[session,indoor])
+ useEffect(()=>{
+   if(!indoor)return
+   if(busy||modal||view!=='desk'){setIndoor(undefined);return}
+   const close=(e:KeyboardEvent)=>{if(e.key==='Escape'){setIndoor(undefined);fit()}}
+   const sdk=session?.frame.document
+   document.addEventListener('keydown',close)
+   sdk?.addEventListener('keydown',close)
+   return ()=>{
+     document.removeEventListener('keydown',close)
+     sdk?.removeEventListener('keydown',close)
+   }
+ },[indoor,session,busy,modal,view])
+ useLayoutEffect(()=>{
+   const clear=!hideAnalysis&&session&&topic==='overview'?
+     labelPoints(session,layers.exits?n.exits:[],layers.offices?n.offices:[]):undefined
+   setLabelsReady(!!clear)
+   return clear
+ },[hideAnalysis,n,session,layers.exits,layers.offices,topic])
+ useLayoutEffect(()=>{
    if(!session||!managerRef.current)return
-   const status=managerRef.current.render({scene,track:routeTrack,reach:layers.reach,reduced,exploring})
+   const status=managerRef.current.render({scene,track:routeTrack,reach:layers.reach,reduced,exploring:hideAnalysis})
    setNative(old=>old.route===status.route&&old.circle===status.circle&&old.loca===status.loca?old:status)
- },[session,locaState,scene,routeTrack,layers.reach,reduced,exploring])
+ },[session,locaState,scene,routeTrack,layers.reach,reduced,hideAnalysis])
  useEffect(()=>{
    if(!session)return
    const compact=window.matchMedia('(max-width:1000px)')
@@ -248,7 +353,7 @@ export default function MapView(){
      compact.removeEventListener('change',play)
      managerRef.current?.setAnimation(false)
    }
- },[session,reduced,view,panel,scene,routeTrack,locaState,layers.reach,exploring])
+ },[session,reduced,view,panel,scene,routeTrack,locaState,layers.reach,hideAnalysis])
  function fly(point:Coordinate,close=false){
    if(demo){
      const [x,y]=xy(point),scale=close?2.05:areaMode?Math.min(2.3,Math.max(.85,Math.min(w-48,h-210)/(460*baseScale))):1.43,unit=baseScale*scale
@@ -266,7 +371,7 @@ export default function MapView(){
  }
  const priorTopic=useRef(topic)
  useLayoutEffect(()=>{
-   if(!ready||view!=='desk')return
+   if(!ready||view!=='desk'||indoor||trip)return
    const switched=priorTopic.current!==topic
    priorTopic.current=topic
    if(!focus){
@@ -276,15 +381,36 @@ export default function MapView(){
    const next=points.find(p=>p.id===focus.id)
    if(next)fly(next,topic==='value'||focus.site!==focus.id&&!!focus.site)
  },[ready,focus,view,topic])
+ function fitReview(){
+   if(!reviewPath?.length)return
+   const top=Math.min(82,h*.28),bottom=Math.min(demo?42:76,h*.21)
+   if(!demo){
+     const stride=Math.max(1,Math.floor(reviewPath.length/60))
+     const sample=reviewPath.filter((_,i)=>i%stride===0||i===reviewPath.length-1).map(pointAt)
+     if(!highlight&&trip)sample.push(...trip)
+     session?.view.fit(sample,isReduced(),[top,64,bottom,36],highlight?19:18)
+     return
+   }
+   const path=reviewPath.map(p=>xy(pointAt(p)))
+   const xs=path.map(p=>p[0]),ys=path.map(p=>p[1])
+   const l=Math.min(...xs),r=Math.max(...xs),t=Math.min(...ys),b=Math.max(...ys)
+   const scale=Math.min(3.6,Math.max(.62,Math.min((w-106)/(r-l||1),(h-top-bottom-44)/(b-t||1))/baseScale))
+   const unit=baseScale*scale
+   moveTo({scale,x:(486-(l+r)/2)*unit-12,y:(418-(t+b)/2)*unit-padding+(top-bottom)/2},320)
+ }
+ const reviewing=useRef(false)
  useEffect(()=>{
-   if(!session||!routeTrack)return
-   const path=routeTrack.path.concat(routeTrack.direct?.path??[])
-   const stride=Math.max(1,Math.floor(path.length/55))
-   session.view.fit(path.filter((_,i)=>i%stride===0||i===path.length-1).map(pointAt),isReduced())
- },[session,routeTrack])
+   if(!trip&&reviewing.current&&view==='desk'&&!indoor){
+     const target=points.find(p=>p.id===focus?.id)
+     if(target)fly(target,topic==='value'||!!focus?.site&&focus.site!==target.id)
+     else fit()
+   }
+   reviewing.current=!!trip
+   if(trip&&reviewPath&&view==='desk')fitReview()
+ },[session,reviewPath,trip,w,h,view])
  useEffect(()=>{
   setTrack(undefined)
-  if(demo||!route||!sub||modal!=='route')return
+  if(demo||!route||!sub||!trip)return
   const controller=new AbortController()
   const reveal=presentation(700,controller.signal)
   const current=()=>{
@@ -292,7 +418,6 @@ export default function MapView(){
    return !controller.signal.aborted&&state.modal==='route'&&state.routeAttempt===routeAttempt&&
      state.routeId===route.id&&state.active===sub.id&&state.data?.network===n
   }
-  const trip=[points.find(p=>p.id===route.exit),sub,points.find(p=>p.id===route.office)]
   onlineApi<RouteEvidence>('route',{points:trip,compareDirect:true},controller.signal).then(async v=>{
    if(!current())return
    if(!Array.isArray(v?.path)||v.path.length<2||v.path.some(p=>!Array.isArray(p)||!Number.isFinite(p[0])||!Number.isFinite(p[1]))||
@@ -301,13 +426,11 @@ export default function MapView(){
    }
    const valid=(leg:Leg)=>Array.isArray(leg?.path)&&leg.path.length>1&&leg.path.every(p=>Array.isArray(p)&&Number.isFinite(p[0])&&Number.isFinite(p[1]))
    if(v.direct&&!valid(v.direct))v.direct=null
-   if(!Array.isArray(v.legs)||!v.legs.every(valid))v.legs=undefined
+   if(!Array.isArray(v.legs)||v.legs.length!==2||!v.legs.every(valid))v.legs=undefined
    setTrack({key:tripKey,path:v.path,legs:v.legs,direct:v.direct})
    await reveal()
    if(!current())return
    ui({evidence:v,routeError:undefined})
-   const matrix=n.times[route.exit]?.[sub.id],leg=n.times[sub.id]?.[route.office]
-   toast('详细步行规划共 '+v.seconds+' 秒'+(matrix!=null&&leg!=null?'，与矩阵相差 '+Math.abs(v.seconds-matrix-leg)+' 秒。':'。')+(v.warnings?.join(' ')||''),v.warnings?.length?'warning':'success')
   }).catch(e=>{
     if(current())ui({routeError:e instanceof TypeError?'无法连接步行路线服务，请检查网络后重试。':
       e instanceof SyntaxError?'步行路线响应不完整，请重试。':e?.message||'步行路线复核失败，请重试。'})
@@ -330,7 +453,7 @@ export default function MapView(){
  function clearHover(id:string){
    if(useApp.getState().hovered===id)ui({hovered:undefined})
  }
- function highlight(id:string){
+ function hoverCandidate(id:string){
    if(!drag.current&&!modal&&mode==='pan')ui({hovered:id})
  }
  function release(){
@@ -469,15 +592,28 @@ export default function MapView(){
    return via?[{key:v.id+'-'+via,points:line(v.exit,via,v.office).join(' ')}]:[]
  }):[],[demo,layers.flow,n,r,scene,exploring]))
  const markers=useDissolve(useMemo(()=>groups.flatMap(group=>{
+   if(indoor)return []
+   if(trip)return n[group].filter(p=>trip.includes(p)).map(p=>({key:venue+group+p.id,p,group}))
    if(!layers[group]&&!(areaMode&&group===(topic==='amenities'?'amenities':'competitors')))return []
    if(group!=='candidates'&&(topic==='value'||areaMode&&group!=='stores'&&group!=='amenities'&&group!=='competitors'))return []
    const pool=areaMode&&(group==='competitors'||group==='amenities')?
     (topic==='rivals'?group==='competitors':group==='amenities')?scene.dots.map(d=>d.point):[]:group==='competitors'?showRivals(n.competitors):n[group]
    return pool.map(p=>({key:venue+group+p.id,p,group}))
- }).sort((a,b)=>Number(selected.includes(a.p.id))-Number(selected.includes(b.p.id))),[n,layers,selected,areaMode,scene,topic]))
+ }).sort((a,b)=>Number(selected.includes(a.p.id))-Number(selected.includes(b.p.id))),[n,layers,selected,areaMode,scene,topic,trip,indoor]))
  const path:Pair[]=route&&sub?(demo?line(route.exit,sub.id,route.office).map(([x,y])=>[dx+x*k,dy+y*k]):
    loaded&&routeTrack?routeTrack.path.map(p=>screen(pointAt(p))):[]):[]
  const boxed=rect?hit(rect):[]
+ const directPath=routeTrack?.direct?.path??demoPaths?.direct
+ const projectPath=(path:Pair[])=>path.map(p=>screen(pointAt(p))).join(' ')
+ const captions=captionLayout(n.candidates,selected,screen,w,h)
+ const overview=()=>{
+   if(indoor&&session){
+     session.map.setZoomAndCenter?.(18.7,session.frame.Array.from(coord(indoor.point)),isReduced())
+   }else if(trip){
+     if(highlight)setHighlight(undefined)
+     else fitReview()
+   }else fit()
+ }
  function selectTopic(next:Topic){
    setMenu(false);setExploring(false)
    const sameArea=areaMode&&(next==='amenities'||next==='rivals')
@@ -499,7 +635,10 @@ export default function MapView(){
  }
  const previewPoint=adding?addition:modal==='add'?temp:undefined
  const preview=previewPoint?screen(previewPoint):mode==='add'?cursor:undefined
- return <div className={'mapview '+mode+(ready?' ready':'')+(pending?' recomputing':'')} ref={box} data-topic={topic} data-basemap={demo?'demo':satellite?'satellite':flat?'flat':'3d'} data-loca={demo?'offline':native.loca?'ready':locaState==='pending'?'pending':'fallback'} data-search={exploring||undefined}
+ return <><div className={'mapview '+mode+(ready?' ready':'')+(pending?' recomputing':'')} ref={box}
+   data-topic={topic} data-basemap={demo?'demo':satellite?'satellite':flat||indoor?'flat':'3d'}
+   data-loca={demo?'offline':native.loca?'ready':locaState==='pending'?'pending':'fallback'} data-search={exploring||undefined}
+   data-review={trip?'active':undefined} data-indoor={indoor?floorStatus:undefined}
    style={{'--scene-height':h+'px'} as CSSProperties}
    onPointerMove={move} onPointerUp={finish} onPointerLeave={()=>{if(!drag.current)setCursor(undefined)}}
    onPointerCancel={e=>{if(e.pointerId===drag.current?.pointer)cancel()}}
@@ -514,21 +653,26 @@ export default function MapView(){
  {scan.item&&<div className={'map-scan'+(scan.closing?' map-out':'')} data-operation={scan.item} aria-hidden="true"/>}
  <div className="surface" style={{pointerEvents:demo||mode!=='pan'?'auto':'none'}} onPointerDown={e=>down(e)}/>
  <svg className="map-overlay" width={w} height={h} aria-hidden="true">
-  {demo&&<g transform={'translate('+dx+' '+dy+') scale('+k+')'}>
+  {demo&&!trip&&<g transform={'translate('+dx+' '+dy+') scale('+k+')'}>
    {reach.map(area=><polygon key={area.key} className={'reach-area'+(area.leaving?' map-out':'')+(area.id===dragged?.id?' stale-area':'')}
     points={area.points} fill="#12b888" fillOpacity=".125" stroke="#149c78" strokeDasharray="6 4" vectorEffect="non-scaling-stroke" strokeWidth="1.7" strokeLinejoin="round"/>)}
    {flow.map((edge,i)=><polyline key={edge.key} className={'flow-line'+(edge.leaving?' map-out':'')}
     style={{animationDelay:edge.leaving?'0ms':Math.min(i*13,140)+'ms'}}
     points={edge.points} pathLength="1" fill="none" stroke="#00986d" opacity=".45" strokeWidth="2.5" vectorEffect="non-scaling-stroke"/>)}
   </g>}
-  {ready&&!exploring&&modal!=='route'&&<SceneDrawing scene={scene} project={screen} reduced={reduced} compact={w<460||h<520}
+  {ready&&!hideAnalysis&&<SceneDrawing scene={scene} project={screen} reduced={reduced} compact={w<460||h<520}
     draw={demo||!native.loca} circle={demo||!native.circle}/>}
-  {!demo&&!native.loca&&topic==='overview'&&layers.reach&&!exploring&&!routeTrack&&scene.dots.map(({point,value})=>{
+  {!demo&&!native.loca&&topic==='overview'&&layers.reach&&!hideAnalysis&&scene.dots.map(({point,value})=>{
     const [cx,cy]=screen(point)
     return <circle key={point.id} cx={cx} cy={cy} r={10+value*4} fill="#008569" opacity=".32"/>
   })}
-  {!native.route&&routeTrack?.direct&&<polyline points={routeTrack.direct.path.map(p=>screen(pointAt(p))).join(' ')} fill="none" stroke="#576574" strokeWidth="4" strokeDasharray="7 5"/>}
-  {!native.route&&!!path.length&&sub&&<RouteLine key={tripKey} points={path} via={screen(sub)}/>}
+  {!native.route&&<g opacity={highlight?.path ? .42 : 1}>
+    {directPath&&<polyline points={projectPath(directPath)} fill="none" stroke="#576574" strokeWidth="4" strokeDasharray="7 5"/>}
+    {!!path.length&&sub&&<RouteLine key={tripKey}
+      legs={routeTrack?.legs?.map(leg=>leg.path.map(p=>screen(pointAt(p))))??splitPath(path,screen(sub))}/>}
+  </g>}
+  {!native.route&&highlight&&<polyline points={projectPath(highlight.path)} fill="none" stroke="#de6518"
+    strokeWidth="7" strokeLinecap="round" strokeLinejoin="round"/>}
   {dragged&&n.candidates.filter(p=>p.id===dragged.id).map(p=>{
     const [x,y]=screen(p),[a,b]=dragged.waiting?screen(dragged.waiting):dragged.at
     return <g key={p.id} className={'pin-guide'+(dragged.invalid?' invalid':'')}>
@@ -538,26 +682,30 @@ export default function MapView(){
   })}
  </svg>
  {ready&&markers.map(({p,group,key,leaving})=>{
+  if(indoor||trip&&!trip.includes(p))return null
   const moving=dragged?.id===p.id?dragged:undefined
   const [x,y]=moving?moving.waiting?screen(moving.waiting):moving.at:screen(p)
   const candidate=group==='candidates',pick=selected.includes(p.id),excluded=s.exclude.includes(p.id)||s.closed.includes(p.id)
   const offscreen=!moving&&!inside([x,y],[0,0,w,h])
   const linked=p.id===hovered,boxedIn=boxed.includes(p.id)
   const waypoint=route&&sub?(p.id===route.exit?'起':p.id===sub.id?'经':p.id===route.office?'终':''):''
+  const caption=captions.get(p.id)
   const css=['pin',group,pick&&'best',(p.id===active||p.id===focus?.id)&&'focused',p.observed&&'observed',areaMode&&p.id===scene.target?.id&&'radius-center',excluded&&'excluded',
     candidate&&(rect?!boxedIn:visible&&!visible.includes(p.id))&&'dim',boxedIn&&'boxed-in',linked&&'linked',
     moving&&(moving.waiting?'map-wait':'is-moving'),moving?.invalid&&'invalid',leaving&&'map-out',
     updating&&pick&&!adding&&taskSource!=='move'&&'map-pulse',
-    offscreen&&'pin-offscreen',waypoint&&'waypoint'].filter(Boolean).join(' ')
+    offscreen&&'pin-offscreen',waypoint&&'waypoint',caption?.below&&'caption-below',!caption&&'no-caption'].filter(Boolean).join(' ')
   return <button key={key} title={p.name} aria-label={p.id+' '+p.name} aria-hidden={leaving||offscreen} aria-disabled={busy||pending||leaving}
-    data-point-id={p.id} aria-busy={!!moving?.waiting} tabIndex={leaving||offscreen?-1:0} onPointerDown={e=>down(e,p.id)}
-    onPointerEnter={e=>{if(candidate&&e.pointerType!=='touch')highlight(p.id)}} onPointerLeave={()=>clearHover(p.id)}
-    onFocus={e=>{if(candidate&&e.currentTarget.matches(':focus-visible'))highlight(p.id)}} onBlur={()=>clearHover(p.id)}
+    data-point-id={p.id} aria-busy={!!moving?.waiting} tabIndex={leaving||offscreen||trip?-1:0} onPointerDown={e=>down(e,p.id)}
+    disabled={!!trip}
+   onPointerEnter={e=>{if(candidate&&e.pointerType!=='touch')hoverCandidate(p.id)}} onPointerLeave={()=>clearHover(p.id)}
+   onFocus={e=>{if(candidate&&e.currentTarget.matches(':focus-visible'))hoverCandidate(p.id)}} onBlur={()=>clearHover(p.id)}
     onClick={e=>{if(e.detail===0&&!leaving&&!busy&&!pending)show(candidate?'site':'point',p.id)}}
     style={{left:x,top:y}} className={css}>
-   {candidate?<><b>{p.id}</b><span className="pin-caption" aria-hidden="true">{p.name.length>10?p.name.slice(0,9)+'…':p.name}</span></>:
-    group==='stores'?<Shop size={15} strokeWidth={2.6}/>:group==='offices'?<><Building2 size={12}/>{(k>1.1||['O2','O5','O9','O11'].includes(p.id))&&<small>{p.name}</small>}</>:
-    group==='exits'?<><TrainFront size={14} strokeWidth={2.5}/><small>{p.name.replaceAll(' ','')}</small></>:group==='amenities'?<Building size={13}/>:<Shop size={14}/>}
+   {candidate?<><b>{p.id}</b><span className="pin-caption" aria-hidden="true"
+    style={{'--label-shift':(caption?.shift??0)+'px'} as CSSProperties}>{nameTag(p)}</span></>:
+    group==='stores'?<Shop size={15} strokeWidth={2.6}/>:group==='offices'?<><Building2 size={12}/>{!labelsReady&&(k>1.1||['O2','O5','O9','O11'].includes(p.id))&&<small>{p.name}</small>}</>:
+    group==='exits'?<><TrainFront size={14} strokeWidth={2.5}/>{!labelsReady&&<small>{p.name.replaceAll(' ','')}</small>}</>:group==='amenities'?<Building size={13}/>:<Shop size={14}/>}
    {!candidate&&p.id===focus?.id&&<span className="focus-name">{p.name}</span>}
    {moving?.waiting&&<Spinner className="pin-spinner" size={17}/>}
    {waypoint&&<i key={tripKey} aria-hidden="true" className={'trip-step step-'+waypoint+(path.length?' drawing':'')}>{waypoint}</i>}
@@ -571,7 +719,7 @@ export default function MapView(){
  {!demo&&mapNotice.item&&<div className={'map-waiting'+(mapNotice.closing?' map-out':'')} role="status" aria-hidden={mapNotice.closing}>
     <Spinner size={17}/><span>{mapNotice.item}</span>
  </div>}
- <div className="map-tools">
+ {!indoor&&!trip&&<div className="map-tools">
   <button className="map-search raised" title={n.city+' · '+n.area} onClick={()=>show('city')}><MapPin size={17} color="var(--green)"/><span>{n.city}</span><ChevronDown size={13}/><i/><span>{n.area}</span></button>
   <div className="raised tools">
    <button aria-label="探索地点" title="搜索地图上的地点" aria-pressed={exploring} disabled={!ready||busy||pending} className={exploring?'on':'poi-launch'}
@@ -583,8 +731,8 @@ export default function MapView(){
    <button ref={menuButton} aria-label="地图图层" title="地图图层" aria-expanded={menu} className={menu?'on':''}
     onClick={()=>{ui({mode:'pan'});setExploring(false);setMenu(!menu)}}><Layers size={18}/></button>
   </div>
- </div>
- {ready&&!exploring&&!menu&&mode==='pan'&&modal!=='route'&&<TopicBar topic={topic} onSelect={selectTopic}/>}
+ </div>}
+ {ready&&!hideAnalysis&&!menu&&mode==='pan'&&<TopicBar topic={topic} onSelect={selectTopic}/>}
  {exploring&&<Explorer data={bundle} session={session} width={w} height={h} screen={screen} toGeo={toGeo} fly={fly}
     close={()=>setExploring(false)}/>}
  {hint.item&&<button className={'map-hint'+(hint.closing?' map-out':'')} disabled={hint.closing} onClick={()=>ui({mode:'pan'})}>
@@ -595,21 +743,34 @@ export default function MapView(){
    {g==='reach'?(demo?'4 分钟步行范围':'目的地新增覆盖'):g==='offices'?profile.to:g==='exits'?profile.from:groupTitles[g]}<Check size={15}/></button>)}
  </div>}
  <div className="map-zoom">
-  {demo&&!exploring&&<button className="raised relief-toggle" title={relief?'切换平面示意':'切换立体示意'} aria-label="合成立体街区" aria-pressed={relief} onClick={()=>setRelief(!relief)}><Building size={17}/></button>}
-  {!demo&&session&&!exploring&&<div className="raised camera-controls">
+  {demo&&!hideAnalysis&&<button className="raised relief-toggle" title={relief?'切换平面示意':'切换立体示意'} aria-label="合成立体街区" aria-pressed={relief} onClick={()=>setRelief(!relief)}><Building size={17}/></button>}
+  {!demo&&session&&!hideAnalysis&&<div className="raised camera-controls">
     <button aria-label={flat?'切换三维视角':'切换二维俯视'} title={session.three?flat?'切换三维视角':'切换二维俯视':'当前设备使用二维地图'} disabled={!session.three} onClick={changeView}>{flat?'2D':'3D'}</button>
     {session.three&&<button aria-label="街区近景" title="街区近景" onClick={street}><Building size={17}/></button>}
     <button aria-label="卫星影像" aria-pressed={satellite} title="卫星影像与路网" onClick={toggleSatellite}><Satellite size={17}/></button>
     {session.three&&<button aria-label="指北复位" title="指北复位" onClick={()=>session.map.setRotation?.(0,isReduced(),330)}>
       <Compass size={18} style={{transform:'rotate('+(session.map.getRotation?.()||0)+'deg)'}}/></button>}
   </div>}
-  <button className="raised" aria-label="复位地图" disabled={!ready} onClick={()=>fit()}><LocateFixed size={19}/></button>
+  <button className="raised" aria-label="复位地图" disabled={!ready} onClick={overview}><LocateFixed size={19}/></button>
   <div className="raised"><button aria-label="放大地图" disabled={!ready} onClick={()=>zoom(1.25)}><Plus size={20}/></button><button aria-label="缩小地图" disabled={!ready} onClick={()=>zoom(.8)}><Minus size={20}/></button></div>
  </div>
- {!exploring&&modal!=='route'&&(topic==='overview'?<div className="legend raised"><span><i className="dot pick"/>推荐点</span><span><i className="dot normal"/>候选点</span><span><i className="dot old"/>已有店</span>{layers.reach&&<span><i className="swatch"/>{demo?'4 分钟步行圈':'目的地新增覆盖'}</span>}</div>:
+ {!hideAnalysis&&(topic==='overview'?<div className="legend raised"><span><i className="dot pick"/>推荐点</span><span><i className="dot normal"/>候选点</span><span><i className="dot old"/>已有店</span>{layers.reach&&<span><i className="swatch"/>{demo?'4 分钟步行圈':'目的地新增覆盖'}</span>}</div>:
    <SceneLegend scene={scene} data={bundle} scope={scope} setScope={setScope} against={deltaAgainst} fallback={!demo&&!native.loca&&locaState!=='pending'}/>)}
- {modal==='route'&&!!path.length&&<div className="route-key raised"><i/>经店路径{routeTrack?.direct&&<><i/>直达</>}{demo&&' · 合成路网'}</div>}
+ {trip&&!!path.length&&<div className="route-key raised">
+   {highlight?<><i className="focus-line"/><span title={highlight.label}>{highlight.label}</span>
+     <button onClick={()=>setHighlight(undefined)} aria-label="显示整条路线">看全程</button></>:
+     <><i/>经店路径{directPath&&<><i/>直达</>}{demo&&' · 合成路网'}</>}
+ </div>}
+ {indoor&&<section className="indoor-card raised">
+  <Building2 size={18}/>
+  <div><b>{indoor.point.name}</b>
+    <small role="status">{floorStatus==='loading'?'正在请求室内图…':floorStatus==='missing'?'室内图暂不可用，已保留室外点位。':
+      '室内图 · '+(indoor.indoor.truefloor??(indoor.indoor.floor!=null?'楼层索引 '+indoor.indoor.floor:'楼层待核'))+' · 通行请实勘'}</small></div>
+  <button aria-label="退出室内地图" onClick={()=>{setIndoor(undefined);fit()}}><X size={16}/></button>
+ </section>}
  {demo&&<span className="map-credit"><Navigation size={11} fill="currentColor"/> 合成路网示意 · 非实测地图</span>}
  </div>
+ {trip&&route&&<RouteWorkbench key={tripKey} anchor={box} data={bundle} route={route} points={trip}
+  demoPaths={demoPaths} highlight={highlight} onHighlight={setHighlight}/>}</>
 }
 

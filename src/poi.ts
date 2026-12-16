@@ -61,7 +61,13 @@ function normalise(raw:any,q:Query,index:number):Item|null{
  if(city&&!/^\d+$/.test(q.city)&&city.replace(/市$/,'')!==q.city.replace(/市$/,''))return null
  const id=text(raw.poiId??raw.id,128), b=raw.business??raw.biz_ext??raw
  const rating=Number(b.rating),hours=text(b.opentime_today,160)||text(b.opentime_week,160)||text(b.open_time,160)||text(raw.hours,160)
+  const cpid=text(raw.indoor?.cpid,128),floor=raw.indoor?.floor
+  const indoor=raw.indoor?.indoor_map!=='0'&&/^[a-zA-Z0-9_-]+$/.test(cpid)?{
+    cpid,truefloor:text(raw.indoor?.truefloor,32)||undefined,
+    floor:floor!=null&&floor!==''&&Number.isInteger(+floor)?+floor:undefined
+  }:undefined
  return {id:'R'+q.page+'-'+index,poiId:/^[a-zA-Z0-9_-]+$/.test(id)?id:null,name,...pointAt(loc),rent:0,
+    indoor,anchor:'poi',
   address:text(raw.address,500),category:text(raw.category)||text(raw.type),brand:text(b.brand,80)||text(raw.brand,80)||undefined,
   rating:rating>0&&rating<=5?rating:undefined,hours:hours||undefined,entrance:xy(raw.navi?.entr_location??raw.entr_location??raw.entrance)}
 }
@@ -154,5 +160,5 @@ export async function searchPage(n:Network,session:AMapSession|undefined,q:Query
    const point=raw&&normalise(raw,q,index)
    if(point&&!items.some(x=>identical(x,point)))items.push(point)
  })
- return {items,more:more&&q.page<100,page:q.page,service}
+  return {items,more:more&&q.page*q.size<200,page:q.page,service}
 }

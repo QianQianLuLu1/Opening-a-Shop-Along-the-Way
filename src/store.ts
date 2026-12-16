@@ -1,7 +1,8 @@
 import {create} from 'zustand'
 import {beforeLocalWork,presentation} from './timing'
-import type {Data,Settings,Network,View,Module,Point,Message,Config,TipKind,OnlineInput,Industry,Footfall} from './types'
-import {profiles} from './types'
+import type {Data,Settings,Network,View,Module,Point,Message,Config,TipKind,OnlineInput,Industry,Footfall,RouteReview,Inspection} from './types'
+import {profiles,currentPlan,label} from './types'
+import {pointSignature,scenarioSettings,pruneEvidence,scenarioSummary} from './scenarios'
 import {OnlineError,testMap} from './amap'
 import type {HeatScope} from './mapScene'
 
@@ -77,14 +78,21 @@ function mapIntent(q:string,data:Data):Partial<State>{
 const checkedAt=()=> '已验证 · '+new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})
 type Mode='add'|'box'|'pan'
 type Task='init'|'restore'|'analyze'|'chat'|'simulate'
-type TaskSource='city'|'import'|'add'|'move'|'reset'|'edit'|'slider'
+type TaskSource='city'|'import'|'add'|'move'|'reset'|'edit'|'slider'|'scenario'
 // One active writer. Keep the locks used by the controls derived from its identity.
 function activity(task?:Task,taskSource?:TaskSource){
   return {task,taskSource,busy:!!task&&task!=='simulate',pending:task==='simulate'}
 }
 export type Topic='overview'|'heat'|'value'|'rivals'|'flow'|'delta'|'amenities'
-export type Leg={path:[number,number][],seconds:number,meters:number|null,checks:string[]}
+export type Leg={path:[number,number][],seconds:number,meters:number|null,checks:string[],
+  segments?:{path:[number,number][],instruction:string,walkType?:string,label?:string,seconds?:number,meters?:number,road?:string}[],alternatives?:Leg[]}
+export type Tour={step:number,initial:Data,check:Inspection,
+  saved:Pick<State,'data'|'history'|'messages'|'defaults'|'probe'|'focusSite'|'tally'|'topic'|'panel'>}
 type State={
+  history:Data[],reviewSite?:string,focusSite?:string,probe?:Inspection,tour?:Tour,
+  applyReview:()=>void,previewScenario:(site:string,wait:number,rent?:number)=>void,openReview:(site:string)=>void,
+  saveField:(site:string,wait:number,rent:number,note:string,closed:boolean)=>void,
+  undo:()=>void,startTour:()=>Promise<void>,endTour:()=>void,
   topic:Topic,heatScope?:HeatScope,tally?:Footfall,deltaAgainst?:'baseline'|'other',focus?:{id:string,site?:string,group?:string},preview?:Data,industryChoice?:Industry,
   switchIndustry:(id:Industry)=>Promise<boolean>,
   // data is a complete, committed calculation. Only controls read the draft.
@@ -95,12 +103,12 @@ type State={
   connect:(input:OnlineInput,start:boolean)=>Promise<boolean>,clearOnline:()=>Promise<void>,returnDemo:()=>void,
   mapReady:(epoch:number,error?:OnlineError)=>void,
   view:View,panel:'chat'|'map'|'result',modal?:Module, mode:Mode,
-  place?:{city:string,area:string},evidence?:{direct?:Leg|null,legs?:Leg[],seconds:number,meters:number,mcpFirstLegSeconds?:number,steps:string[],warnings:string[],tools:string[]},routeError?:string,
+  place?:{city:string,area:string},evidence?:{direct?:Leg|null,legs?:Leg[],seconds:number,meters:number,mcpFirstLegSeconds?:number,steps:string[],warnings:string[],tools:string[],calls?:number},routeError?:string,
   active?:string,hovered?:string,routeId?:string,temp?:Point,visible?:string[], messages:Message[],
   task?:Task,taskSource?:TaskSource,tip:string,tipKind:TipKind,tipId:number,progress:string,busy:boolean,failure:string,
   routeAttempt:number,retryRoute:()=>void,
   init:()=>Promise<void>,run:(network?:Network,city?:string,area?:string,centerPoiId?:string,industry?:Industry)=>Promise<boolean>,
-  change:(patch:Partial<Settings>,successMessage?:string)=>void,ask:(q:string)=>Promise<boolean>,
+  change:(patch:Partial<Settings>,successMessage?:string,scenario?:boolean)=>void,ask:(q:string)=>Promise<boolean>,
   goto:(view:View)=>void,show:(modal?:Module,active?:string)=>void,traceRoute:(routeId:string,siteId:string)=>void,
   toast:(s:string,kind?:TipKind)=>void
 }
@@ -124,8 +132,13 @@ const err=(e:unknown)=>e instanceof DOMException&&e.name==='TimeoutError'?'连�
   e instanceof SyntaxError?'分析响应不完整，请重试':e instanceof Error&&e.message?e.message:'请求失败，请重试'
 const clearSelection={
   modal:undefined,active:undefined,hovered:undefined,routeId:undefined,evidence:undefined,
-  routeError:undefined,place:undefined,mode:'pan',temp:undefined,visible:undefined
+  routeError:undefined,place:undefined,mode:'pan',temp:undefined,visible:undefined,reviewSite:undefined
 } as const
+const clearScenario={history:[] as Data[],probe:undefined,focusSite:undefined,tour:undefined}
+function remember(history:Data[],previous:Data,next:Settings){
+  if(JSON.stringify(previous.settings)===JSON.stringify(next))return history
+  return [...history.slice(-19),previous]
+}
 
 async function analyze(
   network:Network|undefined,settings:Settings,city:string|undefined,area:string|undefined,
@@ -175,7 +188,7 @@ function backToDemo(message='',keepDialog=false){
   const snapshot=state.data?.network.source==='demo'?{data:state.data,messages:state.messages.filter(m=>m.a)}:lastDemo
   begin()
   clearTimeout(hide)
-  ui({...clearSelection,...snapshot,...activity(),panel:'map',view:'desk',tip:'',progress:'',draft:undefined,
+  ui({...clearSelection,...clearScenario,...snapshot,...activity(),panel:'map',view:'desk',tip:'',progress:'',draft:undefined,
     checking:false,opening:undefined,topic:"overview",focus:undefined,preview:undefined,industryChoice:undefined,defaults:snapshot?defaultsFor(snapshot.data.network.industry,state.defaults):state.defaults,...freshMap(state.mapEpoch),onlineError:message,onlineField:undefined,
     ...(keepDialog&&state.modal==='city'?{modal:'city' as const,place:state.place}:{})})
   if(!snapshot)void state.init()
@@ -204,9 +217,10 @@ function verified(current:State['checks'],network:Network){
 }
 
 function defaultsFor(kind:Industry,base?:Settings){
-  return base?{...base,...profiles[kind].finance,days:30,closed:[],exclude:[],rents:{},weights:{},strategy:'coverage' as const,priorities:{coverage:60,amenities:20,competition:20}}:base
+  return base?{...base,...profiles[kind].finance,days:30,closed:[],exclude:[],rents:{},weights:{},waitSeconds:{},reviews:[],fieldNotes:{},observedSites:[],strategy:'coverage' as const,priorities:{coverage:60,amenities:20,competition:20}}:base
 }
 export const useApp=create<State>((set,get)=>({
+  ...clearScenario,
   topic:'overview',view:'desk',panel:'map',mode:'pan',messages:[],tip:'',tipId:0,tipKind:'info',
   checking:false,onlineError:'',checks:{},mapEpoch:0,
   progress:'',...activity(),failure:'',routeAttempt:0,
@@ -224,7 +238,7 @@ export const useApp=create<State>((set,get)=>({
       if(restore)await restore()
       if(signal.aborted)return
       lastDemo={data,messages:[]}
-      set({...clearSelection,data,config:config??offlineConfig,defaults:data.settings,preview:undefined,topic:'overview',focus:undefined,industryChoice:undefined,progress:'',...activity(),
+      set({...clearSelection,...clearScenario,data,config:config??offlineConfig,defaults:data.settings,preview:undefined,topic:'overview',focus:undefined,industryChoice:undefined,progress:'',...activity(),
         onlineError:config?'':'未能读取在线配置。已加载合成演示，可在演示模式中重新配置。',
         checks:config?.amap?.revision===get().config?.amap?.revision?get().checks:{},
         ...freshMap(get().mapEpoch),onlineTarget:undefined,
@@ -255,7 +269,7 @@ export const useApp=create<State>((set,get)=>({
       next.result=await api<Data['result']>('simulate',{network:next.network,settings:next.settings},signal)
       signal.throwIfAborted()
       lastDemo={data:next,messages:[]}
-      set({...clearSelection,...activity(),data:next,defaults,messages:[],progress:'',focus:undefined,topic:'overview',view:'desk',panel:'map',...freshMap(get().mapEpoch)})
+      set({...clearSelection,...clearScenario,...activity(),data:next,defaults,messages:[],progress:'',focus:undefined,topic:'overview',view:'desk',panel:'map',...freshMap(get().mapEpoch)})
       return true
     }catch(e){
       if(!signal.aborted){set({...activity(),progress:''});get().toast(err(e),'error')}
@@ -324,7 +338,7 @@ export const useApp=create<State>((set,get)=>({
     const opened=state.opening
     const checks={...state.checks,js:checkedAt()}
     if(!opened){set({checks});return}
-    set({...clearSelection,data:opened,opening:undefined,topic:"overview",preview:undefined,focus:undefined,industryChoice:undefined,defaults:defaultsFor(opened.network.industry,state.defaults),messages:[],progress:'',...activity(),
+    set({...clearSelection,...clearScenario,data:opened,opening:undefined,topic:"overview",preview:undefined,focus:undefined,industryChoice:undefined,defaults:defaultsFor(opened.network.industry,state.defaults),messages:[],progress:'',...activity(),
       onlineError:'',checks:verified(checks,opened.network)})
     const mcpWarning=opened.network.warnings.find(item=>item.includes('MCP')&&item.includes('改用'))
     if(mcpWarning)get().toast('已进入在线演示。'+mcpWarning,'warning')
@@ -365,7 +379,7 @@ export const useApp=create<State>((set,get)=>({
     if(live&&data.network.source==='demo')lastDemo={data,messages:get().messages}
     const signal=begin()
     const kind=network?.industry??industry??data.network.industry
-    const settings=network?data.settings:{...data.settings,...(kind!==data.network.industry?{...profiles[kind].finance,days:30}:{}),closed:[],exclude:[],rents:{},weights:{}}
+    const settings=network?pruneEvidence(data,network):{...data.settings,...(kind!==data.network.industry?{...profiles[kind].finance,days:30}:{}),closed:[],exclude:[],rents:{},weights:{},waitSeconds:{},reviews:[],fieldNotes:{},observedSites:[]}
     const source=!network?'city':network.stores!==data.network.stores?'import':
       network.candidates.length>data.network.candidates.length?'add':'move'
     const reveal=presentation(source==='city'?1200:650,signal)
@@ -385,7 +399,7 @@ export const useApp=create<State>((set,get)=>({
         set({...clearSelection,opening:next,...freshMap(get().mapEpoch),view:'desk',panel:'map',progress:'正在核验高德地图与 JS 授权'})
         return true
       }
-      set({...clearSelection,data:next,messages:[],focus:undefined,progress:'',...activity(),
+      set({...clearSelection,...clearScenario,data:next,messages:[],focus:undefined,progress:'',...activity(),
         ...(live?{checks:verified(get().checks,next.network)}:{})})
       get().toast('已重新计算步行路径和开店组合','success')
       return true
@@ -401,35 +415,122 @@ export const useApp=create<State>((set,get)=>({
       return false
     }
   },
-  change(patch,successMessage){
+  async startTour(){
+    const {data,busy,pending,checking,tour,history,messages,defaults,probe,focusSite,tally,topic,panel}=get()
+    if(!data||data.network.source!=='demo'||busy||pending||checking||tour)return
+    const signal=begin()
+    set({...activity('restore'),tip:'',progress:'载入演示案例'})
+    try{
+      const initial=await api<Data>('demo',undefined,signal)
+      if(signal.aborted)return
+      const check=initial.result.inspections[0]
+      if(!check?.after||check.testWait==null)throw new Error('当前样板缺少可演练的临界路线。')
+      set({...clearSelection,...clearScenario,...activity(),...freshMap(get().mapEpoch),
+        data:initial,defaults:initial.settings,probe:check,messages:[],progress:'',topic:'delta',deltaAgainst:'baseline',focus:undefined,
+        view:'desk',panel:compactLayout.matches?'chat':'map',tour:{step:0,initial,check,saved:{data,history,messages,defaults,probe,focusSite,tally,topic,panel}}})
+    }catch(e){
+      if(!signal.aborted){set({...activity(),progress:''});get().toast(err(e),'error')}
+    }
+  },
+  endTour(){
+    const {tour,mapEpoch}=get()
+    if(!tour)return
+    begin()
+    set({...clearSelection,...activity(),...freshMap(mapEpoch),...tour.saved,tip:'',draft:undefined,focus:undefined,
+      opening:undefined,tour:undefined,progress:'',view:'desk',deltaAgainst:'other'})
+  },
+  openReview(site){
+    const {data,busy,pending}=get()
+    if(!data||busy||pending||!data.network.candidates.some(p=>p.id===site))return
+    set({...clearSelection,reviewSite:site,focusSite:site,tip:''})
+  },
+  saveField(site,wait,rent,note,closed){
+    const {data,reviewSite,busy,pending}=get()
+    if(!data||site!==reviewSite||busy||pending)return
+    const settings=scenarioSettings(data.settings,site,wait,rent,{note,closed})
+    set({...clearSelection,focusSite:site,probe:data.result.inspections.find(v=>v.site===site),
+      view:'desk',panel:compactLayout.matches?'result':'map',topic:'overview'})
+    get().change(settings,'已应用 '+site+' 店记录并重新选址',true)
+  },
+  previewScenario(site,wait,rent){
+    const {data,draft,busy,probe}=get()
+    if(!data||busy||![...data.network.candidates,...data.network.stores].some(p=>p.id===site))return
+    const check=probe?.site===site?probe:data.result.inspections.find(item=>item.site===site)
+    set({...clearSelection,probe:check,focusSite:site,view:'desk',topic:'overview',focus:undefined})
+    get().change(scenarioSettings(draft??data.settings,site,wait,rent),undefined,true)
+  },
+  applyReview(){
+    const {data,modal,active,routeId,evidence,pending,busy}=get()
+    if(!data||data.network.source!=='live'||modal!=='route'||busy||pending||!active)return
+    const row=data.result.routes.find(x=>x.id===routeId)
+    const {exits,offices,stores,candidates}=data.network
+    const start=exits.find(p=>p.id===row?.exit),end=offices.find(p=>p.id===row?.office)
+    const point=[...candidates,...stores].find(p=>p.id===active)
+    const direct=evidence?.direct?.seconds,legs=evidence?.legs
+    if(!row||!start||!point||!end||!direct||direct>900||legs?.length!==2||
+        ![direct,...legs.map(x=>x.seconds)].every(t=>Number.isFinite(t)&&t>0&&t<=86400)||
+        legs[0].seconds+legs[1].seconds<direct-1){
+      get().toast('复核数据不完整、用时矛盾或直达已超过 15 分钟。请核查入口并重新取样。','warning')
+      return
+    }
+    const review:RouteReview={exit:start.id,site:point.id,office:end.id,first:legs[0].seconds,
+      second:legs[1].seconds,direct,coords:pointSignature([start,point,end])}
+    const reviews=(data.settings.reviews??[]).filter(r=>r.exit!==start.id||r.site!==active||r.office!==end.id)
+    set({...clearSelection,probe:data.result.inspections.find(x=>x.routeId===routeId&&x.site===active),
+      focusSite:active,topic:'overview',focus:undefined,panel:compactLayout.matches?'result':'map'})
+    get().change({reviews:[...reviews,review]},'已采用高德详细规划，原测距基线保留',true)
+  },
+  undo(){
+    const {history,busy,pending}=get()
+    const prior=history.at(-1)
+    if(!prior||busy||pending)return
+    begin()
+    set({...clearSelection,data:prior,history:history.slice(0,-1),draft:undefined,topic:'overview',focus:undefined,tip:''})
+    get().toast('已撤销上一步，恢复 '+label(currentPlan(prior)),'success')
+  },
+  change(patch,successMessage,scenario=false){
     const {data,draft,busy,defaults,taskSource}=get()
     if(!data||busy)return
     const settings={...(draft??data.settings),...patch}
+    if(patch.rents&&!scenario&&patch!==defaults){
+      settings.observedSites=(settings.observedSites??[]).filter(id=>settings.rents[id]===data.settings.rents[id])
+    }
     const signal=begin()
-    const source=patch===defaults?'reset':successMessage?'edit':'slider'
+    const source=patch===defaults?'reset':scenario?'scenario':successMessage?'edit':'slider'
     // Rapid slider events share a single visible loading interval. The 62 ms
     // input debounce is already part of that interval.
     if(!draft||source!=='slider'||taskSource!=='slider')simulationStart=performance.now()
-    const reveal=presentation(source==='reset'?600:400,signal,simulationStart)
+    const reveal=presentation(scenario?0:source==='reset'?600:400,signal,simulationStart)
     set({draft:settings,...activity('simulate',source),tip:''})
     timer=window.setTimeout(async()=>{
       try{
         const result=await api<Data['result']>('simulate',{network:data.network,settings},signal)
         await reveal()
         if(signal.aborted)return
-        set({data:{...data,settings,result},draft:undefined,...activity()})
-        if(successMessage)get().toast(successMessage,'success')
+        const next={...data,settings,result}
+        set({data:next,history:remember(get().history,data,settings),draft:undefined,...activity(),
+          ...(source==='reset'?{probe:undefined,focusSite:undefined}:{})})
+        if(successMessage){
+          const delta=scenarioSummary(currentPlan(data),currentPlan(next))
+          get().toast(successMessage+(scenario?'。'+label(currentPlan(next))+'，'+delta.rent:''),'success')
+        }
       }catch(e){
         if(signal.aborted)return
         set({draft:undefined,...activity()})
         get().toast('复算失败，已恢复上次参数。'+err(e),'error')
       }
-    },62)
+    },scenario?24:62)
   },
   async ask(q){
     const {data,busy,pending,messages}=get()
     q=q.trim()
     if(!q||!data||busy||pending)return false
+    if(/^(?:请)?(?:撤销|回到上一步|退回上一步|撤回)(?:上一步|上次修改|刚才的修改)?[。！!？?]?$/.test(q)){
+      const prior=get().history.at(-1)
+      if(prior)get().undo()
+      set({messages:[...messages,{q,a:prior?'已恢复到 '+label(currentPlan(prior))+'，新增覆盖 '+currentPlan(prior).gain+' 条。':'当前已经是最初的方案。'}]})
+      return true
+    }
     const profile=q.match(/(?:切换|改成|换成|改为|换到|想开|切到)(?:到|为)?\s*(咖啡|茶饮|奶茶|便利店)/)
     if(profile){
       const id:Industry=profile[1]==='便利店'?'convenience':profile[1]==='咖啡'?'coffee':'tea'
@@ -439,11 +540,14 @@ export const useApp=create<State>((set,get)=>({
     const reveal=presentation(900,signal)
     set({...activity('chat'),tip:'',messages:[...messages,{q,a:''}]})
     try{
-      const resp=await api<{text:string,result:Data['result'],settings:Settings,search?:State['place']}>(
-        'chat',{network:data.network,settings:data.settings,text:q},signal)
+      const resp=await api<{text:string,result:Data['result'],settings:Settings,search?:State['place'],focusSite?:string|null}>(
+        'chat',{network:data.network,settings:data.settings,text:q,focusSite:get().focusSite},signal)
       await reveal()
       if(signal.aborted)return false
-      set({data:{...data,settings:resp.settings,result:resp.result},...activity(),
+      const key=resp.focusSite??undefined
+      set({data:{...data,settings:resp.settings,result:resp.result},...activity(),focusSite:key,
+        history:remember(get().history,data,resp.settings),
+        probe:key?(get().probe?.site===key?get().probe:data.result.inspections.find(x=>x.site===key)):undefined,
         messages:[...messages,{q,a:resp.text}],
         ...mapIntent(q,data),...(resp.search?{...clearSelection,place:resp.search,modal:'city' as const}:{})})
       if(!resp.search&&!chatVisible(get()))get().toast('助手已回复，可在选址助手中查看','success')

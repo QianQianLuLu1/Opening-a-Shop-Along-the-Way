@@ -16,7 +16,7 @@ export type AMapSession={map:any,A:any,frame:MapWindow,three:boolean,buildings?:
 export interface MapViewport {
   project:(point:Coordinate)=>{x:number,y:number}
   unproject:(x:number,y:number)=>Coordinate
-  fit:(points:Coordinate[],immediate:boolean)=>void
+  fit:(points:Coordinate[],immediate:boolean,padding?:number[],maxZoom?:number)=>void
 }
 
 // AMap uses instanceof Array for some inputs. An array from the workbench
@@ -26,9 +26,9 @@ function viewport(map:any,A:any,arrays:ArrayConstructor):MapViewport{
   return {
     project:point=>map.lngLatToContainer(position(point)),
     unproject:(x,y)=>map.containerToLngLat(new A.Pixel(x,y)),
-    fit(points,immediate){
+    fit(points,immediate,padding=[128,52,90,52],maxZoom=16){
       const markers=arrays.from(points,p=>new A.Marker({position:position(p)}))
-      if(markers.length)map.setFitView(markers,immediate,arrays.of(128,52,90,52),16)
+      if(markers.length)map.setFitView(markers,immediate,arrays.from(padding),maxZoom)
     }
   }
 }

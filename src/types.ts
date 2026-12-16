@@ -27,7 +27,8 @@ export type Gap = {
  options:{id:string,covered:string[],weight:number,rent:number,extraBudget:number,extraSlots:number}[]
 }
 export type Finance={id:string,rent:number,threshold:number|null,breakEven:number|null,maxRent:number,conservative:number,base:number,optimistic:number}
-export type Result={best:Plan,balanced:Plan,context:Context,gap:Gap,inspections:Inspection[],second:Plan|null,baseline:Plan,singles:Plan[],plans:Plan[],total:number,existing:number,checked:number,uncertain:number,routes:Route[],finance:Finance[],stability:{label:string,ids:string[],gain:number,weight:number}[],methods:{label:string,ids:string[],gain:number,rent:number}[],warnings:string[]}
+export type Result={best:Plan,balanced:Plan,context:Context,gap:Gap,inspections:Inspection[],second:Plan|null,baseline:Plan,singles:Plan[],plans:Plan[],total:number,existing:number,checked:number,uncertain:number,routes:Route[],finance:Finance[],stability:{label:string,ids:string[],gain:number,weight:number}[],methods:{label:string,ids:string[],gain:number,rent:number}[],warnings:string[],
+  alternatives?:{runnerUp:Plan|null,bySite:Record<string,string[]>}}
 export type Data={network:Network,settings:Settings,result:Result}
 export type Config={web:boolean,live:boolean,jsKey:string,llm:boolean,model:string,
   amap?:{source:'env'|'session'|'none',missing:string[],options:OnlineOptions,revision:string}}

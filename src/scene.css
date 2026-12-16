@@ -20,6 +20,23 @@
 .mapview .pin.amenities{background:#1e71bb;color:white;border:2px solid white;width:24px;height:24px;border-radius:8px}
 .mapview .pin.competitors{background:#d75b28;width:25px;height:25px}
 .mapview .pin.observed{background:#8653bf}
+.mapview[data-review] .pin.waypoint{opacity:1;pointer-events:none}
+.mapview[data-review] .pin.waypoint:not(.candidates) small{display:none}
+.mapview[data-review] .route-key{top:var(--edge);bottom:auto;max-width:calc(100% - var(--edge)*2)}
+.mapview[data-review] .route-key i{flex:none}
+.mapview[data-review] .route-key .focus-line{border-color:#de6518}
+.route-key span,.indoor-card b{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.route-key button{margin-left:5px;font-weight:600;white-space:nowrap;color:#08664f;min-height:24px}
+.mapview .indoor-card{
+  position:absolute;top:var(--edge);left:var(--edge);max-width:min(340px,calc(100% - var(--edge)*2));
+  display:flex;align-items:center;gap:9px;z-index:9;padding:10px 12px;color:#075f50;
+}
+.indoor-card div{min-width:0}
+.indoor-card b{font-size:14px}
+.indoor-card small{display:block;margin-top:4px;font-size:12px;color:#536c63}
+.indoor-card button{width:31px;height:31px;border-radius:9px;background:#f0f5f2;flex:none}
+.online-detail .indoor-launch{display:flex;align-items:center;gap:6px;min-height:34px;font-weight:550}
+.online-detail .indoor-unavailable{display:block;font-size:12px;margin-top:5px}
 .mapview .pin.radius-center b{outline:3px solid #00876450;outline-offset:4px}
 .mapview .pin.focused{z-index:6;outline:4px solid #27516529;outline-offset:4px}
 .mapview .pin.focused .focus-name{position:absolute;bottom:31px;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#153629;background:white;box-shadow:var(--float);font-weight:600;font-size:12px;border-radius:8px;padding:6px 9px}
@@ -99,6 +116,9 @@
 }
 
 @media(max-height:735px){
+ @container middle (max-width:352px){
+  .mapview[data-basemap=demo] .legend{bottom:21px;padding:5px 7px}
+ }
  @container middle (max-width:460px){
   .topic-bar button{min-height:30px;font-size:12px}
   .topic-bar svg{display:none}

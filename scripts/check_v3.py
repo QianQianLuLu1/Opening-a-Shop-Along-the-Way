@@ -44,6 +44,7 @@ def verify(browser, url):
     press("合成立体街区")
     expect(page.locator(".relief-toggle")).to_have_attribute("aria-pressed","false")
     press("合成立体街区")
+    click(".quick-compare summary")
     click(".quick-evidence button")
     expect(page.locator(".legend-buttons")).to_contain_text("仅当前 6")
     expect(page.locator(".legend-buttons")).to_contain_text("仅对照 2")
@@ -56,7 +57,7 @@ def verify(browser, url):
     click(".legend-buttons button:nth-child(2)")
     expect(page.locator(".scene-list>button")).to_have_count(3)
     click(".scene-list>button")
-    expect(page.locator("dialog .route-summary")).to_contain_text("蓝线为合成路径")
+    expect(page.locator(".route-workbench .route-summary")).to_contain_text("蓝线为合成路径")
     close()
     click("nav button:nth-child(2)")
     expect(page.locator(".in-chart .in-best")).to_contain_text("B + H")
@@ -76,7 +77,7 @@ def verify(browser, url):
     click(".site-impact summary")
     assert page.locator(".site-impact .context-row").count()>0
     click(".site-impact .context-row")
-    expect(page.locator("dialog .route-summary")).to_be_visible()
+    expect(page.locator(".route-workbench .route-summary")).to_be_visible()
     close()
     click('.site-card[data-site-id="B"]')
     page.locator("dialog input").first.fill("99000")
@@ -84,7 +85,7 @@ def verify(browser, url):
     expect(page.locator(".mapview")).to_have_attribute("data-topic","amenities")
     expect(page.locator(".pin.amenities")).to_have_count(3)
     pins("BH")
-    expect(page.locator(".site-card.selected").first).to_contain_text("2.8 万")
+    expect(page.locator(".site-card.selected").first).to_contain_text("28,000 元")
     press("看全部")
     expect(page.locator(".pin.amenities")).to_have_count(6)
     topic("竞品分布","rivals")
@@ -302,7 +303,7 @@ if __name__=="__main__":
     parser.add_argument("--standalone",action="store_true")
     args=parser.parse_args()
     if args.standalone:
-        args.url=(Path(__file__).resolve().parents[1]/'deliverables/顺路开店-V3-浏览器演示.html').as_uri()
+        args.url=(Path(__file__).resolve().parents[1]/'deliverables/V4/顺路开店-V4-浏览器演示.html').as_uri()
     with sync_playwright() as pw:
         browser=pw.chromium.launch(channel="msedge",headless=True)
         verify(browser,args.url)

@@ -11,13 +11,16 @@ import {AnimatedNumber as NumberTween, Notice, PlanChange, useNavigationMotion} 
 import {FeedbackProvider,Spinner,StateSwap,TaskProgress,useActivity} from './Feedback'
 import {WorkspaceFailure,AnalysisView,WorkspaceSkeleton,ResultsSkeleton} from './LoadingViews'
 import {presentation} from './timing'
+import {DecisionTour,FieldDialog,HistorySummary,MobilePivot,PivotCard,SessionTools} from './Pivot'
+import {yuan} from './scenarios'
 import './style.css'
 import './motion.css'
 import './scene.css'
 import './explorer.css'
+import './pivot.css'
 const tabs=[['desk','选址工作台',Map],['lab','验证实验室',FlaskConical],['report','决策报告',FileText]] as const
 function Top(){
- const {data,view,goto,show,opening,onlineError,taskSource}=useApp()
+ const {data,view,goto,show,opening,onlineError,taskSource,tour}=useApp()
  const nav=useRef<HTMLElement>(null)
  useLayoutEffect(()=>{
   const bar=nav.current!
@@ -37,7 +40,7 @@ function Top(){
   <a className="skip" href="#main-panel">跳至内容</a>
   <h1><button className="brand" onClick={()=>goto('desk')}><img src="/mark.svg" alt=""/>顺路开店</button></h1>
   <nav ref={nav} aria-label="主导航">{tabs.map(([id,name,Icon])=><button key={id} disabled={!!opening||taskSource==='city'} aria-current={view===id?'page':undefined} className={view===id?'current':''} onClick={()=>goto(id)}><Icon size={17}/>{name}</button>)}</nav>
-  <div className="right"><IndustrySwitch/><button title="切换演示模式与配置高德地图" aria-haspopup="dialog" className={'sample '+(data!.network.source==='live'?'connected':'')+(onlineError?' has-warning':'')} onClick={()=>show('city')}><i/>{data!.network.source==='demo'?'合成演示':'在线演示'}<ChevronDown size={13}/></button>
+  <div className="right"><SessionTools/>{!tour&&<IndustrySwitch/>}<button title="切换演示模式与配置高德地图" disabled={!!tour} aria-haspopup="dialog" className={'sample '+(data!.network.source==='live'?'connected':'')+(onlineError?' has-warning':'')} onClick={()=>show('city')}><i/>{data!.network.source==='demo'?'合成演示':'在线演示'}<ChevronDown size={13}/></button>
   <button className="help" aria-label="使用帮助" onClick={()=>show('help')}><CircleHelp size={20}/></button>
   <button className="head-user" aria-label="经营参数" onClick={()=>show('cost')}><Coffee size={18}/></button></div>
  </header>
@@ -90,7 +93,7 @@ function Chat(){
    void ask(question)
    if(clear)setQ('')
  }
- const follow=['两套方案怎么选？',b.ids.length>1?'比较 '+b.ids.slice(0,2).join(' 和 ')+' 的竞品':'周边有什么配套？','哪里有覆盖缺口？','把绕行上限改为 2 分钟']
+ const follow=['先复核哪一条？','两套方案怎么选？',b.ids.length>1?'比较 '+b.ids.slice(0,2).join(' 和 ')+' 的竞品':'周边有什么配套？','哪里有覆盖缺口？','把绕行上限改为 2 分钟']
  return <aside className="chat side">
   <div className="side-title"><Badge/><h2>选址助手</h2><button title="恢复杭州示例" aria-label="恢复杭州示例" disabled={task==='restore'} aria-busy={task==='restore'} onClick={init}>
     {task==='restore'?<Spinner/>:<RotateCcw size={16}/>}
@@ -101,15 +104,16 @@ function Chat(){
     followEnd.current=box.scrollHeight-box.scrollTop-box.clientHeight<100
     if(followEnd.current)setUnread(false)
   }}>
-    <div className="user-bubble">想在{n.city}{n.area}新开 {s.count} 家{profiles[n.industry].store}，月租总预算 {money(s.budget)}元，尽量别和老店抢客。</div>
-    <div className="answer">
-      <div className="assistant-name"><Sparkles size={16} fill="currentColor"/>顺路助手</div>
-      <button className="done" onClick={()=>show('trace')}><CheckCheck size={16}/> 已完成 <NumberTween value={r.checked}/> 组方案测算 <ChevronRight size={14}/></button>
-      {b.ids.length>0?<><p>建议优先考察 <strong className="combo-change" key={label(b)}>{label(b)}</strong> 组合。{b.ids.map(id=>n.candidates.find(p=>p.id===id)?.name).join('和')}可以新增覆盖 <strong><NumberTween value={b.gain}/> 条</strong>顺路样本。</p>
-      <p>{diff>0?<>相比直接选单店排名前 {r.baseline.ids.length} 的点位，这个组合多覆盖了 <strong><NumberTween value={diff}/> 条</strong>路线，</>:'扣除与老店重合的路线后，'}新增路线平均多走 <strong><NumberTween value={Math.round(b.detour)}/> 秒</strong>。</p>
-      <QuickEvidence data={data!}/>
-      <button className="link" onClick={()=>goto('lab')}>查看计算依据 <ArrowRight size={14}/></button></>:<p>建议暂缓开店。请核查预算、可用入口和当前候选点，确认是否还有未覆盖的需求。</p>}
+    <div className="answer opening-answer">
+      <div className="brief-line">{n.area} · {profiles[n.industry].name} · 最多 {s.count} 家</div>
+      {b.ids.length>0?<><p>建议先看 <strong className="combo-change" key={label(b)}>{label(b)}</strong>。扣除旧店覆盖后，能新增 <strong><NumberTween value={b.gain}/> 条</strong>路线{diff>0?'，比按单店排名多 '+diff+' 条':''}。</p></>:
+        <p>{r.uncertain?'证据还不足以确认新增覆盖，优先核查缺失路段。':'预算和当前条件下建议暂缓开店。可核查租金和可用点位。'}</p>}
+      <button className="done" onClick={()=>show('trace')}><CheckCheck size={16}/> 已比较 <NumberTween value={r.checked}/> 组方案 <ChevronRight size={14}/></button>
     </div>
+    <PivotCard/>
+    <details className="quick-compare"><summary>比较单店排名与组合选址<ChevronDown size={14}/></summary>
+      <QuickEvidence data={data!}/><button className="link" onClick={()=>goto('lab')}>查看计算依据 <ArrowRight size={14}/></button>
+    </details>
     <div aria-live="polite" aria-relevant="additions text">
     {messages.map(({q,a,error},i)=><React.Fragment key={i}>
       <div className="user-bubble chat-in">{q}</div>
@@ -131,7 +135,7 @@ function Chat(){
    <div><button title="导入门店 CSV" onClick={()=>show('import')}><FolderUp size={16}/> 导入门店</button><button aria-label="发送" className="send" disabled={blocked} aria-busy={task==='chat'} onClick={()=>send(q,true)}>
      <StateSwap stateKey={task==='chat'?'sending':'ready'}>{task==='chat'?<Spinner size={17}/>:<ArrowUp size={19}/>}</StateSwap>
    </button></div>
-  </div>{empty?<small id="question-error" role="alert">请输入选址问题或选择一条追问</small>:<small>{config?.llm?config.model:'本地规则模式'} · 分析结果仅供选址参考</small>}</div>
+  </div>{empty?<small id="question-error" role="alert">请输入选址问题或选择一条追问</small>:<small>{config?.llm?config.model:'本地分析'} · 路线样本不代表真实客流</small>}</div>
  </aside>
 }
 function Results(){
@@ -169,7 +173,8 @@ function ResultBody({list}:{list:boolean}){
  const pct=(num:number)=>num/Math.max(1,r.total)*100+'%'
  return <>
    {!list&&<>
-    <StrategySwitch/>
+     <HistorySummary/>
+     <StrategySwitch/>
     <div className="stats"><div><span>新增覆盖</span><b>+<NumberTween value={b.gain}/></b>条</div><div><span>月租合计</span><b><NumberTween value={b.rent} format={v=>String(+(v/10000).toFixed(2))}/></b>万元</div></div>
     <div className="coverage"><div>顺路样本覆盖率<b><NumberTween value={Math.round((r.existing+b.gain)/Math.max(r.total,1)*100)}/>%</b></div>
     <div className="bar"><i style={{width:pct(r.existing)}}/><i style={{width:pct(b.gain)}}/></div>
@@ -186,7 +191,8 @@ function ResultBody({list}:{list:boolean}){
        onPointerEnter={e=>{if(e.pointerType==='mouse')ui({hovered:id})}} onPointerLeave={unfocus}
        onFocus={()=>ui({hovered:id})} onBlur={unfocus} onClick={()=>{unfocus();show('site',id)}}>
       <div><i>{id}</i><b>{point.name}</b><ChevronRight size={16}/></div>
-      <div className="site-data"><span>月租 <b><NumberTween value={f?.rent??s.rents[id]??point.rent} format={v=>money(Math.round(v))}/></b></span><span>{s.exclude.includes(id)?'已排除':<>单店新增 <b><NumberTween value={single?.gain??count}/> 条</b></>}</span></div>
+      <div className="site-data"><span>月租 <b><NumberTween value={f?.rent??s.rents[id]??point.rent} format={v=>yuan(v)+' 元'}/></b></span><span>{s.exclude.includes(id)?'已排除':<>单店新增 <b><NumberTween value={single?.gain??count}/> 条</b></>}</span></div>
+      {(s.waitSeconds?.[id]!=null||s.observedSites?.includes(id))&&<div className="site-observation"><span>{s.observedSites?.includes(id)?n.source==='demo'?'实勘演练':'现场录入':'试算条件'}</span><b>等待 {s.waitSeconds?.[id]??0} 秒</b></div>}
       <div className="site-eval"><span>500 米同业 {ctx.rivals??"待核"}{ctx.rivals!=null?" 家":""}</span><span>配套 {ctx.amenities==null?"待核":Math.round(ctx.amenities*100)+"%"}</span></div>
       {!list&&<div className="little-rule"><span>每日保本</span><b>{f?.breakEven!=null?<><NumberTween value={f.breakEven}/> 单</>:'无法保本'}</b></div>}
      </button>
@@ -210,6 +216,7 @@ function Controls(){
 }
 function WorkspacePanels({returning}:{returning:boolean}){
  const mapEpoch=useApp(state=>state.mapEpoch)
+ const tour=useApp(state=>state.tour)
  const [loading,setLoading]=useState(()=>returning&&!isReduced())
  useActivity(loading)
  useLayoutEffect(()=>{
@@ -221,10 +228,10 @@ function WorkspacePanels({returning}:{returning:boolean}){
    return ()=>controller.abort()
  },[loading])
  if(loading)return <WorkspaceSkeleton/>
- return <><Chat/><div className="middle"><MapView key={mapEpoch}/><Controls/></div><Results/></>
+ return <>{tour?<DecisionTour/>:<Chat/>}<div className="middle"><MapView key={mapEpoch}/><MobilePivot/><Controls/></div><Results/></>
 }
 function App(){
- const {view,panel,data,init,failure,traceRoute,goto,show,modal,task,tipKind}=useApp()
+ const {view,panel,data,init,failure,traceRoute,goto,show,modal,task,tipKind,reviewSite,tour}=useApp()
  function selectPanel(next:typeof panel){
    if(next!==panel)ui({panel:next,...(tipKind==='success'?{tip:''}:{})})
  }
@@ -238,12 +245,13 @@ function App(){
  <Top/>
  {/* Keep the verified live iframe while comparing routes or reading the report.
      Remounting it repeats authorization and can interrupt an in-flight route. */}
- {(desk||data.network.source==='live')&&<main hidden={!desk} id={desk?'main-panel':undefined} tabIndex={-1} className={'workspace tab-'+panel}>
+ {(desk||data.network.source==='live')&&<main hidden={!desk} id={desk?'main-panel':undefined} tabIndex={-1} className={'workspace tab-'+panel+(tour?' in-tour':'')}>
   <WorkspacePanels returning={returning}/>
   <div className="mobile-nav" role="group" aria-label="工作台面板">{([['chat',MessageCircle,'助手'],['map',Map,'地图'],['result',ChartNoAxesCombined,'方案']] as const).map(([p,I,l])=><button key={p} aria-pressed={p===panel} data-nav={p} className={p===panel?'selected':''} onClick={()=>selectPanel(p)}><I size={18}/>{l}</button>)}</div>
  </main>}
  {!desk&&<main id="main-panel" tabIndex={-1} className="insight-body"><AnalysisView key={view} page={view} data={data} onBack={()=>goto('desk')} onSite={id=>{goto('desk');show('site',id)}} onRoute={traceRoute}/></main>}
  <Modals/>
+ {reviewSite&&<FieldDialog key={reviewSite} id={reviewSite}/>}
  <Notice/>
  <TaskProgress/>
  </>

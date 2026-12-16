@@ -65,7 +65,7 @@ def verify(browser,url):
     click('nav button:nth-child(2)')
     wait_ready()
     click('button[aria-label="M3-O8 经 C 的绕行证据"]')
-    expect(p.locator('dialog[open] .route-summary')).to_contain_text('165 秒')
+    expect(p.locator('.route-workbench[open] .route-summary')).to_contain_text('165 秒')
     close()
     click('.site-card.selected')
     p.locator('dialog input').fill("89000")
@@ -146,7 +146,7 @@ if __name__=="__main__":
     with sync_playwright() as pw:
         b=pw.chromium.launch(channel="msedge",headless=True)
         if opts.standalone:
-            verify(b,(Path(__file__).resolve().parents[1]/'deliverables/顺路开店-V3-浏览器演示.html').as_uri())
+            verify(b,(Path(__file__).resolve().parents[1]/'deliverables/V4/顺路开店-V4-浏览器演示.html').as_uri())
         else:
             verify(b,opts.url)
         b.close()

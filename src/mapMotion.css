@@ -89,8 +89,14 @@
 }
 .mapview .pin.candidates.best .pin-caption {
   opacity:1;visibility:visible;transform:none;
+  translate:var(--label-shift,0px) 0;
   transition:opacity 180ms ease 70ms,transform var(--slow) var(--spring) 45ms;
 }
+.mapview .pin.candidates.best .pin-caption:after{left:calc(50% - 5px - var(--label-shift,0px))}
+.mapview .pin.candidates.best.caption-below .pin-caption{top:47px;bottom:auto}
+.mapview .pin.best.caption-below .pin-caption:after{top:auto;bottom:99%;border-bottom-color:#036950;border-top-color:transparent}
+.mapview .pin.candidates.no-caption .pin-caption,
+.mapview[data-review] .pin.candidates .pin-caption{opacity:0;visibility:hidden}
 .mapview .pin:is(.linked,.boxed-in,.waypoint,:focus-visible) {
   outline:3px solid #027f6250;outline-offset:3px;z-index:6;
 }
@@ -202,6 +208,7 @@
   .mapview .pin.candidates b {font-size:13px}
   .mapview .pin.candidates.best {--emphasis:1.28}
   .mapview .pin.candidates .pin-caption {bottom:36px;font-size:11px;padding:0 7px;line-height:24px}
+  .mapview .pin.candidates.best.caption-below .pin-caption{top:36px}
   .mapview .map-hint {top:60px;font-size:12px}
   .mapview .layer-menu {top:57px;max-height:calc(100% - 62px)}
   .mapview .layer-menu button {min-height:40px}

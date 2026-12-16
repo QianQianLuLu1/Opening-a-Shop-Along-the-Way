@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronDown, ChevronRight,
-  Download, ExternalLink, FlaskConical, Footprints, MapPinned, Printer, Search, ShieldCheck } from 'lucide-react'
+  Download, FlaskConical, Printer, Search, ShieldCheck } from 'lucide-react'
 import type { Data, Point, Route } from './types'
 import {ComparisonTable} from './Decision'
 import { currentPlan, profiles, duration, label, gapSummary } from './types'
-import { api, onlineApi, useApp } from './store'
+import { api, useApp } from './store'
+import {FieldLinks} from './RouteWorkbench'
+import {inspectionText} from './agent'
 import { useReducedMotion } from './motion'
 import { AnimatedNumber } from './MotionUI'
 import { BusyLabel, Spinner, StateSwap, useActivity } from './Feedback'
@@ -240,7 +242,7 @@ function Lab({data,onRoute}:Props) {
     <section className="in-split">
       <article className="in-card">
         <EvidenceChart methods={methods} active={selection.active} choose={i=>selectFilter(0,i,'')}/>
-        <p className="in-note">点选前四行切换对照组，绿色行是当前推荐。直线法取出口周围 300 米，步行法取出口步行 4 分钟。各方法选点后，统一按额外绕行 ≤ {s.limit} 秒复核。</p>
+        <p className="in-note">点选前四行切换对照组，绿色行是当前推荐。直线法取出口周围 300 米，步行法取出口步行 4 分钟。各方法选点后，统一按步行绕行与店内等待之和 ≤ {s.limit} 秒复核。</p>
       </article>
       <article className="in-card in-contrast" aria-busy={comparing}>
         <div className="in-title"><h2 key={cmp.label}>比{cmp.label}多覆盖多少？</h2><FlaskConical size={19}/></div>
@@ -290,7 +292,7 @@ function Lab({data,onRoute}:Props) {
       </div>
       {visible.length>6&&<button className="in-more" disabled={updating} aria-controls="in-samples" aria-expanded={samples.expanded} onClick={samples.toggle}>
         <StateSwap stateKey={String(samples.expanded)}>{samples.expanded?'收起样本':'查看全部 '+visible.length+' 条'}</StateSwap><ChevronDown size={15}/></button>}
-      <p className="in-note">只纳入直达不超过 15 分钟的起点与目的地组合。点击绕行时间查看对应路线。两种方案均取各自最省时的已知门店，已有店覆盖的路线不再计入新增。</p>
+      <p className="in-note">只纳入直达不超过 15 分钟的起点与目的地组合。时间含排队，点击查看对应路线。两种方案均取各自最省时的已知门店，已有店覆盖的路线不再计入新增。</p>
     </section>
     <section className="in-card">
       <div className="in-title"><h2>覆盖优先方案的敏感性</h2><span className="in-muted">{switches.length} / {r.stability.length} 种情景发生变化</span></div>
@@ -357,11 +359,11 @@ const checks = [
   '用真实报价和订单区间复算，记录改变首选的条件。'
 ]
 
-// Export and trip actions must always refer to the committed report on screen.
+// Export actions must always refer to the committed report on screen.
 // The offline edition can settle after cancellation, so guard the side effects too.
 function useReportAction(data:Data) {
   const blocked = useApp(state=>state.pending || state.busy || state.view!=='report')
-  const [status, setStatus] = useState<'idle'|'print'|'download'|'trip'|'error'>('idle')
+  const [status, setStatus] = useState<'idle'|'print'|'download'|'error'>('idle')
   const busy = status!=='idle' && status!=='error'
   useActivity(busy)
   const request = useRef<AbortController>()
@@ -369,7 +371,7 @@ function useReportAction(data:Data) {
     setStatus('idle')
     return ()=>{request.current?.abort();request.current=undefined}
   },[data,blocked])
-  async function start<T>(mode:'print'|'download'|'trip', fetchData:(signal:AbortSignal)=>Promise<T>, apply:(response:T)=>void) {
+  async function start<T>(mode:'print'|'download', fetchData:(signal:AbortSignal)=>Promise<T>, apply:(response:T)=>void) {
     const current = ()=>{
       const state = useApp.getState()
       return state.data===data && !state.pending && !state.busy && state.view==='report'
@@ -389,7 +391,7 @@ function useReportAction(data:Data) {
     } catch (error) {
       if(!controller.signal.aborted && current()) {
         setStatus('error')
-        if(mode==='trip'&&error instanceof Error&&error.message)useApp.getState().toast(error.message,'error')
+        useApp.getState().toast('未能生成报告，请稍后重试。','error')
       }
     } finally {
       if(request.current===controller) request.current=undefined
@@ -401,28 +403,13 @@ function useReportAction(data:Data) {
 function Report({data,onSite}: Props) {
   const {network:n,settings:s,result:r}=data
   const [done,setDone]=useState<number[]>([])
-  const [trip,setTrip]=useState('')
-  const {start,status,disabled,blocked}=useReportAction(data)
+  const blocked=useApp(s=>s.pending||s.busy)
+  const openReview=useApp(s=>s.openReview)
   const best=currentPlan(data)
   const chosen = n.candidates.filter(p=>best.ids.includes(p.id))
   const compare = best===r.best||label(best)===label(r.best)?r.second:r.best
   const premium = compare ? best.rent-compare.rent : 0
   const margin = s.price-s.variable
-  const go = () => {
-    if(n.source!=='live'||!chosen.length)return
-    start('trip',async signal=>{
-      const {url}=await onlineApi<{url:string}>('trip',{points:chosen},signal)
-      const u=new URL(url)
-      const host=u.host.toLowerCase()
-      const appLink=u.protocol==='amapuri:'&&(host==='workmap'||(host==='workinamap'&&u.searchParams.get('polymericId')))
-      const webLink=u.protocol==='https:'&&/(^|\.)amap\.com$/i.test(u.hostname)
-      if (u.username||u.password||(!appLink&&!webLink))throw Error('高德未返回有效的专属地图链接，请使用逐点导航。')
-      return url
-    },url=>{
-      setTrip(url)
-      useApp.getState().toast('高德实勘地图已生成','success')
-    })
-  }
   return <div className="in-doc">
     <article className="in-card in-paper">
       <h2>01　优先考察位置 · {s.strategy==='balanced'?'综合权衡':'覆盖优先'}</h2>
@@ -430,7 +417,7 @@ function Report({data,onSite}: Props) {
       {best.ids.length?<p>选中位置合计月租 {fmt(best.rent)} 元，预算剩余 {fmt(s.budget-best.rent)} 元。已有门店覆盖 {r.existing} 条，扣除重叠后新增 {best.gain} 条，合计覆盖 {r.existing+best.gain} / {r.total} 条顺路样本。</p>:
         <p>在当前预算、位置与绕行条件下，没有能够确认新增覆盖的开店组合。请优先检查路线完整性，再调整预算和候选位置。</p>}
       {best.ids.length>0&&<div className="in-facts">
-        <div>新增样本平均绕行<b><AnimatedNumber value={best.detour} format={elapsed}/></b></div>
+        <div>新增样本平均额外耗时<b><AnimatedNumber value={best.detour} format={elapsed}/></b></div>
         <div>与已有店重叠<b><AnimatedNumber value={best.overlap}/> 条</b></div>
         <div>新店彼此重叠<b><AnimatedNumber value={best.duplicate}/> 条</b></div>
       </div>}
@@ -457,6 +444,21 @@ function Report({data,onSite}: Props) {
       {r.finance.filter(f=>best.ids.includes(f.id)).map(f=><p key={f.id}>
         <b>{f.id} 点</b>　{f.maxRent<0?'按当前订单假设，免租仍有亏损。':'按当前订单假设，保本月租上限 '+fmt(f.maxRent)+' 元。'}
         {f.threshold!==null?'其他条件不变时，进入覆盖优先组合的月租最高为 '+fmt(f.threshold)+' 元。':''}</p>)}
+      <section className="audit-notes">
+        <h3>关键路线与实勘记录</h3>
+        {r.inspections[0]&&<p>{inspectionText(data,r.inspections[0])}</p>}
+        {!!s.reviews?.length&&<p>本轮已采用 {r.routes.reduce((sum,row)=>sum+row.reviewed.length,0)} 条详细路线复核。原始测距未改动。</p>}
+        {[...n.candidates,...n.stores].filter(p=>s.waitSeconds?.[p.id]!=null||s.rents[p.id]!=null||s.fieldNotes?.[p.id]||s.observedSites?.includes(p.id)).map(p=>{
+          const offer=r.finance.find(f=>f.id===p.id)
+          return <p key={p.id}><b>{p.id} 店 · {s.observedSites?.includes(p.id)?n.source==='demo'?'实勘演练':'现场录入':'试算'}</b>
+            {'　等待 '+(s.waitSeconds?.[p.id]??0)+' 秒'}
+            {n.candidates.includes(p)&&'，月租 '+fmt(s.rents[p.id]??p.rent)+' 元'}
+            {s.exclude.includes(p.id)&&'，已排除'}
+            {offer?.threshold!=null&&'，覆盖优先整元月租上限 '+fmt(offer.threshold)+' 元'}
+            {s.fieldNotes?.[p.id]&&<small>备注　{s.fieldNotes[p.id]}</small>}</p>
+        })}
+        <small>等待时间计入经店额外耗时。报价、租赁状态、时段与入口条件请以现场核验为准。</small>
+      </section>
       <p><b>覆盖优先方案压力测试</b></p>
       {r.stability.filter(x=>names(x.ids)!==label(r.best)).slice(0,3).map(x=><p key={x.label}>{x.label}后，调整为 <b>{names(x.ids)}</b>，新增 {x.gain} 条。</p>)}
       {!r.stability.some(x=>names(x.ids)!==label(r.best)) && <p>已测试的单项条件变化均未改变覆盖优先组合。</p>}
@@ -476,17 +478,8 @@ function Report({data,onSite}: Props) {
           onClick={()=>setDone(items=>items.includes(i)?items.filter(v=>v!==i):[...items,i])}>
           <span aria-hidden="true"><Check size={13} strokeWidth={3}/></span>{text}</button>)}
         <p className="in-note">勾选进度仅保留在当前页面。</p>
-        {n.source==='live'&&chosen.length>0 && <div className="in-trip">
-          {trip?
-          <a href={trip} target="_blank" rel="noreferrer">打开高德实勘地图 <ExternalLink size={15}/></a>:
-          <button className="in-btn in-solid" disabled={disabled} aria-busy={status==='trip'} onClick={go}>
-            <BusyLabel busy={status==='trip'} label="正在规划…"><MapPinned size={16}/>生成高德实勘地图</BusyLabel>
-          </button>}
-          <span className="in-sr" role="status">{status==='trip'?'正在生成高德实勘地图':''}</span>
-          {status==='error' && <><p className="in-alert" role="alert">专属地图暂不可用，可重试或逐点导航。</p>{chosen.map(p=><a key={p.id} rel="noreferrer" target="_blank"
-            href={'https://uri.amap.com/navigation?to='+p.lng+','+p.lat+','+encodeURIComponent(p.name)+'&mode=walk&coordinate=gaode&callnative=1'}>
-            <Footprints size={15}/>前往 {p.name}<ExternalLink size={14}/></a>)}</>}
-        </div>}
+        {n.candidates.length>0&&<button className="in-btn in-solid" disabled={blocked} onClick={()=>openReview(chosen[0]?.id??n.candidates[0].id)}>填写实勘记录<ArrowUpRight size={15}/></button>}
+        <FieldLinks points={chosen}/>
       </section>
       <section className="in-card"><h2>解读边界</h2>
         <p>{r.checked} 个预算内非空组合在覆盖优先模式按加权新增样本排序，同分优先租金低、平均绕行短的方案。</p>
