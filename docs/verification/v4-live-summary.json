@@ -1,0 +1,29 @@
+{
+  "date": "2026-12-16",
+  "city": "杭州",
+  "area": "钱江新城",
+  "version": "4.0.0",
+  "ok": false,
+  "firstSeconds": 6.062,
+  "totalSeconds": 10.226,
+  "webCalls": 31,
+  "jsProxyRequests": 3,
+  "sdkRequests": 17,
+  "threeD": true,
+  "analysisCalls": 30,
+  "walkCalls": 1,
+  "handoffCalls": 0,
+  "notes": [
+    "已拦截非授权域名",
+    "可用数据不足"
+  ],
+  "analysis": true,
+  "map": true,
+  "loca": true,
+  "poi": true,
+  "mcpCenter": true,
+  "walking": false,
+  "mcpWalking": false,
+  "applied": false,
+  "trip": false
+}

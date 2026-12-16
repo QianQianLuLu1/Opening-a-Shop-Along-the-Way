@@ -1,0 +1,19 @@
+{
+  "date": "2026-12-16",
+  "city": "杭州",
+  "area": "钱江新城",
+  "mode": "one-service-only-triple",
+  "ok": true,
+  "webCalls": 16,
+  "stage": "end",
+  "stopReason": null,
+  "walkingDiagnostics": [],
+  "poi": true,
+  "matrix": true,
+  "walking": true,
+  "mcpWalking": true,
+  "trip": true,
+  "applied": true,
+  "fallbackLegs": 0,
+  "cumulativeCalls": 47
+}

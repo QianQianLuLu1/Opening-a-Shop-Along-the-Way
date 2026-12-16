@@ -120,11 +120,12 @@ def files(wheels: Path | None, *, dist: Path | None = None) -> dict[str, Path]:
     required = [
         "server/main.py", "requirements.txt", ".env.example", "README.md", "public/mark.svg",
         "start.cmd", "scripts/launch.py", "scripts/package_windows.py", "scripts/portable_windows.py",
-        "scripts/verify_engine.py", "docs/Windows免安装.md",
+        "scripts/verify_engine.py", "docs/Windows免安装.md", "docs/V4验收与演示.md",
         "docs/高德接入.md", "docs/validation.md", "scripts/online_check.py", "scripts/check_motion.py",
         "scripts/verify_browser_engine.py", "scripts/standalone.py", "scripts/check_ui.py", "scripts/check_online_ui.py",
         "scripts/check_v3.py", "scripts/check_v3_map.py", "scripts/check_live_map.py",
         "scripts/check_v4.py", "scripts/check_v4_map.py", "scripts/check_agent.mjs", "scripts/check_scenarios.mjs",
+        "scripts/check_live_v4.py", "scripts/check_walk_v4.py",
         "package.json", "package-lock.json", "index.html", "amap.html", "tsconfig.json", "vite.config.ts",
         "Dockerfile", ".dockerignore", ".gitignore",
     ]
@@ -135,7 +136,7 @@ def files(wheels: Path | None, *, dist: Path | None = None) -> dict[str, Path]:
         if asset.suffix in (".js", ".css") and asset.is_file() and not asset.name.startswith("."):
             picked["dist/assets/" + asset.name] = asset
     for pattern in ("server/*.py", "tests/test_*.py", "src/**/*.tsx", "src/**/*.ts", "src/**/*.css",
-                    "src/**/*.svg", "docs/V4*.md", "docs/参赛材料说明.md", "scripts/check_live_v4.py", "scripts/check_walk_v4.py"):
+                    "src/**/*.svg"):
         for item in ROOT.glob(pattern):
             name = item.relative_to(ROOT)
             if item.is_file() and not any(part.startswith(".") for part in name.parts):
