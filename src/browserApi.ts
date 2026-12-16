@@ -71,7 +71,7 @@ function explanation(q:string,data:Data,focusSite?:string){
  const name=q.match(/([A-T])(?:点|的?月租|店)/i)?.[1]?.toUpperCase()
  const f=r.finance.find(t=>t.id===name)
  const first='首选 '+label(b)+'，月租合计 '+b.rent.toLocaleString()+' 元，新增覆盖 '+b.gain+' 条。'
- if(f)return first+f.id+' 点'+(f.threshold==null?'仅靠降租无法入选。':'进入覆盖优先方案的月租上限是 '+f.threshold.toLocaleString()+' 元。')
+ if(f)return first+f.id+' 点'+(f.threshold==null?'仅靠降租无法入选。':'进入覆盖优先方案的整元月租上限是 '+f.threshold.toLocaleString()+' 元。')
  if(/保本|经营|利润/.test(q))return first+r.finance.filter(v=>b.ids.includes(v.id)).map(v=>v.id+' 点'+(v.breakEven==null?'无法保本':'每日保本 '+v.breakEven+' 单')).join('，')+'。'
  if(alt&&/值得|备选|次选|次优/.test(q)){
   const premium=b.rent-alt.rent+(b.ids.length-alt.ids.length)*s.fixed

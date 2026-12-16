@@ -450,7 +450,7 @@ function Report({data,onSite}: Props) {
       <h2>03　谈租与替换条件</h2>
       {r.finance.filter(f=>best.ids.includes(f.id)).map(f=><p key={f.id}>
         <b>{f.id} 点</b>　{f.maxRent<0?'按当前订单假设，免租仍有亏损。':'按当前订单假设，保本月租上限 '+fmt(f.maxRent)+' 元。'}
-        {f.threshold!==null?'其他条件不变时，进入覆盖优先组合的月租最高为 '+fmt(f.threshold)+' 元。':''}</p>)}
+        {f.threshold!==null?'其他条件不变时，进入覆盖优先组合的整元月租上限为 '+fmt(f.threshold)+' 元。':''}</p>)}
       <section className="audit-notes">
         <h3>关键路线与实勘记录</h3>
         {r.inspections[0]&&<p>{inspectionText(data,r.inspections[0])}</p>}

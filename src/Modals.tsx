@@ -216,7 +216,7 @@ function ModalBody({state,closing}:{state:ReturnType<typeof useApp.getState>,clo
     <Field title="月租（元）" v={s.rents[id]??point.rent} max={1e9} step={.01} update={v=>patch({rents:{...form.rents,[id]:v}})}/>
     {single&&line('单独开店新增覆盖',single.gain+' 条')}
     <SiteEvidence point={point} data={data!}/>
-    {calc&&<>{line('保本日单量',calc.breakEven??'无法保本')}{line('覆盖优先最高月租',calc.threshold==null?'仅降租无法入选':money(calc.threshold)+'元')}{line('保守 / 基准 / 乐观月结余',[calc.conservative,calc.base,calc.optimistic].map(v=>'¥'+v.toLocaleString()).join(' / '))}</>}
+    {calc&&<>{line('保本日单量',calc.breakEven??'无法保本')}{line('覆盖优先整元月租上限',calc.threshold==null?'仅降租无法入选':money(calc.threshold)+'元')}{line('保守 / 基准 / 乐观月结余',[calc.conservative,calc.base,calc.optimistic].map(v=>'¥'+v.toLocaleString()).join(' / '))}</>}
     <p>以上为本轮测算。更改租金后点击应用查看新结果。</p>{submit('应用报价并重算')}</form>
     <button className="secondary" disabled={locked} onClick={()=>state.openReview(id)}><ClipboardEdit size={15}/>记录等待与报价</button>
     <button className="secondary" disabled={locked} onClick={()=>{change({exclude:excluded?s.exclude.filter(v=>v!==id):[...s.exclude,id]},excluded?'已恢复此点并复算':'已排除此点并复算');show()}}>{excluded?'重新纳入选址':'排除此点并重算'}</button>

@@ -203,7 +203,7 @@ function ResultBody({list}:{list:boolean}){
      </button>
     })}</div>
     {!list&&<><div className="section-head"><b>经营测算</b><button disabled={!!tour} onClick={()=>show('cost')}><SlidersHorizontal size={14}/>调整</button></div>
-     <div className="finance-mini"><div>月租预算余额 <b>¥ <NumberTween value={s.budget-b.rent}/></b></div><div>单均贡献 <b>¥ <NumberTween value={s.price-s.variable} format={v=>String(+v.toFixed(2))}/></b></div><div>新店重复覆盖 <b><NumberTween value={b.duplicate}/> 条</b></div></div></>}
+     <div className="finance-mini"><div>月租预算余额 <b>¥ <NumberTween value={s.budget-b.rent} format={yuan}/></b></div><div>单均贡献 <b>¥ <NumberTween value={s.price-s.variable} format={v=>String(+v.toFixed(2))}/></b></div><div>新店重复覆盖 <b><NumberTween value={b.duplicate}/> 条</b></div></div></>}
     <button onClick={()=>show('trace')} className="footnote">{n.source==='demo'?'合成样本与假设租金，点击查看口径':'样本覆盖不代表真实客流，查看口径'}<ChevronRight size={12}/></button>
  </>
 }
