@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; media-src 'self' file:">
+<link rel="icon" href="{{ICON}}">
+<title>顺路开店 · 开始体验</title>
+<style>
+:root{--ink:#102e2a;--muted:#49645e;--brand:#067456;--dark:#073f35;--line:#d6e2dc;--paper:#f6f8f5}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:22px}
+body{margin:0;color:var(--ink);background:var(--paper);font-family:"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;line-height:1.6;-webkit-font-smoothing:antialiased}
+body,button{font-variant-numeric:tabular-nums}
+a,button{color:inherit;font:inherit;text-decoration:none;cursor:pointer}
+a:focus-visible,button:focus-visible,video:focus-visible{outline:3px solid #dd7625;outline-offset:5px}
+a:hover,button:hover{color:var(--brand)}
+h1,h2,h3,p,ul,figure{margin:0}
+.wrap{width:min(1220px,90%);margin:auto}
+header{border-bottom:1px solid var(--line);background:#fff}
+.top,.top nav,.brand,.eyebrow,.actions,.chapter,.links,footer,.row,.primary{display:flex;align-items:center}
+.top{height:72px;justify-content:space-between}
+.brand{gap:10px;font-size:22px;font-weight:800;letter-spacing:-.05em}
+.brand svg{height:37px;width:37px}
+.brand span{font-size:12px;letter-spacing:.06em;border-left:1px solid var(--line);padding-left:17px;margin-left:9px;color:var(--muted);font-weight:600}
+.top nav{gap:clamp(20px,3vw,48px);font-weight:600;font-size:14px}
+.top nav a:last-child{color:var(--brand)}
+.hero{display:grid;grid-template-columns:41fr 59fr;gap:4.2%;align-items:center;padding:clamp(34px,4.8vw,72px) 0}
+.eyebrow{font-size:13px;letter-spacing:.07em;color:var(--brand);font-weight:600;gap:9px}
+.eyebrow:before{content:"";width:8px;height:8px;border:3px solid #087e60;border-radius:50%}
+h1{font-size:clamp(42px,4.4vw,64px);line-height:1.21;letter-spacing:-.055em;margin:19px 0 16px;font-weight:850}
+h1 b{color:var(--brand);font-weight:inherit}
+.lead{font-size:clamp(15px,1.15vw,17px);line-height:1.85;color:var(--muted);max-width:26em;text-wrap:pretty}
+.actions{gap:22px;flex-wrap:wrap;margin-top:28px}
+.primary{font-size:16px;color:white;font-weight:700;gap:22px;border-radius:10px;padding:13px 21px;background:#06795b;box-shadow:0 4px 10px #0d684b14}
+.primary svg,.external{display:block;width:18px;height:18px;flex-shrink:0}
+.primary:hover{background:#065842;color:white}
+.guide{font-size:14px;color:var(--brand);font-weight:700}
+.fine{margin-top:12px;font-size:12px;color:#556c66}
+.cinema{min-width:0;position:relative}
+.stage{position:relative}
+.play{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:linear-gradient(transparent 50%,#031d182e);border:0;border-radius:16px;padding:0}
+.play[hidden]{display:none}
+.play svg{width:64px;height:64px;border-radius:50%;background:#053b32eb;border:2px solid #ffffffdb;padding:18px;box-shadow:0 3px 20px #0d382d33}
+.play:hover svg{background:#007454}
+video{width:100%;display:block;aspect-ratio:16/9;background:var(--dark);border:1px solid #c6d7cf;border-radius:17px;box-shadow:0 14px 32px -14px #163d3340}
+.chapter{gap:10px 19px;flex-wrap:wrap;margin-top:15px;font-size:13px;color:var(--muted)}
+.chapter button{line-height:1.65;padding:0;border:0;background:none;white-space:nowrap}
+.chapter button:hover{text-decoration:underline}
+.chapter button b{color:var(--brand);font-weight:650;margin-right:6px;font-size:12px}
+.chapter a{font-weight:650;color:var(--ink);margin-right:auto}
+.replay{background:var(--dark);color:#fff;padding:29px 32px 32px;border-radius:18px}
+.row{justify-content:space-between;gap:12px;flex-wrap:wrap}
+.row h2{font-size:22px;letter-spacing:-.03em;font-weight:740}
+.replay .row span{color:#b6ded0;font-size:13px}
+.story{display:grid;grid-template-columns:repeat(4,1fr);gap:34px;margin-top:24px}
+.story>div{position:relative;min-width:0}
+.thread{height:16px;display:flex;align-items:center;margin:0 0 13px}
+.thread:before{width:10px;height:10px;box-sizing:content-box;content:"";flex:none;border:3px solid #adf3cb;border-radius:50%;background:var(--dark)}
+.story>div:nth-child(2) .thread:before,.story>div:last-child .thread:before{background:#adf3cb;box-shadow:0 0 0 5px #70dcab26}
+.story>div:not(:last-child) .thread:after{position:absolute;content:"";left:20px;width:calc(100% + 10px);border-bottom:1px dashed #63a691}
+.story p{color:#d0e7df;font-size:14px}
+.story h3{color:#fff;font-size:clamp(18px,1.55vw,23px);margin:2px 0 5px;font-weight:720}
+.story h3 span{color:#aaf2c6;font-size:14px;font-weight:500;margin-left:12px}
+.story small{font-size:13px;color:#c6dcd5;display:block;text-wrap:pretty}
+.sub{padding:46px 0 38px}
+.sub>.row{margin-bottom:19px}
+.sub>.row a{font-size:14px;color:var(--brand);font-weight:650}
+.assets{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.sheet{background:white;border:1px solid var(--line);border-radius:14px;padding:23px 25px;display:flex;gap:20px;align-items:flex-start}
+.sheet>svg{width:27px;height:27px;color:var(--brand);margin-top:3px;flex:none}
+.sheet h3{font-size:17px}
+.sheet p{font-size:14px;margin-top:5px;color:var(--muted);text-wrap:pretty}
+.links{gap:8px 20px;flex-wrap:wrap;margin-top:14px}
+.links a{color:var(--brand);font-size:14px;font-weight:650;display:inline-flex;align-items:center;gap:5px}
+.links a:hover,.guide:hover,.sub>.row a:hover,footer a:hover{text-decoration:underline;text-underline-offset:3px}
+#submit{border-top:1px solid var(--line);padding:25px 0;display:grid;grid-template-columns:170px 1fr auto;align-items:baseline;gap:16px}
+#submit h2{font-size:17px}
+#submit p{font-size:14px;color:var(--muted)}
+#submit .links{margin:0}
+footer{border-top:1px solid var(--line);font-size:13px;color:var(--muted);padding:20px 0 32px;gap:24px;flex-wrap:wrap}
+footer span{margin-right:auto}
+@media(max-width:1150px){
+ .hero{gap:30px}.actions{gap:12px}.chapter{gap:7px 13px}.chapter a{width:100%}
+ .replay{padding:27px}.story{gap:26px}.story>div:not(:last-child) .thread:after{width:calc(100% + 2px)}
+ #submit{grid-template-columns:130px 1fr}#submit .links{grid-column:2}
+}
+@media(max-width:920px){
+ .top nav{gap:16px}.brand span{display:none}.hero{grid-template-columns:1fr;gap:26px}.wrap{width:min(92%,740px)}
+ h1{font-size:clamp(34px,6vw,49px)}h1 br{display:none}.lead{max-width:43em}.actions{margin-top:19px;gap:19px}
+ .chapter a{width:100%}.assets{grid-template-columns:1fr}.story{grid-template-columns:1fr 1fr;gap:24px}
+ .story>div:nth-child(2) .thread:after{display:none}.sub{padding:32px 0}
+}
+@media(max-width:620px){
+ .wrap{width:90%}.top{height:62px}.top nav a:first-child,.top nav a:nth-child(2){display:none}
+ .brand{font-size:19px}.brand svg{height:32px;width:32px}
+ .hero{padding:30px 0}.eyebrow{font-size:12px}h1{font-size:clamp(31px,8.1vw,42px);margin:14px 0}h1 br{display:block}
+ .actions{gap:16px}.primary{padding:12px 14px;font-size:15px;gap:12px}.guide{font-size:13px}.fine{line-height:1.8}
+ video{border-radius:10px}.play svg{width:50px;height:50px;padding:13px}
+ .chapter{display:grid;grid-template-columns:1fr 1fr;gap:3px 12px;font-size:13px}.chapter a{grid-column:1/-1;margin-bottom:4px}.chapter button{text-align:left;min-height:34px}
+ .replay{padding:21px 20px 25px;border-radius:14px}.row h2{font-size:19px}.replay .row{gap:4px}
+ .story{grid-template-columns:1fr;margin-top:21px;gap:20px}.story>div{padding-left:26px}
+ .story .thread{position:absolute;left:0;top:3px}.thread:before{width:7px;height:7px}
+ .story>div:not(:last-child) .thread:after{display:none}
+ .story>div:not(:last-child):after{content:"";position:absolute;top:22px;left:6px;border-left:1px dashed #63a691;height:calc(100% - 4px)}
+ .story h3{margin:0 0 2px}.story small{max-width:28em}.sheet{padding:20px 17px;gap:13px}
+ .sheet>svg{width:21px;height:21px}.sheet h3{font-size:16px}.sheet p{font-size:13px}
+ #submit{display:block}#submit p{margin:8px 0 16px}footer{gap:10px 20px}footer span{width:100%}
+}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header><div class="wrap top">
+  <div class="brand">{{LOGO}}顺路开店<span>高德多店选址智能体 · V4</span></div>
+  <nav aria-label="主要入口"><a href="#replay">复算步骤</a><a href="#files">作品材料</a><a href="随包手册.html#demo">打开手册 ↗</a></nav>
+</div></header>
+<main class="wrap">
+  <section class="hero" aria-label="开始体验">
+    <div>
+      <div class="eyebrow">杭州钱江新城 · 咖啡合成案例</div>
+      <h1>多等<b>一秒</b>，<br>为什么要换家店？</h1>
+      <p class="lead">每月 6 万元，从 8 个铺位里选 2 家。扣掉老店已经覆盖的上班路，再把绕行、排队和房东报价放在一起算。</p>
+      <div class="actions">
+        <a class="primary" href="顺路开店-V4-浏览器演示.html" target="_blank" rel="noopener">打开离线工作台<svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2.2" aria-hidden="true"><path d="M3 12H21M13 4l8 8-8 8"/></svg></a>
+        <a class="guide" href="#windows">启动 Windows 版 ↓</a>
+      </div>
+      <p class="fine">无需联网或密钥。进入后点「3 分钟演示」即可跟随操作。</p>
+    </div>
+    <figure class="cinema">
+      <div class="stage">
+        <video id="movie" controls playsinline preload="metadata" aria-label="顺路开店操作演示，含中文旁白及画面字幕" src="顺路开店-V4-操作演示.mp4">请用本机播放器打开同目录的 MP4。</video>
+        <button hidden class="play" aria-label="播放操作演示"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2L23 12 6 22Z" fill="white"/></svg></button>
+      </div>
+      <figcaption class="chapter">
+        <a href="顺路开店-V4-操作演示.mp4">操作录屏 · 03:45 ↗</a>
+        <button data-time="49"><b>00:49</b>核对路线</button>
+        <button data-time="73"><b>01:13</b>多等一秒</button>
+        <button data-time="110"><b>01:50</b>再降一元</button>
+        <button data-time="142"><b>02:22</b>九格试算</button>
+      </figcaption>
+    </figure>
+  </section>
+  <section id="replay" class="replay">
+    <div class="row"><h2>用四句追问，复算两次换店</h2><span>咖啡 · 覆盖优先 · 额外用时上限 180 秒</span></div>
+    <div class="story">
+      <div><i class="thread"></i><p>C 店排队 15 秒</p><h3>B + C<span>新增 17 条</span></h3><small>绕行 165 秒，等 15 秒刚好达标。</small></div>
+      <div><i class="thread"></i><p>那再多等一秒呢？</p><h3>B + H<span>新增 16 条</span></h3><small>临界路线超时。换成 H 每月省 6,000 元。</small></div>
+      <div><i class="thread"></i><p>租金谈到 23,000 元</p><h3>B + H<span>新增 16 条</span></h3><small>总月租相同，B + H 平均少花 18.5 秒。</small></div>
+      <div><i class="thread"></i><p>C 店月租降到 22,999 元</p><h3>B + C<span>新增 16 条</span></h3><small>月租低 1 元。超时的那条路仍未恢复。</small></div>
+    </div>
+  </section>
+  <section id="files" class="sub">
+    <div class="row"><h2>作品材料</h2><a href="随包手册.html#pitch">答辩讲稿与 15 个追问 ↗</a></div>
+    <div class="assets">
+      <section id="windows" class="sheet">
+        <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10M8 8l2 2-2 2m4 0h4"/></svg>
+        <div><h3>Windows 免安装版</h3><p>解压同目录的 Windows ZIP，进入 Shunlu，双击 start.cmd。适用 x64 电脑。在线地图需自备高德授权。</p>
+        <div class="links"><a href="顺路开店-V4-Windows.zip" download>Windows ZIP ↓</a><a href="随包手册.html#install">启动说明</a><a href="随包手册.html#maps">接入高德</a></div></div>
+      </section>
+      <section class="sheet">
+        <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H5v20h14V7zM14 2v5h5M8 12h8m-8 4h6"/></svg>
+        <div><h3>作品方案 · 8 页</h3><p>从商圈初筛到现场验证，包含业务问题、组合算法、经营假设和两轮杭州联调的实际范围。</p>
+        <div class="links"><a href="顺路开店-V4-作品方案.pdf">阅读 PDF ↗</a><a href="顺路开店-V4-作品方案.docx" download>可编辑 DOCX ↓</a></div></div>
+      </section>
+      <section class="sheet">
+        <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h20M4 3v13h16V3M8 21l4-5 4 5M7 12l3-3 3 2 4-4"/></svg>
+        <div><h3>答辩材料 · 9 页</h3><p>幻灯片附逐页备注。手册包含约 4 分 30 秒的现场讲稿、操作速查和评委提问。</p>
+        <div class="links"><a href="顺路开店-V4-决赛答辩.pptx" download>可编辑 PPTX ↓</a><a href="顺路开店-V4-决赛答辩.pdf">阅读 PDF ↗</a><a href="随包手册.html#pitch">查看讲稿</a></div></div>
+      </section>
+      <section class="sheet">
+        <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7l-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg>
+        <div><h3>源码与测试</h3><p>含 React 工作台、Python 服务、预构建网页和自动化测试。双引擎已对照 323 组完整计算结果。</p>
+        <div class="links"><a href="顺路开店-V4-源码与预构建网页.zip" download>源码 ZIP ↓</a><a href="随包手册.html#validate">算法验证</a><a href="随包手册.html#source">开发指南</a></div></div>
+      </section>
+    </div>
+  </section>
+  <section id="submit"><h2>参赛者提交前</h2><p>请按赛事页面分项上传。声明工作稿留有个人信息和签名空位，须本人核对、填写并签署。请将签署件单独保存。</p>
+    <div class="links"><a href="随包手册.html#submit">提交核对</a><a href="符合性声明-待本人填写签署.docx" download>未签署工作稿 ↓</a></div>
+  </section>
+</main>
+<div class="wrap"><footer>
+  <span>顺路开店 V4　演示路线为合成样本，不能推算客流或经营收益。</span>
+  <a href="随包手册.html#film">录屏章节</a><a href="顺路开店-V4-操作演示.srt" target="_blank" rel="noopener">字幕 SRT ↗</a><a href="SHA256SUMS.txt">文件校验</a>
+</footer></div>
+<script>
+const film=document.querySelector('video');
+const play=document.querySelector('.play');
+function watch(from){
+  play.hidden=true;
+  film.controls=true;
+  function seek(){film.currentTime=from}
+  if(film.readyState)seek();
+  else film.addEventListener('loadedmetadata',seek,{once:true});
+  film.play().catch(()=>film.focus());
+}
+film.controls=false;
+play.hidden=false;
+play.addEventListener('click',()=>watch(0));
+document.querySelectorAll('[data-time]').forEach(button=>button.addEventListener('click',()=>watch(Number(button.dataset.time))));
+</script>
+</body>
+</html>

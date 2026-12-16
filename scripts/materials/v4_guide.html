@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<link rel="icon" href="{{ICON}}">
+<title>随包手册 · 顺路开店 V4</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#13312c;--muted:#546c66;--accent:#006d53;--line:#d7e5df;--offset:96px;scroll-padding-top:var(--offset)}
+body{margin:0;background:#fff;color:var(--ink);font:16px/1.86 "Segoe UI","Microsoft YaHei","PingFang SC",sans-serif}
+header{position:sticky;top:0;z-index:3;border-bottom:1px solid var(--line);background:#f9fcfa}
+.wrapper{max-width:1180px;margin:auto;padding:0 4%}
+.bar,.brand{display:flex;align-items:center}
+.bar{height:70px;justify-content:space-between}
+.brand{font-weight:800;font-size:20px;letter-spacing:-.04em;gap:10px}
+.brand span{font-size:13px;font-weight:500;letter-spacing:.02em;border-left:1px solid var(--line);padding-left:13px;margin-left:3px;color:var(--muted)}
+.brand svg{width:34px;height:34px}
+.bar a{color:var(--ink);text-decoration:none}
+.bar a:last-child{font-weight:650;color:var(--accent);font-size:14px}
+.layout{display:grid;grid-template-columns:195px minmax(0,1fr);gap:5%;align-items:start}
+nav{display:flex;flex-direction:column;gap:4px;position:sticky;top:var(--offset);z-index:2;background:#fff;max-height:calc(100vh - var(--offset));overflow:auto}
+nav a{color:#3b5851;font-size:15px;display:flex;align-items:center;padding:9px 13px;gap:13px;text-decoration:none;border-radius:8px;font-weight:600;white-space:nowrap}
+nav a span{font-size:12px;font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums}
+nav a[aria-current="page"]{background:#dff5eb;color:#006246}
+nav a[aria-current="page"] span{color:#006246}
+a{color:var(--accent);text-decoration-color:#9cbfb1;text-underline-offset:4px}
+a:hover{color:#0b4c3b;text-decoration:underline}
+a:focus-visible,.scroll:focus-visible{outline:3px solid #e0893a;outline-offset:0}
+main{min-width:0}
+article{padding:31px 0 70px;overflow-wrap:anywhere;outline:none}
+h1,h2,h3{line-height:1.5;letter-spacing:-.02em;text-wrap:pretty}
+h1{margin:0 0 .65em;font-size:clamp(24px,2.4vw,32px);font-weight:800}
+h2{margin:1.9em 0 .75em;font-size:1.35em;border-top:1px solid var(--line);padding-top:1em}
+h3{margin:1.5em 0 .55em;font-size:1.12em;color:var(--accent)}
+p{margin:.85em 0}
+blockquote{margin:16px 0;padding:1px 18px;border-left:3px solid var(--accent);background:#f2f8f5;color:#164a3c;user-select:all}
+ol,ul{margin:.6em 0;padding-left:1.6em}
+li{margin-top:.6em}
+li::marker{color:#006d53;font-weight:700}
+strong{color:#003e31}
+code,pre{font-family:Consolas,"Microsoft YaHei",monospace;font-size:.94em}
+code{padding:1px 3px;background:#f0f5f2;border-radius:4px}
+pre{overflow:auto;padding:16px 20px;border-radius:10px;background:#12352c;color:#e3f7ec;line-height:1.65}
+pre code{padding:0;background:none}
+.scroll{width:100%;overflow:auto;margin:20px 0;border:1px solid var(--line);border-radius:10px}
+table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.7;font-variant-numeric:tabular-nums}
+th,td{vertical-align:top;padding:10px 13px;text-align:left;min-width:76px}
+th{background:#edf6f1;white-space:nowrap}
+td{border-top:1px solid var(--line)}
+tr:nth-child(even) td{background:#fafcfb}
+td[style*="right"]{white-space:nowrap}
+.back{display:inline-block;margin-top:28px;font-size:14px}
+@media(max-width:850px){
+ :root{--offset:126px}
+ .layout{display:block}.bar{height:60px}.brand{font-size:18px}.brand svg{width:32px;height:32px}.bar a:last-child{font-size:13px}
+ nav{top:60px;flex-direction:row;padding:8px 0;max-height:none;border-bottom:1px solid var(--line)}
+ nav a{font-size:14px;padding:7px 11px;gap:7px}body{font-size:15px}
+ article{padding-top:20px}.scroll table{min-width:600px}
+}
+@media(max-width:650px){
+ .scroll:before{content:"左右滑动查看各列";display:block;position:sticky;left:0;font-size:12px;padding:5px 12px;color:var(--muted);background:#f8fbf9}
+}
+@media(max-width:420px){.brand span{display:none}.bar a:last-child{font-size:12px}}
+@media print{header,nav,.back{display:none}.layout{display:block}.wrapper{max-width:none;padding:0}article{padding:0}h2,h3{break-after:avoid}td,th{padding:5px 7px;font-size:10pt}table{max-width:100%;table-layout:fixed}tr{break-inside:avoid}.scroll{overflow:visible}body{font-size:11pt}pre{white-space:pre-wrap}}
+</style>
+</head>
+<body>
+<header><div class="wrapper bar">
+<a class="brand" href="开始体验.html">{{LOGO}}顺路开店<span>随包手册 · V4</span></a>
+<a href="顺路开店-V4-浏览器演示.html" target="_blank" rel="noopener">打开离线工作台 ↗</a>
+</div></header>
+<div class="wrapper layout">
+<nav aria-label="阅读目录">{{NAV}}</nav>
+<main>{{CHAPTERS}}</main>
+</div>
+<script>
+function move(){
+  const section=decodeURIComponent(location.hash.slice(1));
+  const target=document.getElementById(section)||document.querySelector('article');
+  const show=target.closest('article');
+  if(!show)return;
+  for(const item of document.querySelectorAll('article'))item.hidden=item!==show;
+  for(const link of document.querySelectorAll('nav a')){
+    if(link.hash==='#'+show.id){
+      link.setAttribute('aria-current','page');
+      const nav=link.parentElement;
+      if(nav.scrollWidth>nav.clientWidth)nav.scrollLeft=link.offsetLeft-nav.offsetLeft-8;
+    }else link.removeAttribute('aria-current');
+  }
+  document.title=show.querySelector('h1').textContent+' · 顺路开店 V4';
+  if(target===show)window.scrollTo(0,0);
+  else target.scrollIntoView({block:'start'});
+}
+window.addEventListener('hashchange',move);
+move();
+</script>
+</body>
+</html>

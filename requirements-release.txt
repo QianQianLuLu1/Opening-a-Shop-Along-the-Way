@@ -1,0 +1,7 @@
+# Optional. Local QA, packaging and independent verification of existing V4 materials.
+# Building Word, slides and narration from scratch also requires the tools in docs/.
+pytest==9.1.1
+playwright==1.60.0
+markdown-it-py==4.2.0
+PyMuPDF==2.0
+imageio-ffmpeg==0.7.0
