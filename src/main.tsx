@@ -18,6 +18,8 @@ import './motion.css'
 import './scene.css'
 import './explorer.css'
 import './pivot.css'
+// The standalone build embeds the document icon as a data URL.
+const brandMark=document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.href
 const tabs=[['desk','选址工作台',Map],['lab','验证实验室',FlaskConical],['report','决策报告',FileText]] as const
 function Top(){
  const {data,view,goto,show,opening,onlineError,taskSource,tour}=useApp()
@@ -38,7 +40,7 @@ function Top(){
  },[view])
  return <header className="top">
   <a className="skip" href="#main-panel">跳至内容</a>
-  <h1><button className="brand" onClick={()=>goto('desk')}><img src="/mark.svg" alt=""/>顺路开店</button></h1>
+  <h1><button className="brand" onClick={()=>goto('desk')}><img src={brandMark} alt=""/>顺路开店</button></h1>
   <nav ref={nav} aria-label="主导航">{tabs.map(([id,name,Icon])=><button key={id} disabled={!!opening||taskSource==='city'} aria-current={view===id?'page':undefined} className={view===id?'current':''} onClick={()=>goto(id)}><Icon size={17}/>{name}</button>)}</nav>
   <div className="right"><SessionTools/>{!tour&&<IndustrySwitch/>}<button title="切换演示模式与配置高德地图" disabled={!!tour} aria-haspopup="dialog" className={'sample '+(data!.network.source==='live'?'connected':'')+(onlineError?' has-warning':'')} onClick={()=>show('city')}><i/>{data!.network.source==='demo'?'合成演示':'在线演示'}<ChevronDown size={13}/></button>
   <button className="help" aria-label="使用帮助" onClick={()=>show('help')}><CircleHelp size={20}/></button>

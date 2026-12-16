@@ -13,6 +13,16 @@ def verify(browser, url, shots=None):
     page.set_default_timeout(4200)
     errors, remote = [], []
     page.on("pageerror",lambda exc:errors.append(str(exc)))
+    testing_failure = False
+    def console(msg):
+        if msg.type != "error":
+            return
+        # The exercise below deliberately serves one 503 to this endpoint.
+        if (testing_failure and "503" in msg.text and
+                urlparse(msg.location.get("url","")).path == "/api/simulate"):
+            return
+        errors.append(msg.text)
+    page.on("console",console)
     def protect(route):
         parsed=urlparse(route.request.url)
         if parsed.scheme in ("http","https") and (file or parsed.hostname not in ("localhost","127.0.0.1")):
@@ -22,6 +32,9 @@ def verify(browser, url, shots=None):
     page.route("**/*",protect)
     page.goto(url)
     expect(page.locator(".stats")).to_contain_text("+17")
+    page.wait_for_function("document.querySelector('.brand img')?.naturalWidth > 0")
+    if file:
+        expect(page.locator(".brand img")).to_have_attribute("src",re.compile("^data:image/"))
     button=lambda title:page.get_by_role("button",name=title,exact=True)
     def shot(name):
         if shots:
@@ -164,12 +177,15 @@ def verify(browser, url, shots=None):
     expect(guide).to_contain_text("165 秒")
     if not file:
         # No stale lecture on a failed simulation. Retry advances exactly one step.
+        testing_failure = True
         page.route("**/api/simulate",lambda r:r.fulfill(status=503,json={"detail":"模拟失败"}),times=1)
-        with page.expect_response("**/api/simulate"):
+        with page.expect_response("**/api/simulate") as fault:
             guide.locator('[data-next]').click()
+        assert fault.value.status == 503
         expect(guide.locator('[data-next]')).to_be_enabled()
         expect(guide).to_contain_text("165 秒")
         expect(guide.locator('[data-next]')).to_contain_text("试等 15 秒")
+        testing_failure = False
     guide.locator('[data-next]').click()
     plan("B + C",17)
     expect(guide).to_contain_text("180 秒")
