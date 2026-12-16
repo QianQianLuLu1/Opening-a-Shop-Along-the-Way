@@ -827,15 +827,7 @@ def _walk_option(raw: dict) -> dict | None:
     return dict(path=path, seconds=seconds, meters=meters, checks=checks, segments=segments)
 
 
-async def _walk_leg(api: AMap, a: Point, b: Point, label: str) -> dict:
-    # IDs refer only to real POIs. A hand-placed pin has no origin_id or destination_id.
-    params = dict(origin=_xy(a), destination=_xy(b), show_fields="cost,navi,polyline",
-                  alternative_route=3, isindoor=int(bool(a.indoor or b.indoor)))
-    if a.poiId:
-        params["origin_id"] = a.poiId
-    if b.poiId:
-        params["destination_id"] = b.poiId
-    raw = await api.rest("v5/direction/walking", **params)
+def _walk_options(raw: dict) -> list[dict]:
     body = raw.get("route", raw)
     paths = _list(body.get("paths")) if isinstance(body, dict) else []
     options = []
@@ -843,9 +835,32 @@ async def _walk_leg(api: AMap, a: Point, b: Point, label: str) -> dict:
         choice = _walk_option(path)
         if choice and all(other["path"] != choice["path"] for other in options):
             options.append(choice)
-    if not options:
-        raise ProviderError(f"{label}缺少完整步行用时、距离或路线几何，无法复核。")
-    return {**options[0], "alternatives": options[1:]}
+    return options
+
+
+async def _walk_leg(api: AMap, a: Point, b: Point, label: str) -> dict:
+    # POI snapping can lead to a closed entrance or an unsupported indoor
+    # connection. Try the exact measured anchors once, without optional hints.
+    # Neither an authorization failure nor a quota rejection qualifies.
+    coords = dict(origin=_xy(a), destination=_xy(b), show_fields="cost,navi,polyline")
+    params = dict(**coords, alternative_route=3, isindoor=int(bool(a.indoor or b.indoor)))
+    if a.poiId:
+        params["origin_id"] = a.poiId
+    if b.poiId:
+        params["destination_id"] = b.poiId
+    try:
+        options = _walk_options(await api.rest("v5/direction/walking", **params))
+    except ProviderError as exc:
+        if type(exc) is not ProviderError or exc.infocode not in {"20000","20801","20802"}:
+            raise
+        options = []
+    if options:
+        return {**options[0], "alternatives": options[1:]}
+    if remaining_calls(api.remaining):
+        options = _walk_options(await api.rest("v5/direction/walking", **coords))
+        if options:
+            return {**options[0], "alternatives": options[1:], "coordinateFallback": True}
+    raise ProviderError(f"{label}缺少完整步行用时、距离或路线几何，无法复核。")
 
 
 async def route(points: list[Point], compare_direct=False) -> dict:
@@ -863,6 +878,8 @@ async def route(points: list[Point], compare_direct=False) -> dict:
             if _xy(a) == _xy(b):
                 continue
             leg = await _walk_leg(api, a, b, f"第 {i+1} 段")
+            if leg.get("coordinateFallback"):
+                warnings.append(f"第 {i+1} 段改按两端坐标规划，请现场确认入口与楼层。")
             legs.append(leg)
             seconds += leg["seconds"]
             meters += leg["meters"]
@@ -875,6 +892,8 @@ async def route(points: list[Point], compare_direct=False) -> dict:
         if compare_direct:
             try:
                 direct = await _walk_leg(api, points[0], points[-1], "直达路线")
+                if direct.get("coordinateFallback"):
+                    warnings.append("直达路线改按两端坐标规划，请确认是否为同一入口。")
             except AuthError:
                 raise
             except ProviderError as exc:

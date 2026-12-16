@@ -135,7 +135,7 @@ def files(wheels: Path | None, *, dist: Path | None = None) -> dict[str, Path]:
         if asset.suffix in (".js", ".css") and asset.is_file() and not asset.name.startswith("."):
             picked["dist/assets/" + asset.name] = asset
     for pattern in ("server/*.py", "tests/test_*.py", "src/**/*.tsx", "src/**/*.ts", "src/**/*.css",
-                    "src/**/*.svg", "docs/V4*.md", "docs/参赛材料说明.md", "scripts/check_live_v4.py"):
+                    "src/**/*.svg", "docs/V4*.md", "docs/参赛材料说明.md", "scripts/check_live_v4.py", "scripts/check_walk_v4.py"):
         for item in ROOT.glob(pattern):
             name = item.relative_to(ROOT)
             if item.is_file() and not any(part.startswith(".") for part in name.parts):
