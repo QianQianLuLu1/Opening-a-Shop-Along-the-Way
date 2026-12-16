@@ -2,72 +2,183 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 from hashlib import sha256
+import json
+import os
 from pathlib import Path
+import re
+import subprocess
+import tempfile
+from typing import Iterator
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+VERSION = "4.0.0"
+OUTPUT = ROOT / "deliverables" / "V4"
+HEX_KEY = re.compile(rb"(?<![a-fA-F0-9])[a-fA-F0-9]{32}(?![a-fA-F0-9])")
+PRIVATE_KEY = re.compile(rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----|(?<![\w-])sk-[\w-]{16,}")
 
 
-def files(wheels: Path | None) -> dict[str, Path]:
+@contextmanager
+def staged_output(destination: Path) -> Iterator[Path]:
+    """Publish only after the archive and any requested browser checks pass."""
+    if destination.exists() or destination.is_symlink():
+        raise SystemExit("请使用 --output 指定一个尚未存在的文件。")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".shunlu-") as tmp:
+        stage = Path(tmp) / destination.name
+        yield stage
+        # Do not overwrite a concurrent build that won the same destination.
+        if os.name == "nt":
+            stage.rename(destination)
+        else:
+            with destination.open("xb") as out:
+                out.write(stage.read_bytes())
+
+
+def write_zip(path: Path, payload: dict[str, bytes]) -> None:
+    if len({p.casefold() for p in payload}) != len(payload):
+        raise SystemExit("存在 Windows 文件名冲突。")
+    with zipfile.ZipFile(path, "x") as archive:
+        for name, data in sorted(payload.items()):
+            # Stable timestamps keep independently rebuilt releases comparable.
+            entry = zipfile.ZipInfo("Shunlu/" + name)
+            archive.writestr(entry, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
+    with zipfile.ZipFile(path) as archive:
+        invalid = archive.testzip()
+        if invalid:
+            raise SystemExit(f"压缩校验失败。{invalid}")
+
+
+def check_credentials(name: str, data: bytes) -> None:
+    if HEX_KEY.search(data) or PRIVATE_KEY.search(data):
+        raise SystemExit(f"文件中疑似包含凭据，请先检查。{name}")
+
+
+def pinned_wheels(directory: Path) -> dict[str, Path]:
+    """Reuse the portable release pins, never copy unrelated files from a wheel cache."""
+    if __package__:
+        from .portable_windows import WHEELS, verified
+    else:
+        from portable_windows import WHEELS, verified
+    result = {}
+    for name, digest in WHEELS.items():
+        path = directory / name
+        verified(path, digest, fetch=False)
+        result["wheels/" + name] = path
+    return result
+
+
+def check_web_build(picked: dict[str, Path]) -> None:
+    """Validate the actual entry point, ignoring leftover chunks in a mixed build."""
+    index = picked.get("dist/index.html")
+    page = index.read_text("utf-8") if index and index.is_file() else ""
+    entries = re.findall(r'<script\b[^>]*\bsrc="/(assets/[\w.-]+\.js)"', page)
+    main = picked.get("dist/" + entries[0]) if len(entries) == 1 else None
+    code = main.read_bytes() if main and main.is_file() else b""
+    if (f'<meta name="application-version" content="{VERSION}">' not in page
+            or b"waitSeconds" not in code or b"inspections" not in code):
+        raise SystemExit("缺少 V4 网页入口、等待试算或核验功能。请执行 npm run build 并重新打包。")
+
+
+def check_web_snapshot(picked: dict[str, Path], expected: dict[str, str]) -> None:
+    """Compare content, not mtimes. Copied builds can have newer timestamps than source."""
+    actual = {name.removeprefix("dist/"): sha256(path.read_bytes()).hexdigest()
+              for name, path in picked.items() if name.startswith("dist/")}
+    if actual != expected:
+        raise SystemExit("预构建网页与源码不一致或含多余文件。请清理构建目录后执行 npm run build。")
+
+
+def current_web_hashes() -> dict[str, str]:
+    # Rebuild in memory with the project's pinned Vite. No output directory,
+    # workstation .env files or generated vite.config temp file are needed.
+    script = """
+        import {build} from 'vite';
+        import {createHash} from 'node:crypto';
+        const result = await build({configLoader:'runner', envFile:false,
+                                  logLevel:'silent', build:{write:false}});
+        const hashes = Object.fromEntries(result.output.map(file => [
+          file.fileName, createHash('sha256')
+            .update(file.type === 'chunk' ? file.code : file.source).digest('hex')
+        ]));
+        process.stdout.write(JSON.stringify(hashes));
+    """
+    try:
+        result = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT,
+                                check=True, capture_output=True, timeout=120)
+        hashes = json.loads(result.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        raise SystemExit("无法复核网页。请检查 Node.js 与本地依赖，运行 npm run build。") from error
+    # Vite copies public/ outside of Rollup. The icon is our only public asset.
+    hashes["mark.svg"] = sha256((ROOT / "public/mark.svg").read_bytes()).hexdigest()
+    return hashes
+
+
+def files(wheels: Path | None, *, dist: Path | None = None) -> dict[str, Path]:
+    web = (dist or ROOT / "dist").resolve()
     required = [
-        "dist/index.html", "server/main.py", "requirements.txt", ".env.example", "README.md",
-        "start.cmd", "scripts/launch.py", "scripts/package_windows.py", "scripts/verify_engine.py",
+        "server/main.py", "requirements.txt", ".env.example", "README.md", "public/mark.svg",
+        "start.cmd", "scripts/launch.py", "scripts/package_windows.py", "scripts/portable_windows.py",
+        "scripts/verify_engine.py", "docs/Windows免安装.md",
         "docs/高德接入.md", "docs/validation.md", "scripts/online_check.py", "scripts/check_motion.py",
         "scripts/verify_browser_engine.py", "scripts/standalone.py", "scripts/check_ui.py", "scripts/check_online_ui.py",
-        "scripts/check_v3.py", "scripts/check_v3_map.py", "scripts/check_live_map.py", "docs/V3验收与演示.md",
-        "package.json", "package-lock.json", "index.html", "amap.html", "dist/amap.html", "tsconfig.json", "vite.config.ts",
+        "scripts/check_v3.py", "scripts/check_v3_map.py", "scripts/check_live_map.py",
+        "scripts/check_v4.py", "scripts/check_v4_map.py", "scripts/check_agent.mjs", "scripts/check_scenarios.mjs",
+        "package.json", "package-lock.json", "index.html", "amap.html", "tsconfig.json", "vite.config.ts",
         "Dockerfile", ".dockerignore", ".gitignore",
     ]
     picked = {name: ROOT / name for name in required}
+    for page in ("index.html", "amap.html", "mark.svg"):
+        picked["dist/" + page] = web / page
+    for asset in web.glob("assets/*"):
+        if asset.suffix in (".js", ".css") and asset.is_file() and not asset.name.startswith("."):
+            picked["dist/assets/" + asset.name] = asset
     for pattern in ("server/*.py", "tests/test_*.py", "src/**/*.tsx", "src/**/*.ts", "src/**/*.css",
-                    "src/**/*.svg", "public/**/*", "dist/**/*"):
+                    "src/**/*.svg", "docs/V4*.md", "docs/参赛材料说明.md", "scripts/check_live_v4.py"):
         for item in ROOT.glob(pattern):
             name = item.relative_to(ROOT)
             if item.is_file() and not any(part.startswith(".") for part in name.parts):
                 picked[name.as_posix()] = item
-    if not any(name.startswith("dist/assets/") and name.endswith(".js") for name in picked):
-        raise SystemExit("缺少前端构建产物，请先执行 npm run build。")
     for name, file in picked.items():
-        if not file.is_file() or not file.resolve().is_relative_to(ROOT):
+        base = web if name.startswith("dist/") else ROOT
+        if not file.is_file() or file.is_symlink() or not file.resolve().is_relative_to(base):
             raise SystemExit(f"打包文件缺失或位置异常。{name}")
-        if name != ".env.example" and (file.name.startswith(".env") or file.suffix in {".key", ".pem", ".pfx"}):
+        if name != ".env.example" and (file.name.lower().startswith(".env") or file.suffix.lower() in {".key", ".pem", ".pfx"}):
             raise SystemExit(f"禁止打包配置或证书。{name}")
+        check_credentials(name, file.read_bytes())
+    check_web_build(picked)
+    package = json.loads(picked["package.json"].read_bytes())
+    lock = json.loads(picked["package-lock.json"].read_bytes())
+    if {package["version"], lock["version"], lock["packages"][""]["version"]} != {VERSION}:
+        raise SystemExit("项目版本与 V4 发布版本不一致，请核对 package.json 和 package-lock.json。")
+    check_web_snapshot(picked, current_web_hashes())
     for line in picked[".env.example"].read_text(encoding="utf-8-sig").splitlines():
         key, _, value = line.partition("=")
         if key.strip().endswith(("_KEY", "_SECURITY_CODE")) and value.strip().strip("\"'"):
             raise SystemExit("请清空 .env.example 里的密钥。")
     if wheels:
-        packages = sorted(wheels.glob("*.whl"))
-        if not packages:
-            raise SystemExit("指定目录没有 Python wheel 包。")
-        for package in packages:
-            if package.is_symlink():
-                raise SystemExit("wheel 目录不应包含符号链接。")
-            picked[f"wheels/{package.name}"] = package
+        picked.update(pinned_wheels(wheels))
     return picked
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="打包已构建的顺路开店 Windows 版。")
+    parser = argparse.ArgumentParser(description="打包顺路开店 V4 源码和预构建网页。")
+    parser.add_argument("--dist", type=Path, help="指定当前源码的前端构建目录，默认为 dist")
     parser.add_argument("--wheels", type=Path, help="可选的 Python 3.12 Windows x64 离线依赖目录")
-    parser.add_argument("--output", type=Path, default=ROOT / "deliverables/顺路开店-V3-高德联调版-Windows.zip")
+    parser.add_argument("--output", type=Path, default=OUTPUT / "顺路开店-V4-源码与预构建网页.zip")
     parser.add_argument("--check", action="store_true", help="只检查文件清单，不写入 ZIP")
     args = parser.parse_args()
-    picked = files(args.wheels)
+    picked = files(args.wheels, dist=args.dist)
     print(f"通过检查，共 {len(picked)} 个文件，其中 {sum(n.startswith('wheels/') for n in picked)} 个依赖包。")
     if args.check:
         return
     if args.output.suffix.lower() != ".zip" or args.output.exists():
         raise SystemExit("请使用 --output 指定一个尚未存在的 ZIP 路径。")
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(args.output, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
-        for name, path in sorted(picked.items()):
-            archive.write(path, f"Shunlu/{name}")
-    with zipfile.ZipFile(args.output) as archive:
-        invalid = archive.testzip()
-        if invalid:
-            raise SystemExit(f"压缩校验失败。{invalid}")
+    payload = {name: path.read_bytes() for name, path in picked.items()}
+    payload["start.cmd"] = payload["start.cmd"].replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    with staged_output(args.output) as stage:
+        write_zip(stage, payload)
     print(args.output)
     print("SHA256", sha256(args.output.read_bytes()).hexdigest())
 
