@@ -77,12 +77,12 @@ export function decisionReason(before:Data,after:Data,focusSite?:string):string{
   const changed=pick!==old.ids.join(' + ')
   const site=focusSite??after.network.candidates.find(({id})=>
     s.rents[id]!==before.settings.rents[id]||s.waitSeconds?.[id]!==before.settings.waitSeconds?.[id])?.id
+  if(!(changed&&old.ids.length)&&site&&s.exclude.includes(site))return site+' 店已排除，本轮不参与比较。'
   const rival=changed&&old.ids.length?old.ids:
     (site?r.alternatives?.bySite[site]:undefined)??r.alternatives?.runnerUp?.ids
   if(!rival?.length){
     if(!s.count)return '可新增门店数为 0，暂缓开店。'
     if(!pick)return '当前预算和时间上限内，没有可确认新增覆盖的组合。'
-    if(site&&s.exclude.includes(site))return site+' 店已排除，本轮不参与比较。'
     const price=r.finance.find(f=>f.id===site)?.rent
     if(price!=null&&price>s.budget)return site+' 店月租超出总预算 '+yuan(price-s.budget)+' 元。'
     if(site&&r.alternatives?.bySite[site])return winner.ids.includes(site)?

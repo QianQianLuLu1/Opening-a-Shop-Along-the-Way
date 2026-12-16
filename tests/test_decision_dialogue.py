@@ -24,7 +24,7 @@ CASES = {
     "strategy": ["C 店等 16 秒，切换综合策略，报价 23000 元"],
     "empty": ["总预算改到 0 元"],
     "cycle": ["C 店排队 15 秒", "那再多等一秒呢？", "报价 23000 元", "为什么没选 C 店", "再降 1 元"],
-    "excluded": ["排除 C 店"],
+    "excluded": ["排除 C 店", "为什么不选 C 店？"],
     "tight": ["预算改为四万八千元"],
     "weighted": ["M1 权重翻倍"],
     "joined": ["C 店等 15 秒 B 店报价 23000 元", "B 店等半分钟和 C 店等十六秒"],
@@ -182,6 +182,14 @@ def test_history_compares_previous_portfolio_at_current_wait(dialogue):
     row = dialogue["outside"][0]
     for text in (row["text"], row.get("reason", row["text"])):
         assert all(x in text for x in ("B + H", "B + C", "11 条", "16 条")), text
+
+
+def test_followup_on_excluded_store_explains_the_actual_blocker(dialogue):
+    first, follow = dialogue["excluded"]
+    assert "原组合 B + C" in first["text"]
+    assert follow["settings"] == first["settings"]
+    assert "C 店已排除" in follow["text"]
+    assert "A + H" not in follow["text"]
 
 
 def test_old_portfolio_infeasible_after_edit(dialogue):

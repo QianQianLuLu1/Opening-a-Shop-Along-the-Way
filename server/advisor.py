@@ -350,6 +350,8 @@ def decision_reason(settings, result, previous=None, site_id=None):
     runner = alternatives.get("runnerUp")
     if previous and previous["ids"] and previous["ids"] != best["ids"]:
         rival = previous["ids"]
+    elif site_id in settings.exclude:
+        return f"{site_id} 店已排除，本轮不参与比较。"
     else:
         rival = alternatives.get("bySite", {}).get(site_id, runner["ids"] if runner else [])
     rents = {row["id"]:round(row["rent"]*100) for row in result["finance"]}
@@ -359,8 +361,6 @@ def decision_reason(settings, result, previous=None, site_id=None):
             return "可新增门店数为 0，暂缓开店。"
         if not best["ids"]:
             return "当前预算和时间上限内，没有可确认新增覆盖的组合。"
-        if site_id in settings.exclude:
-            return f"{site_id} 店已排除，本轮不参与比较。"
         if rents.get(site_id, 0) > round(settings.budget*100):
             return f"{site_id} 店月租超出总预算 {_money(rents[site_id]/100-settings.budget)} 元。"
         if site_id in alternatives.get("bySite", {}):
