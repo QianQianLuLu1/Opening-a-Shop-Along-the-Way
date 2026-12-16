@@ -218,7 +218,7 @@ export function onIndoorRequest(open:(request:IndoorRequest)=>void){
 export function indoorLayer(session:AMapSession,request:IndoorRequest,report:(ok:boolean)=>void){
   const {map,A}=session,{indoor,point}=request
   const cleanup=layerGroup()
-  let alive=true
+  let alive=true,confirmed=false
   const failed=()=>{
     if(!alive)return
     alive=false
@@ -232,16 +232,39 @@ export function indoorLayer(session:AMapSession,request:IndoorRequest,report:(ok
     try{
       const layer=new A.IndoorMap({alwaysShow:true})
       cleanup.keep(()=>map.remove(layer))
-      layer.on?.('error',failed)
-      cleanup.keep(()=>layer.off?.('error',failed))
+      // showIndoorMap only starts a request. A completion can also refer to
+      // the nearest venue or its default floor while our target is loading.
+      const check=()=>{
+        if(!alive)return
+        try{
+          const building=layer.getSelectedBuilding?.()
+          const id=building?.id??building?.poiID??building?.poiid??building?.cpid
+          const floor=building?.selectedFloor??building?.floor??layer.getSelectedFloor?.()
+          const matches=String(id??'')===indoor.cpid&&(indoor.floor==null||
+            (typeof floor==='number'||typeof floor==='string'&&floor.trim()!=='')&&Number(floor)===indoor.floor)
+          if(!matches){
+            if(confirmed)failed()
+            return
+          }
+          if(confirmed)return
+          confirmed=true
+          clearTimeout(timer)
+          clearInterval(poll)
+          report(true)
+        }catch{/* A plugin may not expose its selection until it has rendered. */}
+      }
+      const poll=window.setInterval(check,250)
+      cleanup.keep(()=>clearInterval(poll))
+      for(const [event,handler] of [['error',failed],['complete',check],['floorchange',check]] as const){
+        layer.on?.(event,handler)
+        cleanup.keep(()=>layer.off?.(event,handler))
+      }
       map.add(layer)
       if(!alive)return
       if(indoor.floor!=null){
         if(point.poiId&&point.poiId!==indoor.cpid)layer.showIndoorMap(indoor.cpid,indoor.floor,point.poiId)
         else layer.showIndoorMap(indoor.cpid,indoor.floor)
       }else layer.showIndoorMap(indoor.cpid)
-      clearTimeout(timer)
-      if(alive)report(true)
     }catch{failed()}
   }
   try{

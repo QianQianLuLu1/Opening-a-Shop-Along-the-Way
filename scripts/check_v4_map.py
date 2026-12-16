@@ -23,11 +23,24 @@ A.LabelMarker=class {
 }
 A.plugin=(names,done)=>{s.plugins=names;done()}
 A.IndoorMap=class {
-  constructor(options){this.options=options;this.kind='IndoorMap'}
-  showIndoorMap(...args){s.indoor=args}
+  constructor(options){this.options=options;this.kind='IndoorMap';this.events={}}
+  on(event,handler){this.events[event]=handler}
+  off(event,handler){if(this.events[event]===handler)delete this.events[event]}
+  showIndoorMap(...args){
+    s.indoor=args
+    s.deliver=(event,building)=>{
+      this.selected=building
+      this.events[event]?.()
+    }
+  }
+  getSelectedBuilding(){return this.selected}
   hide(){s.indoorHidden=true}
 }
 A.Map.prototype.zoomIn=()=>{s.zoomed=(s.zoomed||0)+1}
+// Simulate fitting the three anchors on a narrow review map. No tile data.
+A.Map.prototype.lngLatToContainer=([lng,lat])=>({
+  x:innerWidth/2+(lng-120.002)*35000,y:innerHeight/2-(lat-30)*35000
+})
 """
 
 
@@ -53,6 +66,7 @@ def verify(browser, origin):
     page.set_default_timeout(6000)
     errors = []
     calls = []
+    route_requests = []
     trips = []
     direct_seconds = 90
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -64,7 +78,10 @@ def verify(browser, origin):
             if path in ("/api/route", "/api/trip", "/api/amap/detail"):
                 calls.append(path)
             if path == "/api/route":
+                route_requests.append(r.request.post_data_json)
                 result = walk_fixture(r.request.post_data_json["points"])
+                if direct_seconds == "unavailable":
+                    return r.fulfill(status=502, json={"code": "network", "detail": "步行路线暂不可用"})
                 if direct_seconds is None:
                     result["direct"] = None
                 else:
@@ -137,6 +154,19 @@ def verify(browser, origin):
     page.locator(".mobile-nav [data-nav=map]").click()
     expect(review).to_have_count(0)
     click("演示决策过程")
+    expect(page.locator(".tour-main")).to_be_visible()
+    page.locator(".mobile-nav [data-nav=map]").click()
+    expect(page.get_by_role("button", name="添加点位", exact=True)).to_be_disabled()
+    expect(page.locator(".mapview [data-point-id='C']")).to_be_disabled()
+    click("放大地图")
+    click("复位地图")
+    click("探索地点")
+    click("执行地点检索")
+    page.locator(".poi-results>button").first.click()
+    for action in ("加入候选", "加入已有店", "加入观察"):
+        expect(page.get_by_role("button", name=action, exact=True)).to_be_disabled()
+    click("关闭地点探索")
+    page.locator(".mobile-nav [data-nav=chat]").click()
     click("看关键路线")
     click("在地图核对直达和经店路线")
     expect(review).to_be_visible()
@@ -145,6 +175,8 @@ def verify(browser, origin):
     click("继续决策演示")
     expect(page.locator(".tour-main")).to_contain_text("哪条路决定了第二家店")
     click("退出演示")
+    expect(page.get_by_role("button", name="添加点位", exact=True)).to_be_enabled()
+    expect(page.locator(".mapview [data-point-id='C']")).to_be_enabled()
     assert not calls
     page.set_viewport_size({"width": 1440, "height": 900})
     page.locator(".sample").click()
@@ -158,19 +190,53 @@ def verify(browser, origin):
     expect(page.locator(".mapview")).to_have_attribute("data-loca", "ready")
     assert "IndoorMap" not in audit("a.calls") and not calls
     assert audit("a.labelCount") >= 1
-    page.locator(".site-card.selected").first.click()
-    click("查看地点详情")
-    click("查看室内地图")
+    def enter_indoor():
+        page.locator(".site-card.selected").first.click()
+        click("查看地点详情")
+        click("查看室内地图")
+        expect(page.locator(".indoor-card")).to_be_visible()
+        expect(page.locator(".mapview")).to_have_attribute("data-indoor", "loading")
+
+    def expect_outdoor():
+        expect(page.locator(".indoor-card")).to_have_count(0, timeout=11000)
+        expect(page.locator(".mapview")).to_have_attribute("data-basemap", "3d")
+        expect(page.locator(".mapview [data-point-id='A']")).to_be_visible()
+        expect(page.locator(".topic-bar")).to_be_visible()
+        assert audit("a.pitch===50 && a.rotation===-15 && a.labelCount>0")
+        assert "IndoorMap" not in audit("a.active.map(x=>x.kind)")
+
+    enter_indoor()
+    # Dispatch or a completion without the requested building and floor is not proof.
+    audit("a.deliver('complete',null)")
+    audit("a.deliver('complete',{id:'OTHER',selectedFloor:2})")
+    audit("a.deliver('complete',{id:'SAMPLE_MALL',selectedFloor:1})")
+    expect(page.locator(".mapview")).to_have_attribute("data-indoor", "loading")
+    audit("a.deliver('complete',{id:'SAMPLE_MALL',selectedFloor:2})")
+    expect(page.locator(".mapview")).to_have_attribute("data-indoor", "ready")
     expect(page.locator(".indoor-card")).to_contain_text("F2")
     assert audit("a.indoor.slice(0,2)") == ["SAMPLE_MALL", 2]
     click("退出室内地图")
-    assert "IndoorMap" not in audit("a.active.map(x=>x.kind)")
+    expect_outdoor()
+    enter_indoor()
+    audit("a.deliver('error')")
+    expect_outdoor()
+    expect(page.get_by_text("室内图未能确认", exact=False).first).to_be_visible()
+    enter_indoor()
+    # No callback at all, including when the SDK never reports an error.
+    expect_outdoor()
+    audit("a.deliver('complete',{id:'SAMPLE_MALL',selectedFloor:2})")
+    expect_outdoor()
     click("需求流向")
     page.locator(".scene-legend .legend-title button").click()
     page.locator(".scene-list>button").first.click()
     expect(review).to_contain_text("200 秒")
     expect(review).to_contain_text("人行横道")
     assert calls.count("/api/route") == 1
+    assert route_requests[0]["compareDirect"] is True
+    assert route_requests[0]["points"][1]["poiId"] == "SAMPLE"
+    assert [p["name"] for p in route_requests[0]["points"]] == ["起点", "门店", "终点"]
+    assert all(set(point) <= {"id", "name", "lng", "lat", "poiId", "indoor"}
+               for point in route_requests[0]["points"]), "Do not submit rent or POI metadata to the route service"
     assert audit("a.active.filter(x=>x.kind==='Polyline').length") == 3
     click("放大地图")
     assert audit("a.zoomed") == 1
@@ -221,9 +287,63 @@ def verify(browser, origin):
         coords="120.000000,30.000000|120.002000,30.000000|120.004000,30.000000")]
     assert simulation.value.json()["best"]["gain"] == 0
     expect(page.locator(".stats")).to_contain_text("+0")
+    # Reopening a signed review is read-only. Keep the three baselines separate
+    # through a failed refresh, a partial response and a successful new preview.
+    page.locator(".trace-button").first.click()
+    expect(review).to_have_attribute("aria-busy", "false")
+    assert calls.count("/api/route") == 2, "Opening a saved review made an extra paid request"
+    matrix = review.get_by_role("group", name="原始步行矩阵")
+    saved = review.get_by_role("group", name="已采用复核")
+    preview = review.get_by_role("group", name="本次预览")
+    expect(matrix).to_contain_text("72 ＋ 72 − 72 ＝ 72")
+    expect(saved).to_contain_text("130 ＋ 160 − 90 ＝ 200")
+    expect(preview).to_have_count(0)
+    expect(review.locator(".route-summary")).to_contain_text("已采用")
+    expect(review.locator(".route-summary")).to_contain_text("200 秒")
+    expect(review.locator(".review-apply")).to_have_count(0)
+    assert audit("a.active.every(x=>x.kind!=='Polyline')")
+    page.set_viewport_size({"width": 320, "height": 640})
+    check_layout()
+    expect(page.locator(".mapview .pin.waypoint")).to_have_count(3)
+    expect(page.locator(".mapview .route-key")).to_contain_text("仅显示三处点位")
+    expect(review.get_by_role("button", name="刷新高德路线")).to_be_in_viewport(ratio=0.99)
+    direct_seconds = "unavailable"
+    click("刷新高德路线")
+    expect(review.locator(".review-error")).to_contain_text("步行路线暂不可用")
+    expect(review.locator(".review-error")).to_be_in_viewport(ratio=0.99)
+    assert calls.count("/api/route") == 3
+    expect(saved).to_contain_text("130 ＋ 160 − 90 ＝ 200")
+    expect(preview).to_have_count(0)
+    expect(review.locator(".route-summary")).to_contain_text("200 秒")
+    direct_seconds = None
+    click("刷新高德路线")
+    expect(preview).to_contain_text("缺少直达规划")
+    expect(preview.locator(".review-math")).to_have_count(0)
+    expect(review.locator(".route-summary")).to_contain_text("200 秒")
+    expect(review.locator(".review-apply")).to_be_disabled()
+    assert calls.count("/api/route") == 4
+    direct_seconds = 130
+    click("刷新高德路线")
+    expect(preview).to_contain_text("130 ＋ 160 − 130 ＝ 160")
+    expect(saved).to_contain_text("130 ＋ 160 − 90 ＝ 200")
+    expect(matrix).to_contain_text("72 ＋ 72 − 72 ＝ 72")
+    expect(review.locator(".route-summary")).to_contain_text("160 秒")
+    expect(review.locator(".route-summary")).to_be_in_viewport(ratio=0.99)
+    expect(page.locator(".mapview .route-key")).to_contain_text("经店路径")
+    expect(review.locator(".review-apply")).to_be_enabled()
+    assert calls.count("/api/route") == 5
+    check_layout()
+    assert review.locator(".review-scroll").evaluate("el=>el.scrollWidth<=el.clientWidth")
+    page.keyboard.press("Escape")
+    page.set_viewport_size({"width": 1440, "height": 900})
+    expect(page.locator(".stats")).to_contain_text("+0")
+    page.locator(".trace-button").first.click()
+    expect(saved).to_contain_text("130 ＋ 160 − 90 ＝ 200")
+    expect(preview).to_have_count(0)
+    page.keyboard.press("Escape")
     click("撤销上一步")
     expect(page.locator(".stats")).to_contain_text("+1")
-    assert calls.count("/api/route") == 2 and len(trips) == 2
+    assert calls.count("/api/route") == 5 and len(trips) == 2
     for direct_seconds, hint in [(None, "缺少直达规划"), (310, "经店比直达更快"), (901, "直达超过 15 分钟")]:
         page.locator(".trace-button").first.click()
         expect(review).to_contain_text(hint)

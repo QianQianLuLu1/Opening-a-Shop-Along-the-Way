@@ -72,6 +72,8 @@ A.PlaceSearch=class{
   if(keyword==='回退')return cb('error','TIMEOUT')
   if(keyword==='空结果')return cb('no_data',{})
   if(keyword==='限流')return cb('error','QPS_OVER_LIMIT')
+  if(keyword==='数字配额')return cb('error',{infocode:'10003',info:'DAILY_LIMIT'})
+  if(keyword==='数字授权')return cb('error',{infocode:10006,info:'DOMAIN_MISMATCH'})
   const poi={id:'SHOP'+this.page,name:keyword+' '+this.page+' 店',location:{lng:120.003,lat:30},cityname:'杭州市',
        navi:{entr_location:'120.003650,30.000100'},
        business:{brand:'示例',rating:'4.7',opentime_today:'00:00-24:00'}}
@@ -138,10 +140,13 @@ def verify(browser, origin, flat=False, graphics_failure=False):
     page=browser.new_page(viewport={"width":1440,"height":900}, reduced_motion="reduce", service_workers="block")
     page.set_default_timeout(5500)
     errors=[]
+    web_searches=[]
     page.on("pageerror",lambda e:errors.append(str(e)))
     def intercept(r):
         url=r.request.url
         if url.startswith(origin+"/"):
+            if url == origin+"/api/amap/search":
+                web_searches.append(r.request.post_data_json.get("keywords"))
             return r.continue_()
         if url.startswith("https://webapi.amap.com/"):
             if "/loca?" in url:
@@ -303,10 +308,16 @@ def verify(browser, origin, flat=False, graphics_failure=False):
     field.fill("限流")
     byname("执行地点检索")
     expect(page.locator(".poi-scroll")).to_contain_text("受限")
+    for word, message in (("数字配额","受限"), ("数字授权","授权")):
+        field.fill(word)
+        byname("执行地点检索")
+        expect(page.locator(".poi-scroll [role=alert]")).to_contain_text(message)
+    assert not web_searches, "JS quota and authorization errors must not trigger paid Web searches"
     field.fill("回退")
     byname("执行地点检索")
     expect(page.locator(".poi-summary")).to_contain_text("高德 Web")
     expect(page.locator(".poi-results")).to_contain_text("联调广场")
+    assert web_searches == ["回退"]
     field.fill("延迟")
     byname("执行地点检索")
     field.fill("空结果")

@@ -9,6 +9,7 @@ import {RouteWorkbench,type RouteFocus} from './RouteWorkbench'
 import {SceneDrawing,SceneLegend,TopicBar} from './SceneUI'
 import {Explorer} from './Explorer'
 import {allPoints,Point,currentPlan,profiles,showRivals} from './types'
+import {pointSignature} from './scenarios'
 import {background,geo,walk,walkingBoundary,xy} from './streets'
 import {isReduced,play,springEase,useReducedMotion} from './motion'
 import {useExit} from './MotionUI'
@@ -131,7 +132,7 @@ function RouteLine({legs}:{legs:Pair[][]}){
 }
 
 export default function MapView(){
- const {data,opening,mapEpoch,config,active,modal,mode,routeId,routeAttempt,show,run,toast,visible,pending,busy,task,taskSource,hovered,temp,panel,focus,view,topic,deltaAgainst='baseline'}=useApp()
+ const {data,opening,mapEpoch,config,active,modal,mode,routeId,routeAttempt,show,run,toast,visible,pending,busy,task,taskSource,hovered,temp,panel,focus,view,topic,tour,deltaAgainst='baseline'}=useApp()
  const bundle=(opening??data)!,{network:n,settings:s,result:r}=bundle
  const demo=n.source==='demo',selected=currentPlan(bundle).ids,profile=profiles[n.industry]
  const Shop=n.industry==='coffee'?Coffee:n.industry==='tea'?CupSoda:Store
@@ -141,7 +142,7 @@ export default function MapView(){
  const scene=useMemo(()=>buildScene(bundle,topic,scope,deltaAgainst,focus,tally),[bundle,topic,scope,deltaAgainst,focus,tally])
  const [exploring,setExploring]=useState(false)
  const [indoor,setIndoor]=useState<IndoorRequest>()
- const [floorStatus,setFloorStatus]=useState<'loading'|'ready'|'missing'>('loading')
+ const [floorStatus,setFloorStatus]=useState<'loading'|'ready'>('loading')
  const [labelsReady,setLabelsReady]=useState(false)
  const [session,setSession]=useState<AMapSession>()
  const [relief,setRelief]=useState(true)
@@ -189,6 +190,21 @@ export default function MapView(){
    const a=n.exits.find(p=>p.id===route.exit),b=n.offices.find(p=>p.id===route.office)
    if(a&&b)return [a,sub,b]
  },[modal,n,route,sub])
+ // The decision engine accepts a review only for the exact three anchors.
+ // Its saved times are sufficient for reopening the review, without a paid search.
+ const saved=useMemo(()=>{
+   if(demo||!trip||!route?.reviewed?.includes(trip[1].id))return
+   const coords=pointSignature(trip)
+   return s.reviews?.find(r=>r.exit===trip[0].id&&r.site===trip[1].id&&r.office===trip[2].id&&r.coords===coords)
+ },[demo,trip,route,s.reviews])
+ const [refresh,setRefresh]=useState<{key:string}>()
+ const requestRoute=!saved||refresh?.key===tripKey
+ function refreshRoute(){
+   setTrack(undefined)
+   setHighlight(undefined)
+   ui({evidence:undefined,routeError:undefined})
+   setRefresh({key:tripKey})
+ }
  const demoPaths=useMemo(()=>{
    if(!demo||!trip)return
    const leg=(a:Point,b:Point)=>walk(xy(a),xy(b)).map(([x,y])=>coord(geo(x,y)))
@@ -200,7 +216,7 @@ export default function MapView(){
    {...track,highlight:highlight?.path}:undefined,[trip,track,tripKey,highlight])
  const reviewPath=useMemo(()=>highlight?.path??(demoPaths?
    [...demoPaths.first,...demoPaths.second,...demoPaths.direct]:
-   routeTrack?.path.concat(routeTrack.direct?.path??[])),[demoPaths,routeTrack,highlight])
+   routeTrack?.path.concat(routeTrack.direct?.path??[])??trip?.map(coord)),[demoPaths,routeTrack,highlight,trip])
  const hideAnalysis=exploring||!!indoor||!!trip
  useLayoutEffect(()=>{setHighlight(undefined)},[tripKey])
  useEffect(()=>{if(modal==='route'&&!trip)show()},[trip,modal,show])
@@ -309,7 +325,12 @@ export default function MapView(){
    map.setPitch?.(0,true);map.setRotation?.(0,true)
    buildings?.hide?.()
    map.setZoomAndCenter?.(18.7,session.frame.Array.from(coord(indoor.point)),true)
-   const remove=indoorLayer(session,indoor,ok=>setFloorStatus(ok?'ready':'missing'))
+   const remove=indoorLayer(session,indoor,ok=>{
+     if(ok){setFloorStatus('ready');return}
+     setIndoor(undefined)
+     fit()
+     toast('室内图未能确认，已恢复室外地图和点位。请到店核实楼层与入口。','warning')
+   })
    return ()=>{
      remove()
      if(!session.frame.document)return
@@ -410,15 +431,21 @@ export default function MapView(){
  },[session,reviewPath,trip,w,h,view])
  useEffect(()=>{
   setTrack(undefined)
-  if(demo||!route||!sub||!trip)return
+  if(demo||!route||!sub||!trip||!requestRoute)return
   const controller=new AbortController()
-  const reveal=presentation(700,controller.signal)
+  const reveal=presentation(200,controller.signal)
   const current=()=>{
    const state=useApp.getState()
    return !controller.signal.aborted&&state.modal==='route'&&state.routeAttempt===routeAttempt&&
      state.routeId===route.id&&state.active===sub.id&&state.data?.network===n
   }
-  onlineApi<RouteEvidence>('route',{points:trip,compareDirect:true},controller.signal).then(async v=>{
+  // Name and id are required by the local Point schema. Use role names instead
+  // of a user's private branch names. Walking only needs location and POI hints.
+  const anchors=trip.map(({lng,lat,poiId,indoor},i)=>({
+    id:['start','site','end'][i],name:['起点','门店','终点'][i],lng,lat,
+    poiId:poiId||undefined,indoor:indoor?{cpid:indoor.cpid}:undefined
+  }))
+  onlineApi<RouteEvidence>('route',{points:anchors,compareDirect:true},controller.signal).then(async v=>{
    if(!current())return
    if(!Array.isArray(v?.path)||v.path.length<2||v.path.some(p=>!Array.isArray(p)||!Number.isFinite(p[0])||!Number.isFinite(p[1]))||
      !Number.isFinite(v.seconds)||!Number.isFinite(v.meters)||![v.steps,v.tools,v.warnings].every(Array.isArray)){
@@ -436,7 +463,7 @@ export default function MapView(){
       e instanceof SyntaxError?'步行路线响应不完整，请重试。':e?.message||'步行路线复核失败，请重试。'})
   })
   return ()=>controller.abort()
- },[tripKey,n,routeAttempt,modal])
+ },[tripKey,n,routeAttempt,modal,refresh,requestRoute])
  function zoom(factor:number,px=w/2,py=h/2,wheel=false){
   if(drag.current)return
   rollback.current?.cancel()
@@ -498,7 +525,7 @@ export default function MapView(){
  },[menu,mode])
  function down(e:PE,id?:string){
    if(e.button!==0||drag.current||(!demo&&!loaded))return
-   if((busy||pending)&&(id||mode!=='pan'))return
+   if((busy||pending||tour)&&(id||mode!=='pan'))return
    if(!demo&&!id&&mode==='pan')return
    stop();rollback.current?.cancel()
    e.stopPropagation()
@@ -541,6 +568,7 @@ export default function MapView(){
    const d=drag.current;if(!d||d.pointer!==e.pointerId)return
    const end=local(e)
    release()
+   if(tour)return
    if(mode==='box'){
     const ids=hit(frame(d.origin,end))
     ui({mode:'pan',hovered:undefined})
@@ -695,9 +723,9 @@ export default function MapView(){
     moving&&(moving.waiting?'map-wait':'is-moving'),moving?.invalid&&'invalid',leaving&&'map-out',
     updating&&pick&&!adding&&taskSource!=='move'&&'map-pulse',
     offscreen&&'pin-offscreen',waypoint&&'waypoint',caption?.below&&'caption-below',!caption&&'no-caption'].filter(Boolean).join(' ')
-  return <button key={key} title={p.name} aria-label={p.id+' '+p.name} aria-hidden={leaving||offscreen} aria-disabled={busy||pending||leaving}
+  return <button key={key} title={p.name} aria-label={p.id+' '+p.name} aria-hidden={leaving||offscreen} aria-disabled={busy||pending||leaving||!!tour||!!trip}
     data-point-id={p.id} aria-busy={!!moving?.waiting} tabIndex={leaving||offscreen||trip?-1:0} onPointerDown={e=>down(e,p.id)}
-    disabled={!!trip}
+    disabled={!!trip||!!tour}
    onPointerEnter={e=>{if(candidate&&e.pointerType!=='touch')hoverCandidate(p.id)}} onPointerLeave={()=>clearHover(p.id)}
    onFocus={e=>{if(candidate&&e.currentTarget.matches(':focus-visible'))hoverCandidate(p.id)}} onBlur={()=>clearHover(p.id)}
     onClick={e=>{if(e.detail===0&&!leaving&&!busy&&!pending)show(candidate?'site':'point',p.id)}}
@@ -720,13 +748,13 @@ export default function MapView(){
     <Spinner size={17}/><span>{mapNotice.item}</span>
  </div>}
  {!indoor&&!trip&&<div className="map-tools">
-  <button className="map-search raised" title={n.city+' · '+n.area} onClick={()=>show('city')}><MapPin size={17} color="var(--green)"/><span>{n.city}</span><ChevronDown size={13}/><i/><span>{n.area}</span></button>
+  <button className="map-search raised" title={n.city+' · '+n.area} disabled={!!tour} onClick={()=>show('city')}><MapPin size={17} color="var(--green)"/><span>{n.city}</span><ChevronDown size={13}/><i/><span>{n.area}</span></button>
   <div className="raised tools">
    <button aria-label="探索地点" title="搜索地图上的地点" aria-pressed={exploring} disabled={!ready||busy||pending} className={exploring?'on':'poi-launch'}
     onClick={()=>{ui({mode:'pan'});setMenu(false);setExploring(!exploring)}}><Search size={17}/><span>搜地点</span></button>
-   <button aria-label="添加点位" title="点选添加候选位置" aria-pressed={mode==='add'} disabled={!ready||busy||pending} className={mode==='add'?'on':''}
+   <button aria-label="添加点位" title={tour?'退出演示后可添加点位':'点选添加候选位置'} aria-pressed={mode==='add'} disabled={!!tour||!ready||busy||pending} className={mode==='add'?'on':''}
     onClick={()=>{setLayers(v=>({...v,candidates:true}));ui({mode:mode==='add'?'pan':'add'})}}><MapPinPlus size={18}/><span>添加点位</span></button>
-   <button aria-label="框选对比" title="框选对比" aria-pressed={mode==='box'} disabled={!ready||busy||pending} className={mode==='box'?'on':''}
+   <button aria-label="框选对比" title="框选对比" aria-pressed={mode==='box'} disabled={!!tour||!ready||busy||pending} className={mode==='box'?'on':''}
     onClick={()=>{setLayers(v=>({...v,candidates:true}));ui({mode:mode==='box'?'pan':'box'})}}><Scan size={18}/></button>
    <button ref={menuButton} aria-label="地图图层" title="地图图层" aria-expanded={menu} className={menu?'on':''}
     onClick={()=>{ui({mode:'pan'});setExploring(false);setMenu(!menu)}}><Layers size={18}/></button>
@@ -761,16 +789,20 @@ export default function MapView(){
      <button onClick={()=>setHighlight(undefined)} aria-label="显示整条路线">看全程</button></>:
      <><i/>经店路径{directPath&&<><i/>直达</>}{demo&&' · 合成路网'}</>}
  </div>}
+ {trip&&saved&&!path.length&&<div className="route-key raised">
+   <span>仅显示三处点位 · 刷新轨迹会消耗额度</span>
+ </div>}
  {indoor&&<section className="indoor-card raised">
   <Building2 size={18}/>
   <div><b>{indoor.point.name}</b>
-    <small role="status">{floorStatus==='loading'?'正在请求室内图…':floorStatus==='missing'?'室内图暂不可用，已保留室外点位。':
-      '室内图 · '+(indoor.indoor.truefloor??(indoor.indoor.floor!=null?'楼层索引 '+indoor.indoor.floor:'楼层待核'))+' · 通行请实勘'}</small></div>
+    <small role="status">{floorStatus==='loading'?'正在核实场馆和楼层…':
+      '室内图 · '+(indoor.indoor.floor==null?'楼层待核':indoor.indoor.truefloor??'楼层索引 '+indoor.indoor.floor)+' · 通行请实勘'}</small></div>
   <button aria-label="退出室内地图" onClick={()=>{setIndoor(undefined);fit()}}><X size={16}/></button>
  </section>}
  {demo&&<span className="map-credit"><Navigation size={11} fill="currentColor"/> 合成路网示意 · 非实测地图</span>}
  </div>
  {trip&&route&&<RouteWorkbench key={tripKey} anchor={box} data={bundle} route={route} points={trip}
-  demoPaths={demoPaths} highlight={highlight} onHighlight={setHighlight}/>}</>
+  demoPaths={demoPaths} saved={saved} requested={requestRoute} onRefresh={refreshRoute}
+  highlight={highlight} onHighlight={setHighlight}/>}</>
 }
 

@@ -18,7 +18,8 @@ const maxObserved=100
 export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Props){
  const {network:n}=data
  const demo=n.source==='demo',profile=profiles[n.industry]
- const {focus,config,run,show,busy,pending,toast}=useApp()
+ const {focus,config,run,show,busy,pending,toast,tour}=useApp()
+ const readOnly=busy||pending||!!tour
  const [word,setWord]=useState(profile.rival)
  const [types,setTypes]=useState('')
  const [area,setArea]=useState<Area>('city')
@@ -114,7 +115,7 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
    }
  }
  function watchPoint(p:Item){
-   if(busy||pending||useApp.getState().data!==data)return
+   if(readOnly||useApp.getState().data!==data)return
    if(!active&&observed.length>=maxObserved){setError('观察名单最多保留 100 个地点。');return}
    const next=active?n.competitors.filter(x=>x!==active):[...n.competitors,makePoint(p,'W',true)]
    ui({data:{...data,network:{...n,competitors:next}}})
@@ -129,7 +130,7 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
    return {...rest,id:prefix+i,observed,rent:0}
  }
  function add(p:Item,role:'candidate'|'store'){
-   if(busy||pending||useApp.getState().data!==data)return
+   if(readOnly||useApp.getState().data!==data)return
    const prior=[...n.candidates,...n.stores].find(x=>identical(x,p)||distance(x,p)<5)
    if(prior){setError('该地点与 '+prior.id+' 重合，请选择其他位置。');return}
    if(role==='candidate'){
@@ -182,11 +183,11 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
        <small>两处相距 {entryDistance} 米，将按{atEntry?'导航入口':'POI 坐标'}测算步行。</small>
      </div>}
      <div className="poi-actions">
-      <button disabled={busy||pending} onClick={()=>add(located??chosen,'candidate')}>加入候选</button>
-      <button disabled={busy||pending} onClick={()=>add(located??chosen,'store')}>加入已有店</button>
-      <button disabled={busy||pending} aria-pressed={!!active} onClick={()=>watchPoint(chosen)}>{active?'移出观察':'加入观察'}</button>
+      <button disabled={readOnly} onClick={()=>add(located??chosen,'candidate')}>加入候选</button>
+      <button disabled={readOnly} onClick={()=>add(located??chosen,'store')}>加入已有店</button>
+      <button disabled={readOnly} aria-pressed={!!active} onClick={()=>watchPoint(chosen)}>{active?'移出观察':'加入观察'}</button>
      </div>
-     <small>观察名单仅供复查。新位置需核实入口、租金与可租状态。</small>
+     <small>{tour?'演示期间可浏览地点，退出演示后可修改选区。':'观察名单仅供复查。新位置需核实入口、租金与可租状态。'}</small>
     </div>:<>
     {!watch&&<form onSubmit={e=>{e.preventDefault();last.current=undefined;void find()}}>
       <div className="poi-search">
@@ -233,7 +234,7 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
     </form>}
     {watch?<p>本次选区的观察名单，单独保存，不参与竞争评分。</p>:result?
      <div className="poi-summary" role="status">{result.service} · 本页 {priority.length} 处<br/>距离参考点为 {centre||'商圈中心'}</div>:
-     <p>{demo?'在本机合成样本中检索。':'在'+n.city+'检索高德地点。'}{region.length?'已选好范围，点击搜索查看结果。':area==='viewport'?'移动地图后点击搜索。':'可输入关键词，也可清空后选择类别。'}</p>}
+     <p>{demo?'在本机合成样本中检索。':'在'+n.city+'检索高德地点。输入联想和搜索都会向高德发送关键词并占用额度。'}{region.length?'已选好范围，点击搜索查看结果。':area==='viewport'?'移动地图后点击搜索。':'可输入关键词，也可清空后选择类别。'}</p>}
     {!busySearch&&!priority.length&&(watch||result)&&<p>{watch?'还没有加入观察的地点。':otherFilters&&result?.items.length?'当前筛选无匹配，可清空筛选。':'没有匹配地点，试试扩大范围。'}</p>}
     <div className="poi-results">{priority.map((p,i)=><button key={p.id} onClick={()=>select(p)}>
       <b>{i+1}</b><span>{p.name}<small>{p.address||p.category||p.group||n.area}{p.rating!=null?' · '+p.rating+' 分':''}</small></span>

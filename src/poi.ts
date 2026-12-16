@@ -132,8 +132,13 @@ function jsPage(session:AMapSession,q:Query,signal:AbortSignal){
        return
      }
      const reason=String(result?.info??result)
-     if(/OVER_LIMIT|QPS|EXCEEDED|TOO_FREQUENT/i.test(reason))fail(new OnlineError('地点查询受限，请稍后重试。','quota'))
-     else if(/INVALID_USER|USERKEY|PRIVILEGES|NO_EFFECTIVE_INTERFACE/.test(reason))fail(new OnlineError('地点搜索未获授权，请核对 JS API 配置。','auth'))
+     const code=String(result?.infocode??result?.code??reason)
+     if(/OVER_LIMIT|QPS|EXCEEDED|TOO_FREQUENT|DAILY_LIMIT|QUOTA/i.test(reason)||
+       /^(?:429|100(?:03|04|10|14|15|19|20|21|29|44|45))$/.test(code))
+       fail(new OnlineError('地点查询受限，请核对配额或稍后重试。','quota'))
+     else if(/INVALID_USER|USERKEY|PRIVILEGES|NO_EFFECTIVE_INTERFACE|USER_KEY_RECYCLED/i.test(reason)||
+       /^(?:401|403|100(?:01|02|05|06|07|08|09|12|13|22|23|26|41))$/.test(code))
+       fail(new OnlineError('地点搜索未获授权，请核对 JS API 配置。','auth'))
      else fail(new Error('JS 地点查询暂不可用'))
    }
    if(q.center)search.searchNearBy(q.keywords,asMapData(session,q.center),q.radius,cb)

@@ -21,6 +21,8 @@
 .mapview .pin.competitors{background:#d75b28;width:25px;height:25px}
 .mapview .pin.observed{background:#8653bf}
 .mapview[data-review] .pin.waypoint{opacity:1;pointer-events:none}
+.workspace.in-tour .mapview .pin:disabled{opacity:1;cursor:default;pointer-events:none}
+.workspace.in-tour .mapview .map-search:disabled{opacity:1}
 .mapview[data-review] .pin.waypoint:not(.candidates) small{display:none}
 .mapview[data-review] .route-key{top:var(--edge);bottom:auto;max-width:calc(100% - var(--edge)*2)}
 .mapview[data-review] .route-key i{flex:none}

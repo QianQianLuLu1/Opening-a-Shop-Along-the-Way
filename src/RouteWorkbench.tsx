@@ -4,7 +4,7 @@ import {ArrowRight,ArrowUpRight,CheckCircle2,ChevronDown,ChevronUp,ClipboardEdit
 import {BusyLabel,Spinner,useActivity} from './Feedback'
 import {Notice} from './MotionUI'
 import {compactLayout,onlineApi,standAlone,ui,useApp,type Leg} from './store'
-import {currentPlan,duration,label as planName,type Data,type Point,type Route} from './types'
+import {currentPlan,duration,label as planName,type Data,type Point,type Route,type RouteReview} from './types'
 import {scenarioSummary,yuan} from './scenarios'
 import {presentation} from './timing'
 import type {Pair} from './mapScene'
@@ -63,7 +63,7 @@ function Handoff({points,walk,blocked}:{points:Point[],walk?:Trip,blocked:boolea
     const before=useApp.getState()
     if(blocked||request.current||before.data?.network.source!=='live'||standAlone)return
     const controller=request.current=new AbortController()
-    const reveal=presentation(700,controller.signal)
+    const reveal=presentation(240,controller.signal)
     setStatus('busy')
     try{
       const stops=points.map(({id,poiId,lng,lat,name})=>({id,poiId,lng,lat,name}))
@@ -183,28 +183,63 @@ function LegDetails({leg,title,value,localPath,kind,highlight,onHighlight}:Selec
   </div>
 }
 
+type Times={first:number|null,second:number|null,direct:number|null}
+function walkingDetour({first,second,direct}:Times){
+  if(first==null||second==null||direct==null||direct>900||first+second<direct-1)return null
+  return Math.max(0,first+second-direct)
+}
+
+function Calculation({times,walk,compact=false}:{times:Times,walk:number|null,compact?:boolean}){
+  const {first,second,direct}=times
+  if(walk==null||first==null||second==null||direct==null)return null
+  const raw=first+second-direct
+  return <p className="review-math">
+    {!compact&&<>经店两段减去直达，用时多 <b>{yuan(walk)} 秒</b><br/></>}
+    {yuan(first)} ＋ {yuan(second)} − {yuan(direct)} ＝ {yuan(raw)} 秒
+    {raw<0&&<><br/>分段取整相差不超过 1 秒，按 0 秒计。</>}
+  </p>
+}
+
+function ReferenceTimes({title,times,active}:{title:string,times:Times,active:boolean}){
+  const walk=walkingDetour(times)
+  const time=(x:number|null)=>x==null?'待核实':yuan(x)+' 秒'
+  return <section role="group" aria-label={title} className={'review-reference'+(active?' current':'')}>
+    <div><h3>{title}</h3><small>{active?'用于当前推荐':'保留作对照'}</small></div>
+    {walk!=null?<Calculation times={times} walk={walk} compact/>:
+      <p className="review-math">到店 {time(times.first)}，离店 {time(times.second)}，直达 {time(times.direct)}。绕行待核实。</p>}
+  </section>
+}
+
 type ReviewProps=Selection&{
   anchor:RefObject<HTMLElement>,data:Data,route:Route,points:Trip,demoPaths?:TrackPaths
+  saved?:RouteReview,requested:boolean,onRefresh:()=>void
 }
 function closeReview(){
   const {show,tour}=useApp.getState()
   show()
   if(tour&&compactLayout.matches)ui({panel:'chat'})
 }
-export function RouteWorkbench({anchor,data,route,points,demoPaths,highlight,onHighlight}:ReviewProps){
+export function RouteWorkbench({anchor,data,route,points,demoPaths,highlight,onHighlight,saved,requested,onRefresh}:ReviewProps){
   const {evidence,routeError,retryRoute,show,goto,openReview,applyReview,previewScenario,pending,busy,tour,panel}=useApp()
   const {network:n,settings:s}=data
   const [start,site,end]=points
   const demo=n.source==='demo'
   const [container,setContainer]=useState<Element|null>(null)
   const closeButton=useRef<HTMLButtonElement>(null)
+  const body=useRef<HTMLDivElement>(null)
+  const error=useRef<HTMLDivElement>(null)
   const [collapsed,setCollapsed]=useState(false)
   const [drawing,setDrawing]=useState(demo)
-  const loading=demo?drawing:!routeError&&!evidence
+  const loading=demo?drawing:requested&&!routeError&&!evidence
   useActivity(loading)
   useLayoutEffect(()=>{
     setContainer(anchor.current?.closest('.workspace')??null)
   },[anchor])
+  useLayoutEffect(()=>{
+    if(!saved||collapsed||!requested)return
+    if(routeError)error.current?.scrollIntoView({block:'nearest'})
+    else if(evidence)body.current?.scrollTo({top:0})
+  },[saved,collapsed,requested,routeError,evidence])
   useEffect(()=>{
     if(compactLayout.matches&&panel!=='map'&&useApp.getState().modal==='route')show()
   },[panel,show])
@@ -212,7 +247,7 @@ export function RouteWorkbench({anchor,data,route,points,demoPaths,highlight,onH
     // Start the synthetic trace after the dock has actually been mounted.
     if(!container||!demo)return
     const controller=new AbortController()
-    void presentation(700,controller.signal)().then(()=>{if(!controller.signal.aborted)setDrawing(false)})
+    void presentation(200,controller.signal)().then(()=>{if(!controller.signal.aborted)setDrawing(false)})
     return ()=>controller.abort()
   },[container,demo])
   useLayoutEffect(()=>{
@@ -238,26 +273,30 @@ export function RouteWorkbench({anchor,data,route,points,demoPaths,highlight,onH
   },[container])
   if(!container)return null
   const wait=s.waitSeconds?.[site.id]??0
-  const matrix=route.via[site.id]
+  const matrix:Times={first:n.times[start.id]?.[site.id]??null,second:n.times[site.id]?.[end.id]??null,
+    direct:n.times[start.id]?.[end.id]??null}
   const legs=evidence?.legs
   const direct=evidence?.direct
-  const difference=direct&&legs?.length===2?legs[0].seconds+legs[1].seconds-direct.seconds:null
-  const qualified=!!(direct&&legs?.length===2&&legs.every(l=>Number.isFinite(l.seconds)&&l.seconds>0&&l.seconds<=86400)&&
-    difference!=null&&difference>=-1&&Number.isFinite(direct.seconds)&&direct.seconds>0&&direct.seconds<=900)
-  const walking=qualified?Math.max(0,difference!):route.walkVia?.[site.id]??(matrix==null?null:matrix-wait)
+  // Each group owns its entire triple. A missing direct path cannot borrow a
+  // baseline from the matrix or the previously accepted planning result.
+  const preview:Times={first:legs?.[0]?.seconds??null,second:legs?.[1]?.seconds??null,direct:direct?.seconds??null}
+  const previewWalk=legs?.length===2&&direct&&[...legs,direct].every(l=>
+    Number.isFinite(l.seconds)&&l.seconds>0&&l.seconds<=86400)?walkingDetour(preview):null
+  const qualified=previewWalk!=null
+  const walking=previewWalk??route.walkVia?.[site.id]??null
   const extra=walking==null?null:walking+wait
   const remaining=extra==null?null:s.limit-extra
-  const changed=qualified&&matrix!=null?Math.round(extra!-matrix):null
-  const reviewed=route.reviewed?.includes(site.id)
-  const first=legs?.[0]?.seconds??(evidence?null:n.times[start.id]?.[site.id]??null)
-  const second=legs?.[1]?.seconds??(evidence?null:n.times[site.id]?.[end.id]??null)
-  const base=direct?.seconds??(evidence?null:route.direct)
-  const formula=walking!=null&&first!=null&&second!=null&&base!=null&&
-    Math.abs(first+second-base-walking)<.005
+  const current=route.via[site.id]
+  const changed=qualified&&current!=null?Math.round(extra!-current):null
+  const details=demo?matrix:preview
   const trial=demo&&!tour&&data.result.inspections?.find(item=>item.site===site.id&&item.routeId===route.id)
   const plan=currentPlan(data)
   const selected={highlight,onHighlight}
-  const canEdit=!busy&&!pending
+  const canEdit=!busy&&!pending&&!tour
+  const refresh=saved&&<button type="button" className="review-reload" disabled={!canEdit||loading}
+    aria-busy={loading} aria-label="刷新高德路线" onClick={onRefresh}>
+    {loading?<><Spinner size={15}/>刷新中…</>:<><RefreshCw size={15}/>刷新高德路线</>}
+  </button>
   const label=remaining==null?'待核实':remaining<0?'超出 '+Math.round(-remaining)+' 秒':'还剩 '+Math.round(remaining)+' 秒'
   return createPortal(<dialog open className={'route-workbench'+(collapsed?' collapsed':'')} aria-labelledby="route-title"
     aria-modal="false" aria-busy={loading}>
@@ -269,34 +308,42 @@ export function RouteWorkbench({anchor,data,route,points,demoPaths,highlight,onH
         aria-controls="route-body" onClick={()=>setCollapsed(!collapsed)}>{collapsed?<ChevronUp size={18}/>:<ChevronDown size={18}/>}</button>
       <button type="button" ref={closeButton} onClick={closeReview} aria-label="关闭" title="关闭路线复核"><X size={18}/></button>
     </header>
-    <div id="route-body" className="review-scroll" hidden={collapsed}>
+    <div id="route-body" ref={body} className="review-scroll" hidden={collapsed}>
       <div className="review-journey"><span>{start.name}</span><ArrowRight size={13}/>
         <b>{site.id} {site.name}</b><ArrowRight size={13}/><span>{end.name}</span></div>
-      {loading?<>
+      {loading&&!saved?<>
         <div className="route-skeleton" aria-hidden="true">
           {['直接步行','起点至门店','门店至目的地'].map(title=><div className="d-row" key={title}><span>{title}</span><i/></div>)}
         </div>
         <div role="status" className="route-wait"><Spinner/>{demo?'正在核对合成路线的两段步行时间…':'正在复核高德直达与经店路线…'}</div>
       </>:<>
         <div className={'route-summary'+(remaining!=null&&remaining<0?' over':'')} role="status">
-          <div><span>额外用时</span><small>上限 {s.limit} 秒</small></div>
+          <div><span>{demo?'额外用时':qualified?'本次预览 · 额外用时':saved?'已采用复核 · 额外用时':'原始矩阵 · 额外用时'}</span><small>上限 {s.limit} 秒</small></div>
           <div><strong>{extra==null?'待核实':Math.round(extra)+' 秒'}</strong><b>{label}</b></div>
           <p>{walking!=null&&'绕行 '+Math.round(walking)+' 秒 + 等待 '+wait+' 秒。'}
-            {demo?'蓝线为合成路径。':qualified?'根据本次高德详细规划。':'按当前测算显示，详细规划待核实。'}</p>
+            {demo?'蓝线为合成路径。':qualified?'应用后才会重新选址。':saved?'已计入推荐。':'详细规划待核实。'}</p>
         </div>
         {qualified&&<div className="review-diff">
-          <span>{reviewed?'已采用复核':'当前测算'} {matrix==null?'待核实':Math.round(matrix)+' 秒'}</span>
+          <span>{saved?'已采用复核':'当前测算'} {current==null?'待核实':Math.round(current)+' 秒'}</span>
           <b>{changed==null?'可补充证据':changed===0?'两者相同':(changed>0?'多 ':'少 ')+Math.abs(changed)+' 秒'}</b>
         </div>}
-        {routeError&&<div className="review-error" role="alert">{routeError}
-          <button className="retry" onClick={retryRoute}><RefreshCw size={14}/>重新复核</button></div>}
-        <div className="review-subhead"><h3>{demo?'合成步行明细':evidence?'高德步行复核':'步行矩阵'}</h3>
+        {!demo&&<div className="review-baselines">
+          <ReferenceTimes title="原始步行矩阵" times={matrix} active={!saved}/>
+          {saved&&<ReferenceTimes title="已采用复核" times={saved} active/>}
+        </div>}
+        {routeError&&<div className="review-error" role="alert" ref={error}>{routeError}
+          {saved?' 已保留原复核。':<button className="retry" onClick={retryRoute}><RefreshCw size={14}/>重新复核</button>}</div>}
+        {saved&&<div className="review-refresh">
+          {evidence&&refresh}
+          <p>{!requested?'本次仅查看已采用的用时。':''}刷新将向高德查询三段路线和步行轨迹，消耗调用额度。</p>
+        </div>}
+        {(demo||evidence)&&<section role="group" aria-label={demo?'合成步行明细':'本次预览'}>
+        <div className="review-subhead"><h3>{demo?'合成步行明细':'本次预览'}</h3>
           <small>点路段定位</small></div>
-        <LegDetails {...selected} kind="direct" title="直达" leg={direct} localPath={demoPaths?.direct} value={base}/>
-        <LegDetails {...selected} kind="first" title="起点至门店" leg={legs?.[0]} localPath={demoPaths?.first} value={first}/>
-        <LegDetails {...selected} kind="second" title="门店至终点" leg={legs?.[1]} localPath={demoPaths?.second} value={second}/>
-        {formula&&<p className="review-math">经店两段减去直达，用时多 <b>{yuan(walking)} 秒</b><br/>
-          {yuan(first)} ＋ {yuan(second)} − {yuan(base)} ＝ {yuan(walking)}</p>}
+        <LegDetails {...selected} kind="direct" title="直达" leg={direct} localPath={demoPaths?.direct} value={details.direct}/>
+        <LegDetails {...selected} kind="first" title="起点至门店" leg={legs?.[0]} localPath={demoPaths?.first} value={details.first}/>
+        <LegDetails {...selected} kind="second" title="门店至终点" leg={legs?.[1]} localPath={demoPaths?.second} value={details.second}/>
+        <Calculation times={details} walk={demo?walking:previewWalk}/>
         {trial&&trial.after&&trial.testWait!=null&&trial.testWait>wait&&<button type="button" className="review-trial"
           disabled={!canEdit} onClick={()=>{
             previewScenario(site.id,trial.testWait!)
@@ -308,25 +355,28 @@ export function RouteWorkbench({anchor,data,route,points,demoPaths,highlight,onH
         {evidence&&<>
           <p className="review-distance">经店共 {evidence.meters} 米 · {evidence.seconds} 秒{direct&&'，直达见灰色虚线。'}</p>
           {!qualified&&<p className="review-warning">{!direct?'缺少直达规划。':direct.seconds>900?'直达超过 15 分钟。':
-            difference!=null&&difference < -1?'经店比直达更快，需实走核对。':'复核数据不完整。'}本次结果未计入推荐。</p>}
+            legs?.length===2&&legs[0].seconds+legs[1].seconds<direct.seconds-1?'经店比直达更快，需实走核对。':'复核数据不完整。'}本次结果未计入推荐。</p>}
           {highlight?.alternative&&<p className="review-warning">备选路线仅供查看。请切回整条路线后再采用首选规划。</p>}
           {evidence.warnings.map((text,i)=><p className="review-warning" key={i}>{text}</p>)}
           <details className="review-source"><summary>调用依据与导航说明</summary>
+            {evidence.calls!=null&&<p>本次路线复核请求 {evidence.calls} 次，含重试和 MCP 握手。</p>}
             {evidence.mcpFirstLegSeconds!=null&&<p>MCP 首段用时 {evidence.mcpFirstLegSeconds} 秒</p>}
             {!legs?.some(l=>l.segments?.length)&&evidence.steps.map((text,i)=><p key={i}>{i+1}. {text}</p>)}
             <p>{evidence.tools.join(' · ')}</p>
           </details>
         </>}
-        {!demo&&<FieldLinks points={points} route={points}/>}
+        </section>}
+        {!demo&&!tour&&<FieldLinks points={points} route={points}/>}
         {!tour&&<button className="review-lab" onClick={()=>goto('lab')}>返回验证实验室 <ArrowRight size={14}/></button>}
         <Notice inside/>
       </>}
     </div>
-    {!collapsed&&!loading&&<footer>
-      {!demo&&evidence&&<button type="button" className="review-apply" disabled={!canEdit||!qualified||highlight?.alternative}
+    {!collapsed&&(!loading||saved)&&<footer>
+      {!evidence&&refresh}
+      {!demo&&!tour&&evidence&&<button type="button" className="review-apply" disabled={!canEdit||!qualified||highlight?.alternative}
         onClick={applyReview}><CheckCircle2 size={16}/>应用这次复核</button>}
       {tour?<button type="button" className="review-apply" onClick={closeReview}>继续决策演示 <ArrowRight size={16}/></button>:
-       n.candidates.some(p=>p.id===site.id)&&<button type="button" className="review-edit" disabled={!canEdit}
+       n.candidates.some(p=>p.id===site.id)&&<button type="button" className="review-edit" disabled={!canEdit||loading}
         onClick={()=>openReview(site.id)}><ClipboardEdit size={16}/>记录等待与报价</button>}
     </footer>}
   </dialog>,container)

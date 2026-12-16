@@ -47,6 +47,20 @@
 .route-workbench .route-summary p {font-size:12px;line-height:1.5;margin-top:4px}
 .review-diff {padding:9px 0 0;font-size:12px;color:var(--muted)}
 .review-diff b {color:var(--ink)}
+.review-baselines {margin:12px 0 0;border-bottom:1px solid var(--line)}
+.review-reference {padding:9px 0;border-top:1px solid var(--line);color:#546b61}
+.review-reference>div {display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.review-reference h3 {font-size:13px}
+.review-reference small {font-size:11px;color:inherit}
+.review-reference.current {color:#036d52}
+.review-reference .review-math {color:inherit;font-size:13px;margin:3px 0 0;font-variant-numeric:tabular-nums}
+.review-refresh {margin:12px 0}
+.review-refresh button {
+  width:100%;min-height:40px;color:#09624f;background:#f1faf6;border:1px solid #c4dfd5;
+  border-radius:9px;gap:6px;font-weight:600
+}
+.review-refresh button:hover:enabled {background:#e5f4ee}
+.review-refresh p {margin-top:6px;font-size:12px;color:#556b62}
 .review-subhead {margin:16px 0 6px}
 .review-subhead small {font-size:11px}
 .review-leg {padding-block:3px;border-block-end:1px solid var(--line)}
@@ -80,6 +94,7 @@
   margin:8px 0;padding:8px 10px;background:#fff4e9;border-radius:8px;color:#8a4311;font-size:12px
 }
 .route-workbench .route-wait {background:var(--soft);color:#04634c}
+.route-workbench .review-error {scroll-margin-block:10px}
 .review-error .retry {display:flex;min-height:30px;font-weight:600}
 .review-math {margin-block:12px;color:#466257;font-size:12px;line-height:1.8}
 .review-trial {display:grid;gap:4px;text-align:left;width:100%;padding:12px;border-radius:10px;background:#edf7f3;color:#00674f}
@@ -91,8 +106,8 @@
 .route-workbench footer button {
   flex:1;min-height:38px;white-space:nowrap;border-radius:9px;gap:4px;font-weight:600;font-size:13px
 }
-.review-apply,.field-links .in-trip button,.field-links .in-trip a {background:#087f63;color:white}
-.review-apply:hover:enabled,.field-links .in-trip button:hover:enabled,.field-links .in-trip a:hover {background:#05654f;color:white}
+.review-apply,.route-workbench footer .review-reload,.field-links .in-trip button,.field-links .in-trip a {background:#087f63;color:white}
+.review-apply:hover:enabled,.route-workbench footer .review-reload:hover:enabled,.field-links .in-trip button:hover:enabled,.field-links .in-trip a:hover {background:#05654f;color:white}
 .review-edit {border:1px solid #c3dcd3;background:#f2f9f6;color:#00644d}
 .review-edit:hover:enabled {background:#e6f5ee}
 .field-links {max-width:100%;min-width:0;margin-top:12px;padding-top:9px;border-top:1px solid var(--line)}
@@ -133,6 +148,9 @@
   .route-workbench .field-qr img {width:clamp(144px,calc(46dvh - 130px),222px)}
   .route-workbench .route-summary {padding:9px 12px}
   .route-workbench .route-summary strong {font-size:22px}
+  .review-focus,.review-refresh button,.review-steps button,.review-steps summary,.review-source summary,.walk-links summary {min-height:40px}
+  .review-steps summary,.review-source summary {line-height:40px}
+  .review-check,.review-alternative {min-height:36px}
   .review-journey {padding-block:9px}
 }
 @media(max-height:520px) and (max-width:1000px){
