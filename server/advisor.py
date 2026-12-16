@@ -53,9 +53,17 @@ def _candidate(text, net):
 _WAIT = re.compile(
     rf"(?P<delta>多|少)?(?:排队(?:等候|等待|时长|时间)?|等候|等待|等|取餐耗时|结账耗时)"
     rf"(?:要|了|需要|为|是|调整为|调整到|改到|改成|改为|设为|到|用时|再)*"
-    rf"(?P<adjust>增加|减少|多|少)?(?P<amount>{_AMOUNT})(?P<unit>秒钟?|分钟|分半)"
+    rf"(?P<adjust>增加|减少|多|少)?(?P<amount>{_AMOUNT})(?P<unit>秒钟?|分钟|分半|分(?!之))"
     rf"(?:(?P<tail>{_AMOUNT})秒)?"
 )
+_RENT_LABELS = {"月租金", "月租", "租金", "租"}
+_EXIT = re.compile(r"(?<![A-Z0-9])(?:M\d+(?![A-Z0-9])|[A-Z](?:号?口|出入口|出口))")
+_SHOP = re.compile(r"(?<![A-Z0-9])([A-Z]|S\d+)(?![A-Z0-9]|号?口|出入口|出口)")
+_NEXT_SHOP = re.compile(r"(?<=[秒分元半万千%折成])(?:和|且|并|还有)?"
+                        r"(?=(?:[A-Z]|S\d+)(?:店|号店|点位|点|号)?(?:再|的|排队|等|取餐耗时|结账耗时|报价|租金|房租|月租|涨租|降租|谈到))")
+_NEGATIVE = re.compile(r"(?:等|等待|等候|取餐耗时|结账耗时|排队|报价|租金|房租|月租|预算)(?:要|了|需要|为|是|调整为|调整到|改到|改成|改为|设为|到|谈到|时间)*[-−]\d")
+_FOLLOW_UP_PRICE = re.compile(rf"^(?:那|再|还能|能否|能不能)*(?P<op>降|减|涨|加|便宜|让)(?P<to>到|至)?"
+                              rf"(?P<price>{_AMOUNT}(?:万|千|成|%|元))")
 
 
 def scenario_intent(text, current, net, focus=None):
@@ -63,16 +71,26 @@ def scenario_intent(text, current, net, focus=None):
     clean = _normalize(text).replace("半分钟", "30秒")
     if re.search("重置|恢复默认", clean):
         return local_intent(clean, current, net), None, ""
+    if _NEGATIVE.search(clean):
+        return {}, None, "请填写非负的等待时间、月租或预算。本次未改变任何条件。"
+    clean = _NEXT_SHOP.sub(",", clean)
+    clean = re.sub(r"(?<=[\d一二两三四五六七八九]万)([1-9一二两三四五六七八九])(?=元|[,;。!?、]|$)", r"\1千", clean)
     sites = {p.id:p for p in net.candidates + net.stores}
     site = sites.get(focus)
     waits = dict(current.waitSeconds)
     pieces = []
-    for part in re.split(r"[,;。!?，]|然后|同时|并且", clean):
-        found = re.search(r"(?<![A-Z0-9])([A-Z]|S\d+)(?![A-Z0-9]|号?口|出入口|出口)", part)
-        named = _candidate(part, net)
+    for part in re.split(r"[,;。!?，、]|然后|同时|并且", clean):
+        found = _SHOP.search(part)
+        if len(set(_SHOP.findall(part))) > 1 and re.search("排队|等|耗时|租金|月租|报价|房租|谈到", part):
+            return {}, None, "请分别说明每家店的等待时间或月租报价。本次未改变任何条件。"
+        named = _candidate(part, net) or next((p for p in net.stores if len(p.name)>1 and _normalize(p.name) in part), None)
         if named or found:
             site = named or sites.get(found[1])
-        if found and not site and re.search("租金|月租|报价|谈到", part):
+        elif _EXIT.search(part) or any(_normalize(p.name) in part for p in net.exits):
+            # An explicit station supersedes the previous shop, even if its
+            # exit letter is also a candidate identifier.
+            site = None
+        if found and not site and re.search("租金|月租|房租|报价|谈到", part):
             return {}, None, "请指定本轮候选店，未能识别这个点位。"
         wait = _WAIT.search(part)
         if wait:
@@ -90,12 +108,18 @@ def scenario_intent(text, current, net, focus=None):
                 return {}, site.id, "等待时间需为 0 至 3600 整秒，本次未改变任何条件。"
             waits[site.id] = int(seconds)
             part = part[:wait.start()] + part[wait.end():]
-        # A lease negotiation updates one offer, never the total rent budget.
-        if re.search(r"(?:月租|租金|报价|房租)?(?:再)?谈到|报价(?:改为|为|到)?(?=\d)", part):
+        # Distinguish a shop's quote from an explicit total rent budget. A
+        # second clause can refer back to the shop without repeating its ID.
+        part = re.sub(r"(?:月租|租金|报价|房租)?(?:再)?谈到", "租金改为", part)
+        part = re.sub(r"报价|房租", "租金", part)
+        if follow := _FOLLOW_UP_PRICE.match(part):
+            op = "降" if follow["op"] in ("便宜", "让") else follow["op"]
+            part = "租金" + op + (follow["to"] or "") + follow["price"] + part[follow.end():]
+        if any(m["key"] in _RENT_LABELS for m in _PARAMETERS.finditer(part)):
             if not site or site not in net.candidates:
-                return {}, None, "请指定谈租的候选店，例如“C 店租金谈到 23000 元”。"
-            part = re.sub(r"(?:月租|租金|报价|房租)?(?:再)?谈到|报价(?:改为|为|到)?(?=\d)",
-                          site.id + "店租金改为", part)
+                return {}, None, "请指定谈租的候选店，例如“C 店租金谈到 23000 元”。调整总额请说“总预算”。"
+            if not named and not found:
+                part = site.id + "店" + part
         pieces.append(part)
     patch = local_intent(",".join(pieces), current, net)
     if waits != current.waitSeconds:
@@ -116,7 +140,7 @@ def _amounts(text, current, net, patch):
         prefix = text[previous:m.start()]
         previous = m.end()
         site = None
-        if label in {"月租金", "月租", "租金", "租"}:
+        if label in _RENT_LABELS:
             target = re.search(r"([A-T])(?:点位|点|店|号)?的?$", prefix)
             site = _candidate(prefix, net)
             if target and not site:  # Unknown point must not change the total budget.
@@ -157,7 +181,7 @@ def local_intent(text: str, current: Settings, net: Network) -> dict:
     if re.search("重置|恢复默认", text):
         return defaults(net.industry).model_dump()
     patch = {}
-    if re.search("切换|改用|采用|查看|使用|选择",text):
+    if re.search("切换|换成|改用|采用|查看|使用|选择",text):
         if "综合" in text:
             patch["strategy"] = "balanced"
         elif "覆盖优先" in text:
@@ -293,34 +317,130 @@ def _describe_gap(net, r):
     return text + "这是扩店假设，未改变当前推荐。"
 
 
-def scenario_answer(net, settings, result, before, site_id):
-    strategy = "balanced" if settings.strategy == "balanced" else "best"
-    new, old = result[strategy], before[strategy]
+def _portfolio_metrics(result, settings, ids):
+    """Evaluate any old portfolio under today's waits, prices and route evidence."""
+    gain = value = 0
+    weight = elapsed = 0.
+    sites = result["context"]["sites"]
+    for row in result["routes"]:
+        if row["old"] or row["unknown"]:
+            continue
+        hits = [i for i in ids if row["via"][i] is not None and row["via"][i] <= settings.limit]
+        if not hits:
+            continue
+        gain += 1
+        weight += row["weight"]
+        elapsed += min(row["via"][i] for i in hits) * row["weight"]
+        value += round(max(sites[i]["factor"] for i in hits) * row["weight"] * 1e8)
+    return gain, round(weight*1e8)/1e8, value/1e8, round(elapsed/(weight or 1)*1e8)/1e8
+
+
+def _display_pair(a, b, digits):
+    precision = digits if round(a, digits) != round(b, digits) else 8
+    return [f"{x:.{precision}f}".rstrip("0").rstrip(".") for x in (a, b)]
+
+
+def decision_reason(settings, result, previous=None, site_id=None):
+    """Explain the first deciding condition in the current ranking."""
+    best = result["balanced" if settings.strategy == "balanced" else "best"]
+    alternatives = result.get("alternatives", {})
+    runner = alternatives.get("runnerUp")
+    if previous and previous["ids"] and previous["ids"] != best["ids"]:
+        rival = previous["ids"]
+    else:
+        rival = alternatives.get("bySite", {}).get(site_id, runner["ids"] if runner else [])
+    rents = {row["id"]:round(row["rent"]*100) for row in result["finance"]}
+    pick = pair(best)
+    if not rival:
+        if not settings.count:
+            return "可新增门店数为 0，暂缓开店。"
+        if not best["ids"]:
+            return "当前预算和时间上限内，没有可确认新增覆盖的组合。"
+        if site_id in settings.exclude:
+            return f"{site_id} 店已排除，本轮不参与比较。"
+        if rents.get(site_id, 0) > round(settings.budget*100):
+            return f"{site_id} 店月租超出总预算 {_money(rents[site_id]/100-settings.budget)} 元。"
+        if site_id in alternatives.get("bySite", {}):
+            if site_id in best["ids"]:
+                return f"当前约束下，没有可替换 {site_id} 店的有效组合。"
+            return f"当前约束下，包含 {site_id} 店的组合无法确认新增覆盖。"
+        return f"当前约束下，只有 {pick} 能确认新增覆盖。"
+    other = " + ".join(rival)
+    excluded = [i for i in rival if i not in rents]
+    if excluded:
+        return f"{'、'.join(excluded)} 店已排除，原组合 {other} 不再可选。"
+    if len(rival) > settings.count:
+        return f"{other} 需要 {len(rival)} 家店，超过当前 {settings.count} 家上限。"
+    rent = sum(rents[i] for i in rival)
+    overspend = rent-round(settings.budget*100)
+    if overspend > 0:
+        return f"{other} 月租 {_money(rent/100)} 元，超出总预算 {_money(overspend/100)} 元。"
+    if not best["ids"]:
+        return f"{other} 已无可确认的正权重新增覆盖，暂缓开店。"
+    gain, weight, value, avg = _portfolio_metrics(result, settings, best["ids"])
+    other_gain, other_weight, other_value, other_avg = _portfolio_metrics(result, settings, rival)
+    if settings.strategy == "balanced" and value != other_value:
+        a,b = _display_pair(value, other_value, 3)
+        return f"综合权衡按每条路线取最高点位系数。{pick} 得分 {a}，高于 {other} 的 {b}。"
+    if weight != other_weight:
+        if any(row["weight"] != 1 for row in result["routes"]):
+            a,b = _display_pair(weight, other_weight, 8)
+            return f"{pick} 加权新增覆盖 {a}，高于 {other} 的 {b}。"
+        return f"按当前条件，{pick} 新增 {gain} 条，{other} 新增 {other_gain} 条。"
+    tie = f"都新增 {gain} 条" if gain == other_gain else "加权新增覆盖相同"
+    saving = rent - round(best["rent"]*100)
+    if saving > 0:
+        return f"{pick} 与 {other} {tie}，{pick} 每月少付 {_money(saving/100)} 元。"
+    same = f"{pick} 与 {other} {tie}，月租同为 {_money(rent/100)} 元。"
+    if avg != other_avg:
+        a,b = _display_pair(avg, other_avg, 1)
+        return same + f"{pick} 平均额外耗时 {a} 秒，短于 {other} 的 {b} 秒。"
+    rule = "门店更少" if len(best["ids"]) != len(rival) else "点位编号顺序"
+    return same + f"平均额外耗时也相同，按{rule}选 {pick}。"
+
+
+def scenario_answer(net, settings, result, before, site_id, previous_settings=None):
+    previous_settings = previous_settings or settings
+    new = result["balanced" if settings.strategy == "balanced" else "best"]
+    old = before["balanced" if previous_settings.strategy == "balanced" else "best"]
+    edits = [p for p in net.candidates + net.stores if
+             settings.waitSeconds.get(p.id) != previous_settings.waitSeconds.get(p.id)
+             or settings.rents.get(p.id) != previous_settings.rents.get(p.id)]
+    if edits and not any(p.id == site_id for p in edits):
+        site_id = edits[0].id
     site = next((p for p in net.candidates + net.stores if p.id == site_id), None)
     if not site:
         return ""
-    wait = settings.waitSeconds.get(site_id, 0)
-    intro = f"{site.id} 店等待 {wait} 秒"
-    if site in net.candidates:
-        intro += f"，月租 {_money(settings.rents.get(site_id, site.rent))} 元"
-    delta = new["rent"] - old["rent"]
+    details = []
+    for p in edits or [site]:
+        detail = f"{p.id} 店等待 {settings.waitSeconds.get(p.id, 0)} 秒"
+        if p in net.candidates:
+            detail += f"，月租 {_money(settings.rents.get(p.id, p.rent))} 元"
+        details.append(detail)
+    if settings.budget != previous_settings.budget:
+        details.append(f"总预算 {_money(settings.budget)} 元")
+    if settings.limit != previous_settings.limit:
+        details.append(f"额外耗时上限 {settings.limit} 秒")
+    for p in net.exits:
+        if settings.weights.get(p.id, 1) != previous_settings.weights.get(p.id, 1):
+            details.append(f"{p.id} 权重 {settings.weights.get(p.id, 1):g}")
+    intro = "。".join(details)
     action = f"由 {pair(old)} 改选 {pair(new)}" if old["ids"] != new["ids"] else f"仍选 {pair(new)}"
-    summary = f"{intro}。{action}，新增 {new['gain']} 条"
-    if delta:
-        summary += f"，月租比上一步{'减少' if delta<0 else '增加'} {_money(abs(delta))} 元"
-    summary += "。"
+    summary = f"{intro}。{action}。" if new["ids"] else f"{intro}。建议暂缓开店。"
     prior = {row["id"]:row for row in before["routes"]}
     lost = set(old["covered"]) - set(new["covered"])
-    for row in sorted(result["routes"], key=lambda x:x["id"] not in lost):
+    for row in result["routes"]:
         was = prior.get(row["id"], {}).get("via", {}).get(site_id)
         now = row["via"].get(site_id)
-        if was is not None and now is not None and was <= settings.limit < now and row["id"] in old["covered"]:
+        if (site_id in old["ids"] and row["id"] in lost and was is not None and now is not None
+                and was <= previous_settings.limit and now > settings.limit):
             origin = next(p.name for p in net.exits if p.id == row["exit"])
             dest = next(p.name for p in net.offices if p.id == row["office"])
             summary += f"从{origin}到{dest}，经 {site.id} 店共多用 {now:g} 秒，超过 {settings.limit} 秒上限。"
             break
+    summary += decision_reason(settings, result, old, site_id)
     finance = next((f for f in result["finance"] if f["id"] == site.id), None)
-    if finance and finance["threshold"] is not None:
+    if settings.strategy == "coverage" and finance and finance["threshold"] is not None:
         summary += f"按覆盖优先，{site.id} 店能入选的整元月租上限为 {finance['threshold']:,} 元。"
     return summary
 
@@ -373,14 +493,17 @@ def _field_lines(net, settings, result):
     return lines
 
 
-def respond(text, net, s, r, patch):
+def respond(text, net, s, r, patch, focus=None):
     b=r["balanced"] if s.strategy=="balanced" else r["best"]
-    second=r["second"] if b==r["best"] else r["best"]
+    second=r.get("alternatives",{}).get("runnerUp", r["second"] if b==r["best"] else r["best"])
     profile = PROFILES[net.industry]
     first=(f"建议先考察 {pair(b)}，合计月租 {_money(b['rent'])} 元，可新增覆盖 {b['gain']} 条顺路样本。"
            if b["ids"] else "当前条件下建议暂缓开店。请核查预算、可用出口及门店覆盖。")
     if patch:
         first=f"按最多 {s.count} 家、月租预算 {_money(s.budget)} 元、绕行 {s.limit} 秒重新测算。"+first
+    if not patch and re.search("为什么|为何|没选|同价|没入选|排序依据|推荐理由", text) and not re.search("最近|离地铁近|离站近", text):
+        target = _candidate(_normalize(text), net)
+        return first + decision_reason(s, r, site_id=target.id if target else focus)
     if re.search("风险|实勘|为什么选|临界|核查|会变|复核|优先查|推翻|排队",text):
         target = _candidate(_normalize(text),net)
         note = inspection_summary(net,s,r,target.id if target else None)
@@ -418,6 +541,8 @@ def respond(text, net, s, r, patch):
         return first + _nearest(net, s, r)
     if re.search("客流|热力|销量|营收|人流|多少人",text):
         return (first if patch else "") + "热力以可步行路线的起点和终点各占一半权重计算。缺少实际客流与转化率。可在目标时段按 15 分钟分组记录经过人数与进店人数，再核对保本门槛。"
+    if patch.keys() & {"exclude", "closed", "count", "limit", "budget", "weights"}:
+        return first
     if site := _candidate(_normalize(text), net):
         return first + _site_info(site, r)
     if not b["ids"]:
@@ -429,14 +554,14 @@ def respond(text, net, s, r, patch):
     if re.search("保本|经营|利润|生意|盈利",text):
         return "按当前经营假设，"+"，".join(f"{f['id']} 点每天至少 {f['breakEven']} 单" if f["breakEven"] is not None else f"{f['id']} 点单均贡献不足" for f in r["finance"] if f["id"] in b["ids"])+"。实际订单量需要实勘验证。"
     if re.search("次选|备选|值得|次优",text) and second and second['ids']:
-        return first + _compare(b, second, s)
+        return first + decision_reason(s, r) + _compare(b, second, s)
     base=r["baseline"]
     return first+f"按单店排名选 {pair(base)} 可新增 {base['gain']} 条。组合计算会扣除已被老店覆盖的路线，同一条路线只计一次。"
 
 
 def report(net, s, r):
     b=r["balanced"] if s.strategy=="balanced" else r["best"]
-    alternative=r["second"] if b["ids"]==r["best"]["ids"] else r["best"]
+    alternative=r.get("alternatives",{}).get("runnerUp", r["second"] if b["ids"]==r["best"]["ids"] else r["best"])
     lines=[
         "# 顺路开店 · 扩店决策书", "",
         ("杭州钱江新城 · 合成案例，仅供演示" if net.source=="demo" else "在线会话 · 仅导出经营假设与复核清单，地图证据请在原应用查看"),

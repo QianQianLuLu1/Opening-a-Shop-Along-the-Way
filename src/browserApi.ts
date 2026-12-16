@@ -1,48 +1,51 @@
 import {solve,refreshDemo} from './browserEngine'
-import {localRequest,inspectionText,explainEdit,fieldReport} from './agent'
+import {localRequest,inspectionText,explainEdit,fieldReport,applyOffers,applyLimit,normalize} from './agent'
 import {Data,Settings,Network,label,Industry,currentPlan,profiles,gapSummary} from './types'
+import {decisionReason} from './scenarios'
 
 const seed=(industry:Industry='coffee')=>(window as unknown as {__SHUNLU_CASE__:Record<Industry,{network:Network,settings:Settings}>}).__SHUNLU_CASE__[industry]
 function parse(text:string, settings:Settings, n:Network){
  const s=structuredClone(settings)
  const q=text.replace(/\s+/g,'').replace(/[零一二两三四五六七八九]/g,k=>String('零一二三四五六七八九'.indexOf(k==='两'?'二':k)))
  if(/重置|恢复默认/.test(q))return structuredClone(seed(n.industry).settings)
- if(/切换|改用|采用|查看|使用|选择/.test(q)){
+ if(/切换|换成|改用|采用|查看|使用|选择/.test(q)){
    if(/综合/.test(q))s.strategy='balanced'
    else if(/覆盖优先/.test(q))s.strategy='coverage'
  }
  const count=q.match(/(?:开|选|留|最多|只要|只做|不超过|调回|改为|改成|^)(?:至多|最多)?(\d+)家/)
- const limit=q.match(/(?:绕行|绕路|多走|多花|上限|限制|改到|改为|调为|^)[时长间上限调整到为是改成]*(\d+\.?\d*)(分钟|秒)/)
  const price=q.match(/客单价[为到是改成]*(\d+\.?\d*)/),orders=q.match(/(\d+)单/)
  if(count)s.count=+count[1]
- if(limit&&(limit[0]===q||!/^(\d+\.?\d*)(分钟|秒)$/.test(limit[0])))s.limit=Math.round(+limit[1]*(limit[2]==='分钟'?60:1))
  if(price)s.price=+price[1]
  if(orders)s.orders=+orders[1]
- for(const offer of q.matchAll(/(?:([A-T])(?:点位|点|店|号)?的?)?(?:月租金?|租金|预算)(?:总预算)?(上调|下调|提高|减少|上涨|降低|增加|下降|降|涨|调高|调低|上限|只剩)?[为改到成是至]*(\d+\.?\d*)(万|%|％|成)?/gi)){
-  const id=offer[1]?.toUpperCase(),adjust=offer[2]||'',num=+offer[3],unit=offer[4]
-  const before=id?s.rents[id]??n.candidates.find(p=>p.id===id)?.rent??0:s.budget
-  const sign=/减|降|低|下/.test(adjust)?-1:1
-  const v=['%','％','成'].includes(unit)?Math.round(before*(1+sign*num/(unit==='成'?10:100))):num*(unit==='万'?10000:1)
-  if(id)s.rents[id]=v;else s.budget=v
+ for(const part of q.split(',')){
+  applyOffers(part,s,n)
+  applyLimit(part,s)
+  const exits=part.match(/(?<![A-Z0-9])M\d+(?![A-Z0-9])/g)
+  for(const p of n.exits){
+   const name=normalize(p.name)
+   if(!exits?.includes(p.id)&&!part.includes(name)&&!part.includes(name.replaceAll('口','出口')))continue
+   if(/关闭|关掉|停用|封闭|封路|封了/.test(part)&&!s.closed.includes(p.id))s.closed.push(p.id)
+   if(/恢复|打开|开放|启用/.test(part))s.closed=s.closed.filter(x=>x!==p.id)
+   const weight=part.match(/权重(?:改为|调为|设为|为)?(\d+\.?\d*)/)
+   if(part.includes('权重翻倍'))s.weights[p.id]=(s.weights[p.id]??1)*2
+   else if(weight)s.weights[p.id]=Number(weight[1])
+  }
+  const id=part.match(/(?<![A-Z0-9])([A-T])(?![A-Z0-9]|号?口|出入口|出口)/)?.[1]
+  if(id&&n.candidates.some(p=>p.id===id)){
+    if(/排除|移除|不考虑|去掉/.test(part)&&!s.exclude.includes(id))s.exclude.push(id)
+    else if(/恢复|重新纳入/.test(part))s.exclude=s.exclude.filter(x=>x!==id)
+  }
  }
- const close=/关闭|关掉|停用|封闭/.test(q),open=/恢复|打开|开放|启用/.test(q)
- for(const p of n.exits){
-  if(!q.includes(p.id)&&!q.includes(p.name.replaceAll(' ','')))continue
-  if(close&&!s.closed.includes(p.id))s.closed.push(p.id)
-  if(open)s.closed=s.closed.filter(x=>x!==p.id)
- }
- const exclude=q.match(/(排除|移除|不考虑|去掉|恢复)([A-T])(?!\d)/i)
- if(exclude){
-   const id=exclude[2].toUpperCase()
-   s.exclude=s.exclude.filter(x=>x!==id)
-   if(exclude[1]!=='恢复')s.exclude.push(id)
- }
- if(s.count>4||s.limit>3600||s.budget<0||s.budget>1e9||s.orders>1e6||s.price>1e6||Object.values(s.rents).some(v=>v<0||v>1e9))throw Error('请检查参数。最多 4 家，绕行最多 60 分钟，预算与租金不得为负。')
+ if(Object.values(s.weights).some(v=>v<0||v>1000))throw Error('出口样本权重须在 0 至 1000 之间。')
+ if(s.count>4||s.limit<0||s.limit>3600||s.budget<0||s.budget>1e9||s.orders>1e6||s.price>1e6||Object.values(s.rents).some(v=>v<0||v>1e9))throw Error('请检查参数。最多 4 家，绕行最多 60 分钟，预算与租金不得为负。')
  return s
 }
 
-function explanation(q:string,{settings:s,result:r,network:n}:Data){
- const b=currentPlan({settings:s,result:r,network:n}),alt=label(b)===label(r.best)?r.second:r.best
+function explanation(q:string,data:Data,focusSite?:string){
+ const {settings:s,result:r,network:n}=data
+ const b=currentPlan(data),alt=r.alternatives?r.alternatives.runnerUp:label(b)===label(r.best)?r.second:r.best
+ if(/为什么|为何|没选|同价|没入选|排序依据|推荐理由/.test(q)&&!/最近|离地铁近|离站近/.test(q))
+   return '当前建议 '+label(b)+'。'+decisionReason(data,data,focusSite)
  if(/复核|先查|实勘|现场|风险|临界|核查|推翻|为什么选|排队/.test(q)){
     const target=q.toUpperCase().match(/(?<![A-Z0-9])[A-T](?![A-Z0-9]|口)/)?.[0]
     const check=r.inspections.find(x=>!target||x.site===target)
@@ -72,7 +75,7 @@ function explanation(q:string,{settings:s,result:r,network:n}:Data){
  if(/保本|经营|利润/.test(q))return first+r.finance.filter(v=>b.ids.includes(v.id)).map(v=>v.id+' 点'+(v.breakEven==null?'无法保本':'每日保本 '+v.breakEven+' 单')).join('，')+'。'
  if(alt&&/值得|备选|次选|次优/.test(q)){
   const premium=b.rent-alt.rent+(b.ids.length-alt.ids.length)*s.fixed
-  return first+'备选 '+label(alt)+' 月租 '+alt.rent.toLocaleString()+' 元，新增 '+alt.gain+' 条。'+(premium>0&&s.price>s.variable?'首选日均合计至少多卖 '+Math.ceil(premium/((s.price-s.variable)*s.days))+' 单才能补齐成本差额。':'请结合实勘复核位置条件。')
+  return first+decisionReason(data,data)+'备选 '+label(alt)+' 月租 '+alt.rent.toLocaleString()+' 元，新增 '+alt.gain+' 条。'+(premium>0&&s.price>s.variable?'首选日均合计至少多卖 '+Math.ceil(premium/((s.price-s.variable)*s.days))+' 单才能补齐成本差额。':'请结合实勘复核位置条件。')
  }
  return first+'同一顺路样本只计一次。按单店顺选 '+label(r.baseline)+'，新增 '+r.baseline.gain+' 条。'
 }
@@ -106,8 +109,14 @@ export function offline(path:string,body:unknown){
  if(path==='simulate')return result
  if(intent){
    const focusSite=intent.focusSite
-   const text='message' in intent?intent.message:'changed' in intent&&intent.changed&&focusSite?
-      explainEdit(data,{...req,result:solve(n,req.settings)},focusSite):explanation(req.text!,data)
+   if('message' in intent)return {...data,text:intent.message,focusSite}
+   let text=explanation(req.text!,data,focusSite)
+   const inputs=['budget','limit','count','exclude','closed','strategy','weights','rents','waitSeconds'] as const
+   if(inputs.some(k=>JSON.stringify(s[k])!==JSON.stringify(req.settings[k]))){
+     const before={...req,result:solve(n,req.settings)}
+     if('changed' in intent&&intent.changed)text=explainEdit(data,before,focusSite)
+     else text+=decisionReason(before,data,focusSite)
+   }
    return {...data,text,focusSite}
  }
  if(path==='report')return {markdown:printout(data)}

@@ -351,11 +351,18 @@ export function solve(n:Network,s:Settings):Result {
   context.balancedValue=weighted.values.get(balanced)??0
   const best=plan(first),other=plan(balanced),singles=singleRows.map(t=>plan(t))
   const active=s.strategy==='balanced'?other:best,second=plans[1]??null
-  const rival=active===other&&balanced!==first?best:second
   const gap=coverageGap(routes,active,singles,s)
   // An increased queue can only worsen portfolios containing that site.
   // Stop at the first unaffected alternative and keep the original tie order.
   const trialOrder=s.strategy==='balanced'?weighted.order:ranked
+  // The best alternative that selects (or drops) a given shop is not
+  // necessarily among the ten coverage plans sent to the comparison table.
+  const rival=trialOrder.length>1?plan(trialOrder[1]):null
+  const bySite=Object.fromEntries(candidates.map((p,j)=>{
+    const selected=active.ids.includes(p.id)
+    const contender=trialOrder.find(row=>row.group.includes(j)!==selected)
+    return [p.id,contender?ids(contender.ix):[]]
+  }))
   const trials=new Map<string,Plan>()
   function contenders(j:number){
     const indices:number[]=[]
@@ -428,7 +435,7 @@ export function solve(n:Network,s:Settings):Result {
     return result
   }
   const checks=inspections(routes,active,rival,singles,n.stores,s,trial)
-  return {best,balanced:other,context,gap,inspections:checks,second,baseline:plan(baseline),singles,
+  return {best,balanced:other,context,gap,inspections:checks,alternatives:{runnerUp:rival,bySite},second,baseline:plan(baseline),singles,
     plans,total:routes.length,existing:routes.filter(r=>r.old).length,checked:feasible.length-1,
     uncertain:unknown,routes,finance,stability,methods,warnings}
 }

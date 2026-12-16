@@ -280,14 +280,13 @@ def _adjusted_values(scores: _Scores, quality, count: int):
     return np.rint(adjusted * scores.confirmed * scores.data.weights * 1e8).sum(axis=1) / 1e8
 
 
-def _wait_trials(scores: _Scores, ranked: list[int], totals, quality, s: Settings):
+def _wait_trials(scores: _Scores, order: list[int], totals, quality, s: Settings):
     """Rescore just the portfolios that can win after increasing one queue.
 
     Longer waits cannot add coverage, improve quality or shorten a covered
     walk. In the original ranking the first portfolio without this site is
     an unchanged alternative. All portfolios below it can be skipped.
     """
-    order = sorted(ranked, key=lambda i: -totals[i]) if s.strategy == "balanced" else ranked
     indices = {p.id: j for j, p in enumerate(scores.data.candidates)}
 
     @cache
@@ -402,11 +401,19 @@ def solve(net: Network, settings: Settings) -> dict:
     preferred, alternative = scores.plan(best), scores.plan(balanced)
     active = alternative if s.strategy == "balanced" else preferred
     second = plans[1] if len(plans) >= 2 else None
-    compare = preferred if active["ids"] != preferred["ids"] else second
+    # These alternatives use the active objective and every feasible row.
+    # A rejected shop's best portfolio can fall well outside the top ten.
+    order = sorted(ranked, key=lambda i: -totals[i]) if s.strategy == "balanced" else ranked
+    runner_up = scores.plan(order[1]) if len(order) > 1 else None
+    challengers = {}
+    for j, p in enumerate(data.candidates):
+        selected = p.id in active["ids"]
+        challengers[p.id] = next((scores.ids(i) for i in order if (j in scores.options[i]) != selected), [])
     gap = coverage_gap(routes, active, singles, s)
-    checks = inspections(routes, active, compare, singles, net.stores, s,
-                         _wait_trials(scores, ranked, totals, quality, s))
+    checks = inspections(routes, active, runner_up, singles, net.stores, s,
+                         _wait_trials(scores, order, totals, quality, s))
     return {
+        "alternatives": {"runnerUp": runner_up, "bySite": challengers},
         "balanced": alternative, "context": context, "gap": gap, "inspections": checks,
         "best": preferred, "second": second,
         "baseline": scores.plan(scores.baseline(s)), "singles": singles, "plans": plans,

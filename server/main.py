@@ -378,6 +378,7 @@ def simulate(req:Case):
 
 @app.post("/api/chat")
 async def chat(req:Chat):
+    from .advisor import decision_reason
     warning=""
     patch={}
     explicit, focus, clarification = scenario_intent(req.text, req.settings, req.network, req.focusSite)
@@ -414,11 +415,15 @@ async def chat(req:Chat):
                     result=await run_in_threadpool(solve,req.network,req.settings))
     result=await run_in_threadpool(solve,req.network,settings)
     query=req.text+" "+TOPICS.get(topic,"")
-    answer = ""
-    if scenario and focus:
+    answer = respond(query,req.network,settings,result,patch,focus)
+    if settings != req.settings and patch.keys() & {"budget","limit","count","exclude","closed","strategy","weights","rents","waitSeconds"}:
         before = await run_in_threadpool(solve, req.network, req.settings)
-        answer = scenario_answer(req.network, settings, result, before, focus)
-    return dict(text=warning+(answer or respond(query,req.network,settings,result,patch)),
+        previous = before["balanced" if req.settings.strategy == "balanced" else "best"]
+        if scenario and not re.search("重置|恢复默认", req.text):
+            answer = scenario_answer(req.network, settings, result, before, focus, req.settings)
+        else:
+            answer += decision_reason(settings, result, previous, focus)
+    return dict(text=warning+answer,
                 settings=settings.model_dump(),result=result,focusSite=focus)
 
 
