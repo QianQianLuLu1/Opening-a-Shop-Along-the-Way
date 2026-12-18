@@ -26,8 +26,8 @@
 在 Windows x64 源码环境准备 Node.js 22、Python 3.12 和项目依赖。浏览器验收还需在维护者电脑上安装 Edge 和 Python 的 Playwright。以下命令从项目根目录执行。首次构建可用 `python -X utf8 scripts/portable_windows.py --fetch --check` 补齐来自 Python 官网、PyPI 及上游许可仓库的固定文件。已有本地依赖缓存时无需 `--fetch`。
 
 ```powershell
-npm ci
-npm run build
+npm.cmd ci
+npm.cmd run build
 python -X utf8 scripts/portable_windows.py --check
 python -X utf8 scripts/portable_windows.py --smoke
 python -X utf8 scripts/standalone.py --smoke

@@ -138,7 +138,7 @@ const addImage=async(s,file,alt,position,fit='cover')=>s.images.add({blob:await 
 
 {
   const s=body('高德工具负责查路，求解器负责比较组合','四城核心接口通过复核，杭州另在浏览器中验证了地图、路线和实勘链接生成','《高德在线演示四城联调报告》，2026 年 12 月 13 日。四城分析耗时 36.8 至 43.2 秒，均超过 30 秒目标。答辩案例使用合成数据。',
-    ['杭州、上海、深圳和北京都复核了商圈、步行矩阵和分段路线。上海的 48 条样本均有待核实路段。','杭州生成了实勘链接，未测试客户端唤起。外部模型和远程部署也未实测。','调租时复用步行时间，移动点位后重算矩阵。本地规则可以直接调参，模型为可选项。'],['《高德在线演示四城联调报告》复测结果、实际调用和验证范围，见随包的高德四城真实联调报告.md。','https://lbs.amap.com/api/mcp-server/summary','https://lbs.amap.com/api/webservice/guide/api-advanced/newpoisearch','https://lbs.amap.com/api/webservice/guide/api/direction','https://lbs.amap.com/api/webservice/guide/api/newroute','https://lbs.amap.com/product/loca'])
+    ['杭州、上海、深圳和北京都复核了商圈、步行矩阵和分段路线。上海的 48 条样本均有待核实路段。','杭州生成了实勘链接，未测试客户端唤起。外部模型和远程部署也未实测。','调租时复用步行时间，移动点位后重算矩阵。本地规则可以直接调参，模型为可选项。'],['《高德在线演示四城联调报告》复测结果、实际调用和验证范围属 V2 阶段历史记录，未随 V4 版本分发。','https://lbs.amap.com/api/mcp-server/summary','https://lbs.amap.com/api/webservice/guide/api-advanced/newpoisearch','https://lbs.amap.com/api/webservice/guide/api/direction','https://lbs.amap.com/api/webservice/guide/api/newroute','https://lbs.amap.com/product/loca'])
   table(s,[['业务问题','服务与工具','用来核对什么'],['商圈在哪里？','高德 MCP 与 POI 搜索','同名地点、出口和楼宇入口'],['哪条路顺路？','距离测量与步行路径规划','直达和经店的分段用时'],['哪些位置互补？','组合求解器与 Loca 图层','楼宇入口的新增和重复覆盖'],['先去哪里核查？','地图 JS API 与导航链接','核对店门位置并安排实勘']],[292,418,434],201,77,[],-1,17.5)
 }
 {
