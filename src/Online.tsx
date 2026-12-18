@@ -1,9 +1,17 @@
 import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react'
-import {ArrowRight,Check,ChevronRight,CircleAlert,Cloud,ExternalLink,Eye,EyeOff,KeyRound,Map,MapPin,Search,SlidersHorizontal} from 'lucide-react'
-import {BusyLabel,Spinner,useActivity} from './Feedback'
+import {ArrowRight,Check,ChevronRight,CircleAlert,Cloud,ExternalLink,KeyRound,Map,MapPin,PanelsTopLeft,Search,SlidersHorizontal,Sparkles} from 'lucide-react'
+import {BusyLabel,Segments,Spinner,useActivity} from './Feedback'
+import {ModelSettings,SecretField} from './ModelSettings'
+import {AppearanceSettings} from './AppearanceSettings'
+import {KeyStorageSettings,sourceLabel,storageNote} from './KeyStorageSettings'
+import {play} from './motion'
+import {InitialSites} from './InitialSites'
+import {initialSites,siteErrors,siteKey,useSiteDraft} from './siteDraft'
 import {onlineApi,standAlone,ui,useApp} from './store'
 import {inspectIndoor} from './amapLayers'
-import {defaultOnlineOptions,profiles,type Industry,type OnlineOptions,type PlaceItem,type PlaceDetail,type Point} from './types'
+import {defaultOnlineOptions,distance,profiles,type Industry,type OnlineOptions,type PlaceItem,type PlaceDetail,type Point} from './types'
+import {anchorLabels,placeInfo,walkAnchors,xy,type Item,type WalkAnchor} from './poi'
+import {pointAt,type Pair} from './mapScene'
 import './online.css'
 
 type State=ReturnType<typeof useApp.getState>
@@ -19,23 +27,6 @@ const options:readonly [keyof OnlineOptions,string,number,number][]=[
  ['candidates','候选点上限',1,20],['competitors','每点竞品上限',1,25],
  ['qps','每秒请求上限',1,30],['maxRequests','每次分析请求上限',1,200]
 ]
-
-function SecretField({title,value,error,onChange}:{title:string,value:string,error?:string,onChange:(s:string)=>void}){
- const id=useId()
- const [visible,setVisible]=useState(false)
- const action=(visible?'隐藏':'显示')+title
- return <div className="online-secret">
-  <label htmlFor={id}>{title}</label>
-  <div>
-   <input id={id} type={visible?'text':'password'} autoComplete="off" autoCapitalize="none" spellCheck={false}
-     value={value} aria-invalid={!!error} aria-describedby={error}
-     placeholder={'请输入'+title} onChange={e=>onChange(e.target.value)}/>
-   <button type="button" title={action} aria-label={action} aria-pressed={visible} onClick={()=>setVisible(!visible)}>
-    {visible?<EyeOff size={16}/>:<Eye size={16}/>}
-   </button>
-  </div>
- </div>
-}
 
 type Selection=Pick<PlaceItem,'poiId'|'address'|'name'>
 type AreaProps={
@@ -114,14 +105,84 @@ function AreaSearch({city,area,selected,enabled,onChange}:AreaProps){
  </div>
 }
 
-export function Online({state,closing}:Props){
+const sections=[['高德地图',MapPin],['选址助手',Sparkles],['外观',PanelsTopLeft]] as const
+export function Online(props:Props){
+ const {state,closing}=props
+ const id=useId()
+ const [tab,setTab]=useState(state.settingsTab==='assistant'?1:0)
+ const [modelBusy,setModelBusy]=useState(false)
+ const tabs=useRef<HTMLDivElement>(null)
+ const fromHeight=useRef<number>()
+ function switchTab(next:number){
+   if(next===tab)return
+   fromHeight.current=tabs.current?.closest('dialog')?.offsetHeight
+   setTab(next)
+ }
+ useLayoutEffect(()=>{
+   const dialog=tabs.current?.closest('dialog')
+   const from=fromHeight.current
+   fromHeight.current=undefined
+   if(!dialog||!from||closing)return
+   dialog.scrollTop=0
+   const to=dialog.offsetHeight
+   if(Math.abs(from-to)<2)return
+   const resize=play(dialog,[{height:from+'px'},{height:to+'px'}],260)
+   return ()=>resize?.cancel()
+ },[tab,closing])
+ // The dialog can reopen while its exit animation is still mounted. Reset both
+ // forms on close, but keep the outgoing tab in place until the next opening.
+ useLayoutEffect(()=>{
+  if(!closing){setTab(state.settingsTab==='assistant'?1:0);setModelBusy(false)}
+ },[closing,state.settingsTab])
+ if(standAlone)return <>
+  <AppearanceSettings/>
+  <section className="demo-settings" aria-label="演示模式">
+    <button className="case-button" disabled={state.task==='restore'} onClick={()=>state.init()}>
+      <MapPin size={19}/>杭州 · 钱江新城 <small>恢复合成案例</small><ChevronRight size={16}/>
+    </button>
+    <div>
+      <p>浏览器版仅运行合成案例，数据在本机计算。联网分析需使用完整版并授权高德地图。</p>
+      <button className="primary" disabled>联网分析</button>
+    </div>
+  </section>
+ </>
+ const formKey=closing?'leaving':'open'
+ const locked=closing||state.busy||state.pending||state.checking||modelBusy
+ return <>
+  <div ref={tabs} role="tablist" aria-label="设置分类" className="settings-tabs" data-tab={tab}>
+   {sections.map(([name,Icon],i)=><button key={name} type="button" role="tab" id={id+'-tab-'+i}
+     aria-selected={i===tab} aria-controls={id+'-panel-'+i} tabIndex={i===tab?0:-1}
+     disabled={locked&&i!==tab} onClick={()=>switchTab(i)} onKeyDown={e=>{
+      if(locked||!['Home','End','ArrowLeft','ArrowRight'].includes(e.key))return
+      e.preventDefault()
+      const size=sections.length
+      const next=e.key==='Home'?0:e.key==='End'?size-1:(i+size+(e.key==='ArrowRight'?1:-1))%size
+      switchTab(next)
+      document.getElementById(id+'-tab-'+next)?.focus()
+     }}><Icon size={16} aria-hidden="true"/>{name}</button>)}
+  </div>
+  {/* Leave each draft mounted, but remove inactive inputs and their visibility toggles. */}
+  <div role="tabpanel" hidden={tab!==0} id={id+'-panel-0'} aria-labelledby={id+'-tab-0'}>
+   <MapSettings key={formKey} {...props} active={tab===0}/>
+  </div>
+  <div role="tabpanel" hidden={tab!==1} id={id+'-panel-1'} aria-labelledby={id+'-tab-1'}>
+   <ModelSettings key={formKey} {...props} active={tab===1} onBusy={setModelBusy}/>
+  </div>
+  <div role="tabpanel" hidden={tab!==2} id={id+'-panel-2'} aria-labelledby={id+'-tab-2'}>
+   {tab===2&&<AppearanceSettings/>}
+  </div>
+ </>
+}
+
+function MapSettings({state,closing,active}:Props&{active:boolean}){
  const {network:n}=state.data!
  const {config,place,checking,busy,pending,checks,onlineError}=state
  const live=n.source==='live'
- const locked=busy||pending||checking||closing
+ const [reading,setReading]=useState(false)
+ const locked=busy||pending||checking||closing||reading
  const [online,setOnline]=useState(true)
  const target=state.onlineTarget
- const [industry,setIndustry]=useState<Industry>(state.industryChoice??n.industry)
+ const [industry,setIndustry]=useState<Industry>(state.industryChoice??(!place&&target?target.industry:n.industry))
  const [city,setCity]=useState((place?.city||target?.city||n.city).slice(0,80))
  const [area,setArea]=useState((place?.area||target?.area||n.area).slice(0,80))
  const [selected,setSelected]=useState<Selection|undefined>(()=>!place&&target?.centerPoiId?
@@ -129,19 +190,26 @@ export function Online({state,closing}:Props){
  const [keys,setKeys]=useState(emptyKeys)
  const [edit,setEdit]=useState(false)
  const [params,setParams]=useState(config?.amap?.options??defaultOnlineOptions)
+ const scope=siteKey({city,area,centerPoiId:selected?.poiId,industry})
+ const draft=useSiteDraft(scope)
+ const errors=siteErrors(draft)
+ const invalidRows=errors.stores.some(Boolean)||errors.candidates.some(Boolean)
+ const own=draft.candidates.length
+ const candidateCount=own&&!draft.supplementCandidates?own:Math.max(own,params.candidates||0)
  const [action,setAction]=useState<'test'|'save'|'clear'>()
  const [attempted,setAttempted]=useState(false)
  const [advanced,setAdvanced]=useState(false)
  const form=useRef<HTMLFormElement>(null)
  const alert=useRef<HTMLDivElement>(null)
- useEffect(()=>{if(onlineError&&online&&!closing)alert.current?.scrollIntoView({block:'nearest'})},[onlineError,online,closing])
+ useEffect(()=>{if(active&&onlineError&&online&&!closing)alert.current?.scrollIntoView({block:'nearest'})},[onlineError,online,closing,active])
+ if(!active)return null
  const invalid=options.filter(([key,,min,max])=>{
    const value=params[key]
    const accurate=key==='rent'?Number(value.toFixed(2))===value:Number.isInteger(value)
    return !accurate||value<min||value>max
  })
  const saved=config?.live
- const session=config?.amap?.source==='session'
+ const clearable=config?.amap?.source==='session'||config?.amap?.source==='local'||!!config?.amap?.persisted
  const dirty=credentials.some(([key])=>keys[key].trim())
  const missing=saved&&!dirty?[]:credentials.filter(([key])=>!keys[key].trim())
  const serverMissing=credentials.filter(([key])=>config?.amap?.missing?.includes(key))
@@ -150,7 +218,7 @@ export function Online({state,closing}:Props){
  function setLocation(value:string,choice?:PlaceItem){setArea(value);setSelected(choice)}
  function resetKeys(){setEdit(false);setKeys(emptyKeys);setAttempted(false)}
  async function apply(start:boolean){
-   if(locked)return
+   if(locked||start&&invalidRows)return
    if(invalid.length||missing.length){
      setAttempted(true)
      if(invalid.length)setAdvanced(true)
@@ -162,6 +230,7 @@ export function Online({state,closing}:Props){
    setAction(start?'save':'test')
    const ok=await state.connect({
      industry,city:city.trim(),area:area.trim(),centerPoiId:selected?.poiId,options:params,
+     sites:start?initialSites(draft,params.rent):undefined,
      ...(dirty?{webKey:keys.webKey.trim(),jsKey:keys.jsKey.trim(),securityCode:keys.securityCode.trim()}:{}),
    },start)
    if(ok)resetKeys()
@@ -175,11 +244,6 @@ export function Online({state,closing}:Props){
    setParams(useApp.getState().config?.amap?.options??defaultOnlineOptions)
    setAction(undefined)
  }
- const restore=<button className="case-button" disabled={state.task==='restore'} onClick={()=>state.init()}><MapPin size={19}/>杭州 · 钱江新城 <small>恢复合成案例</small><ChevronRight size={16}/></button>
- if(standAlone)return <>{restore}
-  <div className="notice">此浏览器版仅运行合成案例，所有模拟均在本机计算。请使用完整应用及高德授权探索其他商圈。</div>
-  <button className="primary" disabled>开始联网分析</button>
- </>
  return <>
   <div role="group" aria-label="演示模式" className={'choice-tabs online-modes'+(online?' choose-all':'')}>
    <button type="button" className={!online?'chosen':''} aria-pressed={!online} onClick={()=>setOnline(false)}>
@@ -200,9 +264,9 @@ export function Online({state,closing}:Props){
      <a href="https://console.amap.com/" target="_blank" rel="noopener noreferrer">申请密钥 <ExternalLink size={13}/></a>
     </div>
     {saved&&<div className="online-current">
-     <KeyRound size={16}/><span>{session?'本次会话':'服务端'}已配置</span>
+     <KeyRound size={16}/><span>{sourceLabel(state,config?.amap?.source,config?.amap?.persisted)}</span>
      <button type="button" aria-expanded={edit} onClick={()=>edit?resetKeys():setEdit(true)}>{edit?'取消更换':'更换密钥'}</button>
-     {session&&<button type="button" onClick={clear}><BusyLabel busy={action==='clear'} label="正在清除">清除会话配置</BusyLabel></button>}
+     {clearable&&<button type="button" onClick={clear}><BusyLabel busy={action==='clear'} label="正在清除">清除配置</BusyLabel></button>}
     </div>}
     {(!saved||edit)&&<>
      {credentials.map(([key,title])=><SecretField key={key} title={title} value={keys[key]}
@@ -226,23 +290,25 @@ export function Online({state,closing}:Props){
     </div>
     <div className="quick">{[['上海','陆家嘴'],['深圳','科技园'],['北京','国贸']].map(([c,a])=><button key={c} type="button"
      aria-pressed={city.trim()===c&&area.trim()===a} onClick={()=>{setCity(c);setLocation(a)}}>{c} · {a}</button>)}</div>
-    <div className="industry-select" role="group" aria-label="分析业态">{(Object.keys(profiles) as Industry[]).map(k=><button type="button" aria-pressed={industry===k} key={k} onClick={()=>setIndustry(k)}>{profiles[k].name}</button>)}</div>
+    <Segments className="industry-select" selection={industry} aria-label="分析业态">{(Object.keys(profiles) as Industry[]).map(k=><button type="button" aria-pressed={industry===k} key={k} onClick={()=>setIndustry(k)}>{profiles[k].name}</button>)}</Segments>
+    <InitialSites key={scope} scope={scope} draft={draft} errors={errors} target={candidateCount}
+      rent={params.rent} invalid={invalidRows} reading={reading} onReading={setReading}/>
     <div className="online-settings">
      <button type="button" className="online-toggle" aria-expanded={advanced} onClick={()=>setAdvanced(!advanced)}>
       <SlidersHorizontal size={16}/>高级设置
-      {!advanced&&<small>{invalid.length?'请检查参数':params.radius+' 米 · 最多 '+params.candidates+' 个候选点'}</small>}
+      {!advanced&&<small>{invalid.length?'请检查参数':params.radius+' 米 · 最多 '+candidateCount+' 个候选点'}</small>}
       <ChevronRight size={16}/>
      </button>
      {advanced&&<>
       <div className="online-options">{options.map(([key,title,min,max])=>{
        const err=invalid.some(([k])=>k===key)
-       return <label key={key}>{title}
+       return <label key={key}>{key==='candidates'&&own>0?'自动补充目标总数':title}
         <input type="number" min={min} max={max} step={key==='rent' ? 0.01 : 1} inputMode={key==='rent'?'decimal':'numeric'} value={Number.isFinite(params[key])?params[key]:''}
          aria-invalid={err} aria-describedby={err?'error-'+key:undefined} onChange={e=>setParams({...params,[key]:e.target.valueAsNumber})}/>
         {err&&<span className="field-error" id={'error-'+key}>请输入 {min} 至 {max}{key==='rent'?'，最多两位小数':' 的整数'}</span>}
        </label>
       })}</div>
-      {!invalid.length&&<p className="quota-hint">按采样上限，步行矩阵最多需要 {params.candidates+params.offices} 次请求，三项周边检索最多再用 {params.candidates*3} 次。定位、初始搜索和重试另占额度。若额度不足，将优先计算步行覆盖。</p>}
+      {!invalid.length&&<p className="quota-hint">按 {draft.stores.length} 家已有店、最多 {candidateCount} 个候选点和 {params.offices} 个目的地估算，步行矩阵最多需要 {draft.stores.length+candidateCount+params.offices} 次请求，三项周边检索最多再用 {candidateCount*3} 次。定位、初始搜索和重试另占额度。若额度不足，将优先计算步行覆盖。</p>}
       <button type="button" className="online-reset" onClick={()=>setParams(defaultOnlineOptions)}>恢复默认设置</button>
      </>}
     </div>
@@ -250,13 +316,14 @@ export function Online({state,closing}:Props){
      <summary>连接状态 <small>{dirty?'更换后需重新测试':checksDone.length?'已核验 '+checksDone.length+' / '+services.length+' 项':'待验证'}</small></summary>
      {services.map(([key,title])=><div className="d-row" key={key}><span>{title}</span><b>{dirty?'待验证':checks[key]||'待验证'}</b></div>)}
     </details>}
-    <p>在线检索{profiles[industry].from}、{profiles[industry].to}、竞品和候选点。月租按每店 {Number.isFinite(params.rent)?params.rent.toLocaleString('zh-CN'):'—'} 元估算。新分析会替换点位，已有门店可重新导入。</p>
-    <small className="online-private">测试和分析会消耗高德配额。JS Key 用于浏览器加载地图，Web 服务 Key 和安全密钥不会回显。会话配置闲置 2 小时后失效。</small>
+    <p>在线检索{profiles[industry].from}、{profiles[industry].to}和竞品。使用 {draft.stores.length} 家已有店和 {own} 个自有候选点{candidateCount>own?'，高德最多补充 '+(candidateCount-own)+' 个候选点':''}。未报价时默认月租 {Number.isFinite(params.rent)?params.rent.toLocaleString('zh-CN'):'—'} 元。新分析会替换原点位。</p>
+    <KeyStorageSettings state={state} locked={locked}/>
+    <small className="online-private">测试和分析会消耗高德配额。JS Key 用于浏览器加载地图，Web 服务 Key 和安全密钥不会回显。{storageNote(state,config?.amap?.source)}</small>
     {onlineError&&<div className="notice" id="online-failure" role="alert" ref={alert}>{onlineError}</div>}
     <div className="online-actions">
      <button type="button" className="secondary" disabled={!city.trim()||!area.trim()} onClick={()=>void apply(false)}>
       <BusyLabel busy={action==='test'} label="测试中">测试连接</BusyLabel></button>
-     <button type="submit" className="primary" disabled={!!missing.length||!city.trim()||!area.trim()}>
+     <button type="submit" className="primary" disabled={!!missing.length||invalidRows||!city.trim()||!area.trim()}>
       <BusyLabel busy={action==='save'} label="正在连接">保存并开始分析 <ArrowRight size={16}/></BusyLabel></button>
     </div>
    </fieldset>
@@ -264,14 +331,41 @@ export function Online({state,closing}:Props){
  </>
 }
 
-export function PlaceDetails({point,closing,onEntrance,onIndoor}:{point:Point,closing:boolean,
- onEntrance?:(entry:string)=>void,onIndoor?:(info:NonNullable<Point['indoor']>)=>void}){
- const [data,setData]=useState<PlaceDetail>()
+const coordinates=([lng,lat]:Pair)=>lng.toFixed(6)+', '+lat.toFixed(6)
+const anchorKeys:WalkAnchor[]=['poi','entrance','exit']
+type PlaceProps={point:Item,closing:boolean,locked?:boolean,
+ onPreview?:(item:Item,move:boolean)=>void,onApply?:(next:Point)=>void}
+
+export function PlaceDetails({point,closing,locked,onPreview,onApply}:PlaceProps){
+ const [data,setData]=useState(point.detail)
  const [error,setError]=useState('')
  const [loading,setLoading]=useState(false)
+ const [choice,setChoice]=useState<WalkAnchor>()
+ const [confirm,setConfirm]=useState(false)
  const request=useRef<AbortController>()
  useActivity(loading&&!closing)
  useLayoutEffect(()=>()=>request.current?.abort(),[closing,point])
+ const info=data?placeInfo(point,data):point
+ const locations=walkAnchors(point,data)
+ const selected=choice??point.anchor??'poi'
+ const target=selected==='stop'?undefined:locations[selected]
+ // Prefer the selected label if multiple provider anchors share one coordinate.
+ const seen=new Set(target?[coordinates(target)]:[])
+ const options=anchorKeys.filter(key=>{
+   const location=locations[key]
+   if(!location)return false
+   const coordinate=coordinates(location)
+   if(seen.has(coordinate))return key===selected
+   seen.add(coordinate)
+   return true
+ })
+ const shifted=target&&coordinates(target)!==coordinates([point.lng,point.lat])
+ function select(key:WalkAnchor){
+   const position=locations[key]
+   if(!position)return
+   setChoice(key);setConfirm(false)
+   onPreview?.({...info,...pointAt(position),anchor:key},true)
+ }
  async function load(){
   if(closing||loading)return
   const controller=new AbortController()
@@ -282,18 +376,25 @@ export function PlaceDetails({point,closing,onEntrance,onIndoor}:{point:Point,cl
    const detail=await onlineApi<PlaceDetail>('amap/detail',{poiId,lng,lat},controller.signal)
    if(!controller.signal.aborted){
      setData(detail)
-     if(detail.entrance)onEntrance?.(detail.entrance)
-      if(detail.indoor)onIndoor?.(detail.indoor)
+     if(onPreview){
+       const next={...placeInfo(point,detail),detail}
+       const location=choice&&walkAnchors(point,detail)[choice]
+       onPreview(choice&&location?{...next,...pointAt(location),anchor:choice}:next,false)
+     }
    }
   }catch(error){
    if(!controller.signal.aborted)setError(error instanceof Error?error.message:'地点详情暂不可用，请重试。')
   }finally{if(!controller.signal.aborted)setLoading(false)}
  }
- const indoor=data?.indoor??point.indoor
- const entries=[
-  ['地点',data?.name!==point.name?data?.name:undefined],['类别',data?.category||point.category],
-  ['所在区域',data&&[data.city,data.district].filter(Boolean).join(' · ')],['地址',data?.address||point.address],['导航入口',data?.entrance],
-  ['测算落点',point.anchor&&({entrance:'导航入口',exit:'出口',poi:'POI 坐标',stop:'站点坐标'})[point.anchor]],
+ const {indoor}=info
+ const entrance=xy(data?.entrance)??point.entrance
+ const exit=xy(data?.exit)??point.exit
+ const entries:[string,string|null|undefined][]=[
+  ['地点',data?.name!==point.name?data?.name:undefined],['类别',info.category],
+  ['所在区域',data&&[data.city,data.district].filter(Boolean).join(' · ')],['地址',info.address],
+  ['品牌',info.brand],['评分',info.rating!=null?info.rating+' 分':undefined],['营业时间',info.hours],
+  ['导航入口',entrance&&coordinates(entrance)],['导航出口',exit&&coordinates(exit)],
+  ['当前落点',!onPreview&&point.anchor?anchorLabels[point.anchor]:undefined],
   ['楼层',indoor?.truefloor??(indoor?.floor!=null?'索引 '+indoor.floor:undefined)]
  ]
  return <section className="online-detail" aria-label="高德地点信息" aria-busy={loading}>
@@ -305,5 +406,20 @@ export function PlaceDetails({point,closing,onEntrance,onIndoor}:{point:Point,cl
   {indoor?.cpid&&<button type="button" className="indoor-launch link" disabled={loading||closing}
     onClick={()=>inspectIndoor({point,indoor})}><Map size={15}/>查看室内地图</button>}
   {data&&point.poiId&&!indoor?.cpid&&<small className="indoor-unavailable">未取得室内图信息，楼层与门禁需实勘。</small>}
+  {(onPreview||onApply)&&target&&options.length>1&&<div className="poi-coordinate">
+    <div role="group" aria-label="步行测算落点">
+      {options.map(key=><button key={key} type="button" aria-pressed={selected===key}
+        disabled={closing||loading||locked} onClick={()=>select(key)}>{anchorLabels[key]}</button>)}
+    </div>
+    <small role="status">{anchorLabels[selected]} · {coordinates(target)}<br/>
+      {shifted?'距'+(onPreview?'原点位':'当前落点')+' '+distance(point,pointAt(target))+' 米':onPreview?'将按此处测算步行':'当前测算落点'}
+    </small>
+    {onApply&&shifted&&selected!=='stop'&&(confirm?<section className="anchor-confirm" aria-label="确认重新测距">
+      <p>重新测距会消耗高德额度。原落点的路线复核将失效，保留门店报价和实勘记录。</p>
+      <div><button type="button" onClick={()=>setConfirm(false)}>取消</button>
+        <button type="button" disabled={closing||locked} onClick={()=>onApply({...info,...pointAt(target),anchor:selected})}>确认并重算</button></div>
+    </section>:<button type="button" className="anchor-apply" disabled={closing||locked}
+      onClick={()=>setConfirm(true)}>应用落点并重算</button>)}
+  </div>}
  </section>
 }

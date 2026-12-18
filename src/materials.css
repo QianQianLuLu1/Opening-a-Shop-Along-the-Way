@@ -1,0 +1,258 @@
+/* One filter per floating surface. A change of preset affects the backdrop,
+   never the sharp foreground or the map renderer underneath it. */
+:root{
+  --glass-blur:16px;
+  --glass-color:135%;
+  --glass-fill:rgb(248 255 253 / .59);
+  --sheet-fill:rgb(250 254 252 / .91);
+  --veil:blur(5px);
+  --glass-filter:blur(var(--glass-blur)) saturate(var(--glass-color));
+  --glass-edge:inset 0 1px 0 #ffffffed,inset 0 0 0 1px #ffffff96,0 0 0 .7px #153b3021;
+  --glass-lift:var(--glass-edge),0 2px 4px #173c3012,0 7px 19px #173c3017;
+  --glaze:linear-gradient(146deg,#fff6,#ffffff1a 37%,#e6faf40a 62%,#fff3);
+  --action-fill:linear-gradient(168deg,#ffffff1c,transparent 65%,#043c381f);
+  --inner-edge:inset 0 1px 0 #ffffff4a,inset 0 0 0 1px #002d2014;
+}
+:root[data-material=realistic]{
+  --glass-blur:8px;--glass-color:150%;--veil:blur(3px);
+  --glass-fill:rgb(249 255 253 / .42);
+  --sheet-fill:rgb(250 254 252 / .86)
+}
+:root[data-material=soft]{
+  --glass-blur:26px;--glass-color:115%;--veil:blur(8px);
+  --glass-fill:rgb(251 255 254 / .79);
+  --sheet-fill:rgb(252 254 253 / .96)
+}
+/* Keep high contrast in small legends and over dark or highly detailed tiles. */
+.mapview:not([data-basemap=demo]),.mapview :is(.poi-panel,.layer-menu,.scene-list,.scene-legend){
+  --glass-fill:color-mix(in srgb,var(--sheet-fill) 75%,#ffffff9e)
+}
+.mapview .raised,.preview-layers,.mapview .map-waiting,.mapview .map-hint,
+.workspace>.route-workbench.collapsed,.pending-note,.unread-note,
+dialog[data-surface=dialog],.notice-feedback:not(.in-dialog){
+  -webkit-backdrop-filter:var(--glass-filter);
+  backdrop-filter:var(--glass-filter)
+}
+.mapview .raised,.preview-layers,.mapview .map-waiting,
+.workspace>.route-workbench.collapsed,.pending-note,.unread-note{
+  background:var(--glaze),var(--glass-fill);
+  box-shadow:var(--glass-lift)
+}
+.mapview .raised{border-radius:14px;color:#172f2a}
+.mapview .map-search{font-weight:600}
+.mapview .tools button:first-child{border-radius:14px 0 0 14px}
+.mapview .tools button:last-child{border-radius:0 14px 14px 0}
+.mapview .tools button+button:before{background:#234b412b}
+.mapview .tools button.on{background:#c1f3e1b5;color:#004e3b}
+.mapview .poi-launch{color:#005543}
+.mapview .map-zoom{gap:10px}
+.mapview .map-zoom button{color:#142f29}
+.mapview .map-zoom>div button{border-radius:0}
+.mapview .map-zoom>div button:first-child{border-radius:14px 14px 0 0}
+.mapview .map-zoom>div button:last-child{border-radius:0 0 14px 14px}
+.mapview .map-zoom button+button{border-color:#234b412b}
+@media(max-height:620px){
+  .mapview .map-zoom{gap:6px}
+  .mapview .map-zoom>div button:first-child{border-radius:14px 0 0 14px}
+  .mapview .map-zoom>div button:last-child{border-radius:0 14px 14px 0}
+}
+.mapview button.relief-toggle[aria-pressed=true]{
+  color:#004c3a;background:var(--glaze),#c1f4e0c7;
+  box-shadow:inset 0 0 0 1px #419e7e52,var(--glass-lift)
+}
+.mapview .legend{color:#162f29;font-weight:550}
+.mapview .map-credit{color:#42544f}
+.mapview .topic-bar{padding:5px;gap:2px;border-radius:16px}
+.mapview .topic-bar button{border-radius:11px;color:#142f28;font-weight:580}
+.mapview .topic-bar button[aria-pressed=true]{
+  color:white;background:var(--action-fill),#006b52;
+  box-shadow:var(--inner-edge),0 2px 5px #00543b26
+}
+@media(hover:hover) and (pointer:fine){
+  .mapview .topic-bar button[aria-pressed=false]:hover{background:#ffffff7a;color:#004b38}
+}
+.mapview .scene-legend p,.mapview .poi-panel :is(p,small):not(.notice){color:#344d45}
+.mapview .scene-legend :is(.legend-title,p) button,.mapview .layer-menu svg{color:#00563f}
+.mapview .scene-list{background:var(--sheet-fill);backdrop-filter:none;-webkit-backdrop-filter:none}
+.mapview .scene-list header{background:#f9fdfa}
+.mapview .poi-panel>header,.mapview .poi-results>button{border-color:#21463421}
+.mapview .layer-menu button[aria-pressed=true]{color:#005743;font-weight:600}
+.mapview .layer-menu button:hover,.mapview .poi-results>button:hover{background:#e2f7ee}
+.mapview .map-hint,.notice-feedback:not(.in-dialog){
+  box-shadow:var(--inner-edge),0 6px 20px #072c2329;
+  background-image:linear-gradient(154deg,#ffffff10,#ffffff00)
+}
+.mapview .map-hint,.notice-feedback:not(.in-dialog){background-color:#153c32f0}
+.notice-feedback.kind-success:not(.in-dialog){background-color:#07523ff0}
+.notice-feedback.kind-warning:not(.in-dialog){background-color:#724208f5}
+.notice-feedback.kind-error:not(.in-dialog){background-color:#893123f5}
+
+/* A thin tint over the fixed chrome continues the material beyond the map.
+   Opaque reading panes, data grids and scrollable rows need no blur pass. */
+.top[data-surface],.mobile-nav[data-surface],.right-actions[data-surface],.controls[data-surface]{
+  background:linear-gradient(165deg,#fff9,#f3fbf73d),var(--sheet-fill);
+  border-color:#20423824
+}
+.top[data-surface],.mobile-nav[data-surface]{
+  -webkit-backdrop-filter:var(--glass-filter);backdrop-filter:var(--glass-filter)
+}
+.top[data-surface]{background:linear-gradient(114deg,#e5f5ef85,#ffffff73 34%,#e8f6f156),var(--sheet-fill)}
+.mobile-nav[data-surface]{box-shadow:0 -4px 16px #14352d08}
+.mobile-shelf[data-surface]{background:linear-gradient(110deg,#e6f8f1,#def2ea)}
+.mobile-shelf[data-surface] button{background:transparent}
+.controls[data-surface]{background:linear-gradient(to bottom,#ebf7f158,transparent 50%),var(--sheet-fill)}
+.composer .input-wrap{background:linear-gradient(#fff,#f9fcfb);box-shadow:0 3px 12px #1639320b,inset 0 1px #fff}
+.composer .input-wrap textarea{background:transparent}
+.composer .input-wrap:focus-within{box-shadow:0 0 0 3px #16a07f19,0 5px 14px #154f3c12}
+.pivot-feature,.sl-insights .in-contrast,.tour-metric{
+  background:radial-gradient(ellipse at 1% 0,#106552 0,transparent 70%),linear-gradient(128deg,#084b40,#073b34);
+  box-shadow:inset 0 1px 0 #ffffff47,inset 0 0 0 1px #00372b3b,0 6px 18px #062e2314
+}
+:is(.primary,.settings-trigger,.send,.review-apply,.in-solid,.poi-search button):not(:disabled){
+  background-image:var(--action-fill);box-shadow:var(--inner-edge),0 2px 5px #07483414
+}
+.site-list .site-card.selected{
+  background:linear-gradient(126deg,#e9f9f1,#f9fdfa 82%);border-color:#bcded1
+}
+.site-list .site-card:is(.linked-site,:focus-visible){border-color:#1b9676}
+.strategy-pair button[aria-pressed=true]{background-image:var(--glaze)}
+.top .industry-select,.choice-tabs,.poi-panel .poi-areas,.material-levels{
+  background:#e9f0ed;box-shadow:inset 0 1px 2px #102b2310
+}
+.choice-tabs:before{
+  box-shadow:inset 0 1px 0 #fff,0 1px 2px #124a3821,0 2px 6px #21453c0d
+}
+dialog[data-surface=dialog]{
+  color:var(--ink);background:var(--glaze),var(--sheet-fill);
+  box-shadow:var(--glass-edge),0 12px 30px #112c1e1c,0 30px 90px #0d302e33
+}
+dialog[data-surface=dialog]::backdrop,.dismissed-backdrop{
+  background:#0e292838;-webkit-backdrop-filter:var(--veil);backdrop-filter:var(--veil)
+}
+dialog .online-actions{
+  background:linear-gradient(to bottom,#f9fcfaee,#f9fcfa 18%);
+  box-shadow:0 -6px 10px -8px #112d2840
+}
+.modal-head button,.field-heading button{background:#e5eeea;color:#38554b}
+.dialog-body .settings-tabs{border-color:#1e473d2b}
+.dialog-body .settings-tabs button[aria-selected=true]{color:#006047}
+
+/* The preview samples the same preset as every floating map toolbar. */
+.demo-settings{margin-top:19px;border-top:1px solid var(--line);padding-top:16px}
+.demo-settings>div{display:flex;align-items:center;gap:14px;margin-top:12px}
+.dialog-body .demo-settings p{color:#52665d;font-size:12px;line-height:1.6;margin:0}
+.demo-settings .primary:disabled{
+  width:auto;margin:0;flex:none;padding:0 10px;height:32px;font-size:12px;
+  opacity:1;background:#e8eeeb;color:#57675f;box-shadow:none
+}
+.material-heading{display:flex;align-items:center;justify-content:space-between;min-height:42px;margin:4px 0 7px}
+.dialog-body .appearance-settings h3{margin:0;font-size:16px;line-height:1.45}
+.transparency-switch{color:#384f47;min-height:42px;gap:10px;font-size:13px}
+.material-preview{
+  height:clamp(124px,21dvh,178px);position:relative;isolation:isolate;overflow:hidden;
+  border-radius:16px;display:grid;place-items:center;background:#d2eee8
+}
+.material-preview canvas,.material-preview::before,.material-preview::after{
+  position:absolute;inset:0;width:100%;height:100%;pointer-events:none
+}
+.material-preview::before{
+  content:"";z-index:1;opacity:0;transition:opacity var(--travel) var(--ease-out);
+  background:
+    radial-gradient(ellipse 25% 68% at 32% 49%,#fa6137eb,#ffca54dc 29%,#46dcb093 57%,#17c9bb00),
+    radial-gradient(ellipse 22% 65% at 62% 30%,#ffbe44e0,#56dfbba6 50%,#1cbbc800),
+    radial-gradient(ellipse 24% 62% at 51% 86%,#59cf8ac4,#0ac8c07a 45%,#089fd000)
+}
+.material-preview[data-heat=true]::before{opacity:1}
+.material-preview::after{content:"";border-radius:inherit;box-shadow:inset 0 0 0 1px #17372b19;z-index:2}
+.preview-layers{
+  position:relative;display:flex;gap:4px;padding:7px;z-index:2;border-radius:20px;
+  transition:backdrop-filter var(--normal),background-color var(--normal)
+}
+.preview-layers button{border-radius:14px;height:46px;min-width:92px;font-weight:600;color:#092b21}
+.preview-layers button[aria-pressed=true]{background:var(--action-fill),#006b52;box-shadow:var(--inner-edge);color:#fff}
+.material-levels{
+  position:relative;display:grid;grid-template-columns:repeat(3,1fr);
+  border-radius:13px;padding:4px;margin-top:18px;isolation:isolate
+}
+.material-levels::before{
+  content:"";position:absolute;inset:4px auto 4px 4px;width:calc((100% - 8px)/3);
+  background:#fff;border-radius:10px;box-shadow:0 1px 3px #08392d1f,0 3px 7px #082f2510;
+  transition:transform var(--travel) var(--spring)
+}
+:root[data-material=natural] .material-levels::before{transform:translateX(100%)}
+:root[data-material=soft] .material-levels::before{transform:translateX(200%)}
+.dialog-body .material-levels label{
+  position:relative;display:grid;place-items:center;min-height:38px;
+  font-size:14px;margin:0;color:#40594e;font-weight:550;border-radius:10px;cursor:pointer
+}
+.dialog-body .material-levels label:has(:checked){color:#005941;font-weight:650}
+.dialog-body .material-levels label:has(:focus-visible){outline:2px solid #087f63;outline-offset:1px}
+.dialog-body .material-levels input[type=radio]{
+  position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;cursor:pointer;opacity:0
+}
+.dialog-body .appearance-settings p{line-height:1.6;margin:8px 0 18px;color:#4d6159;min-height:1.6em}
+.light-switch{
+  display:flex;text-align:left;width:100%;border-top:1px solid #1f473d21;gap:10px;
+  min-height:62px;padding:16px 1px 0;line-height:1.45;color:var(--ink)
+}
+.light-switch>svg{color:#00725a}
+.light-switch small{display:block;color:#52665e;font-size:12.5px;margin-top:3px}
+:is(.light-switch,.transparency-switch) i{
+  width:46px;height:27px;flex:none;margin-left:auto;padding:3px;background:#697b74;
+  border-radius:22px;transition:background-color var(--normal)
+}
+:is(.light-switch,.transparency-switch) i::before{
+  content:"";display:block;width:21px;height:21px;border-radius:100%;background:white;
+  box-shadow:0 1px 4px #00201940;transition:transform var(--travel) var(--spring)
+}
+:is(.light-switch,.transparency-switch)[aria-checked=true] i{background:#087f63}
+:is(.light-switch,.transparency-switch)[aria-checked=true] i::before{transform:translateX(19px)}
+@media(max-width:730px){
+  .top .sample{min-height:38px}
+  .top .settings-trigger{min-width:34px;min-height:38px}
+  .material-preview{height:clamp(110px,19dvh,158px)}
+  .dialog-body .material-levels label{min-height:44px}
+  .light-switch{padding-bottom:8px}
+  .demo-settings{margin-top:10px;padding-top:12px}
+}
+
+/* Local contact reflection. The host keeps its own radius and positioning.
+   Reserve ::before for underlines, segment dividers and pending overlays. */
+:where([data-lit]){position:relative;isolation:isolate}
+[data-lit]::after{
+  content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;pointer-events:none;
+  background:radial-gradient(circle 54px at var(--light-x) var(--light-y),
+    #ffffffb3 0%,#f8fffc8c 9%,#6aefce73 35%,#27ac8c24 65%,#1aaf8d00 100%);
+  opacity:0;animation:contact-light 280ms ease-out both
+}
+@keyframes contact-light{
+  0%{opacity:.45}
+  17%{opacity:.86}
+  100%{opacity:0}
+}
+
+/* The preference stays intact if the OS requests less transparency or if the
+   browser cannot sample a backdrop. Solid colours also work in file://. */
+:root[data-solid]{
+  --glass-filter:none;--glass-fill:#fff;--sheet-fill:#fff;--glaze:none;
+  --veil:none;--glass-lift:0 0 0 1px #25483838,0 3px 10px #16413517
+}
+:root[data-solid] .mapview :is(.raised,.map-waiting),
+:root[data-solid] .mapview:not([data-basemap=demo]){--glass-fill:#fff}
+:root[data-solid] .mapview button.relief-toggle[aria-pressed=true]{background:#e6f6f0}
+:root[data-solid] :is(.map-hint,.notice-feedback:not(.in-dialog)){background-color:#153c32}
+:root[data-solid] .notice-feedback.kind-success:not(.in-dialog){background-color:#07523f}
+:root[data-solid] .notice-feedback.kind-warning:not(.in-dialog){background-color:#724208}
+:root[data-solid] .notice-feedback.kind-error:not(.in-dialog){background-color:#893123}
+@media(forced-colors:active){
+  .raised,.light-switch i,.light-switch i::before,.material-levels label:has(:checked),
+  button:is([aria-pressed=true],[aria-selected=true],[aria-current=page]){
+    outline:1px solid ButtonText;outline-offset:-2px
+  }
+  .light-switch[aria-checked=true] i{forced-color-adjust:none;background:Highlight}
+  .light-switch[aria-checked=true] i::before{background:HighlightText}
+}
+@media print{
+  [data-lit]::after{content:none}
+  :root{--glass-filter:none;--veil:none}
+}

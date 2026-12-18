@@ -1,17 +1,24 @@
-import {useLayoutEffect, type ReactNode} from 'react'
+import {useLayoutEffect, type ReactNode, type HTMLAttributes} from 'react'
 import {create} from 'zustand'
 import {AnimatePresence, LazyMotion, MotionConfig, domAnimation, useIsPresent} from 'motion/react'
 import * as m from 'motion/react-m'
 import {LoaderCircle} from 'lucide-react'
-import {useReducedMotion} from './motion'
+import {useIndicator,useReducedMotion} from './motion'
+import {installAppearance} from './appearance'
 import {useApp} from './store'
 
 export function FeedbackProvider({children}:{children:ReactNode}) {
+  useLayoutEffect(installAppearance,[])
   return <LazyMotion features={domAnimation} strict>
     <MotionConfig reducedMotion="user" transition={{duration:.22,ease:[.2,.75,.2,1]}}>
       {children}
     </MotionConfig>
   </LazyMotion>
+}
+
+export function Segments({selection,...props}:HTMLAttributes<HTMLDivElement>&{selection:string|number}){
+  const ref=useIndicator<HTMLDivElement>(selection)
+  return <div ref={ref} role="group" data-surface="segments" {...props}/>
 }
 
 // Tasks scoped to a component (map, file, report, etc.) may overlap a calculation.

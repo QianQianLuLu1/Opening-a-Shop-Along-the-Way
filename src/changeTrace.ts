@@ -1,4 +1,4 @@
-import {currentPlan,label} from './types'
+import {currentPlan,label,storeCoverageChange} from './types'
 import type {Data,Plan,Route} from './types'
 import {decisionReason,scenarioSummary} from './scenarios'
 
@@ -8,14 +8,16 @@ export function changeTrace(before:Data,after:Data){
   const old=currentPlan(before), now=currentPlan(after)
   const delta=scenarioSummary(old,now)
   const from=label(old), to=label(now)
-  const title=delta.changed?from+' → '+to:'仍选 '+to
+  const title=delta.changed?from+' → '+to:now.ids.length?'仍选 '+to:'继续暂缓开店'
   const changed=after.network.candidates.find(({id})=>
     after.settings.waitSeconds?.[id]!==before.settings.waitSeconds?.[id]||
     after.settings.rents[id]!==before.settings.rents[id]||
     after.settings.exclude.includes(id)!==before.settings.exclude.includes(id))
-  const reason=decisionReason(before,after,changed?.id)
+  const coverage=storeCoverageChange(before,after)
+  const reason=coverage+decisionReason(before,after,changed?.id)
   const text=delta.gained.length||delta.lost.length?
-    '获得 '+delta.gained.length+' 条，失去 '+delta.lost.length+' 条':'覆盖路线不变'
+    (coverage?'新增覆盖中，':'')+'获得 '+delta.gained.length+' 条，失去 '+delta.lost.length+' 条':
+    coverage?'新增覆盖路线不变':'覆盖路线不变'
   return {...delta,title,text,reason}
 }
 

@@ -15,6 +15,7 @@ import logging
 import os
 from pathlib import Path
 import sys
+import tempfile
 from time import perf_counter
 from unittest.mock import AsyncMock, patch
 from urllib.parse import urlsplit
@@ -134,6 +135,10 @@ def exercise(keys, limit, live: bool) -> Receipt:
 
     with ExitStack() as stack:
         stack.enter_context(patch.multiple(main, WEB="", JS="", SECRET="", LLM=""))
+        data_dir = stack.enter_context(tempfile.TemporaryDirectory())
+        stack.enter_context(patch.dict("os.environ", SHUNLU_DATA_DIR=data_dir))
+        main.reset_local()
+        stack.callback(main.reset_local)
         if not live:
             from scripts.check_online_ui import SDK
             from scripts.check_v3_map import ADAPTER, LOCA
@@ -217,8 +222,10 @@ def exercise(keys, limit, live: bool) -> Receipt:
             require(receipt.ok and receipt.json().get("live"), "config")
             receipt.dispose()
             page.goto(origin)
+            page.get_by_role("button", name="设置", exact=True).click()
+            require(not counted["/api/analyze"], "duplicate")
             with page.expect_response(origin + "/api/analyze", timeout=125000) as response:
-                page.locator(".quick-live").click()
+                action("保存并开始分析")
             events = [json.loads(line) for line in response.value.text().splitlines() if line]
             end = events[-1]
             result.analysis_calls = audit.calls

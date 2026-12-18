@@ -219,7 +219,7 @@ class Recorder:
     def run(self):
         self.page.goto(self.origin, wait_until="networkidle")
         expect(self.el(".sample")).to_have_text("合成演示")
-        expect(self.el(".composer small")).to_contain_text("本地分析")
+        expect(self.el(".composer .model-shortcut")).to_contain_text("本地分析")
         self.page.wait_for_timeout(1300)
         self.start = time.time()
         if not self.dry:
@@ -385,7 +385,8 @@ class Recorder:
         pt(t("store", 1.85), ".pivot-ends", (.47, .74))
         click(t("cases", 1.72), button("咖啡"))
         self.verify("返回咖啡")
-        click(t("offline", .23), button("接入高德"))
+        click(t("offline", .23), button("设置"))
+        expect(self.page.get_by_role("tab", name="高德地图")).to_have_attribute("aria-selected", "true")
         inputs = self.el(".online-form input")
         for i in range(3):
             expect(inputs.nth(i)).to_have_value("")

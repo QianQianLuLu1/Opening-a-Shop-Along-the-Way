@@ -1,4 +1,4 @@
-import {allPoints,distance,profiles,samePlace,type Network,type Point} from './types'
+import {allPoints,distance,profiles,samePlace,type Network,type PlaceDetail,type Point} from './types'
 import {coord,pointAt,type Coordinate,type Pair} from './mapScene'
 import {OnlineError,type AMapSession} from './amap'
 import {asMapData} from './amapLayers'
@@ -8,7 +8,9 @@ export const categories=[
  ['','全部类别'],['050000','餐饮服务'],['060000','购物服务'],['120000','商务住宅'],
  ['150000','交通设施'],['080000','体育休闲'],['070000','生活服务'],
 ] as const
-export type Item=Point&{entrance?:Pair|null}
+export type Item=Point&{entrance?:Pair|null,exit?:Pair|null,detail?:PlaceDetail}
+export type WalkAnchor='poi'|'entrance'|'exit'
+export const anchorLabels={poi:'POI 坐标',entrance:'导航入口',exit:'导航出口',stop:'站点坐标'}
 export type Query={keywords:string,city:string,types:string,page:number,size:number,center?:Pair,radius:number,polygon:Pair[]}
 export type Results={items:Item[],more:boolean,page:number,service:string}
 
@@ -51,9 +53,27 @@ const text=(raw:unknown,len=180)=>typeof raw==='string'?raw.trim().slice(0,len):
 export function xy(value:any):Pair|undefined{
  const raw=typeof value==='string'?value.split(','):value
  const x=raw?.lng??raw?.[0],y=raw?.lat??raw?.[1]
- if(x==null||y==null||x===''||y===''||!(Math.abs(+x)<=180&&Math.abs(+y)<=90))return
+ if(Array.isArray(raw)&&raw.length!==2)return
+ if(![x,y].every(v=>typeof v==='number'||typeof v==='string'&&v.trim())||!(Math.abs(+x)<=180&&Math.abs(+y)<=90))return
  return [+x,+y]
 }
+export function walkAnchors(point:Item, detail?:PlaceDetail){
+ const locations:Partial<Record<WalkAnchor,Pair>>={
+   poi:xy(detail?.poiLocation),entrance:xy(detail?.entrance)??point.entrance??undefined,
+   exit:xy(detail?.exit)??point.exit??undefined
+ }
+ // The saved coordinate can already be an entrance or exit. Never invent a
+ // POI centre from it when the provider omits the original location.
+ if(point.anchor!=='stop')locations[point.anchor??'poi']=coord(point)
+ return locations
+}
+
+export function placeInfo(point:Item, detail:PlaceDetail):Item{
+ return {...point,address:detail.address||point.address,category:detail.category||point.category,
+   brand:detail.brand||point.brand,rating:detail.rating??point.rating,hours:detail.hours||point.hours,
+   indoor:detail.indoor??point.indoor}
+}
+
 function normalise(raw:any,q:Query,index:number):Item|null{
  const loc=xy(raw.location??raw),name=text(raw.name)
  const city=text(raw.cityname)||text(raw.city)
@@ -69,7 +89,9 @@ function normalise(raw:any,q:Query,index:number):Item|null{
  return {id:'R'+q.page+'-'+index,poiId:/^[a-zA-Z0-9_-]+$/.test(id)?id:null,name,...pointAt(loc),rent:0,
     indoor,anchor:'poi',
   address:text(raw.address,500),category:text(raw.category)||text(raw.type),brand:text(b.brand,80)||text(raw.brand,80)||undefined,
-  rating:rating>0&&rating<=5?rating:undefined,hours:hours||undefined,entrance:xy(raw.navi?.entr_location??raw.entr_location??raw.entrance)}
+  rating:rating>0&&rating<=5?rating:undefined,hours:hours||undefined,
+  entrance:xy(raw.navi?.entr_location??raw.entr_location??raw.entrance),
+  exit:xy(raw.navi?.exit_location??raw.exit_location??raw.exit)}
 }
 function localPage(n:Network,q:Query):Results{
  const profile=profiles[n.industry]

@@ -46,7 +46,13 @@
 .poi-coordinate div{display:flex;gap:3px}
 .poi-coordinate button{flex:1;min-height:30px;border-radius:6px;font-size:12px}
 .poi-coordinate button[aria-pressed=true]{background:#097c60;color:white;font-weight:600}
-.poi-coordinate small{display:block;margin:5px 3px 0}
+.poi-coordinate small{display:block;margin:5px 3px 0;line-height:1.6;font-variant-numeric:tabular-nums}
+.online-detail .d-row b{min-width:0;overflow-wrap:anywhere}
+.poi-coordinate .anchor-apply,.anchor-confirm button:last-child{background:var(--green);color:white;font-weight:600}
+.poi-coordinate .anchor-apply{width:100%;margin-top:9px;min-height:37px}
+.anchor-confirm{margin-top:9px;border-top:1px solid #d9e6df}
+.anchor-confirm p{font-size:13px;color:#344d42;line-height:1.6;margin:8px 3px}
+.anchor-confirm button{background:white;border:1px solid var(--line);min-height:36px}
 .poi-place .online-detail .d-row{font-size:12px;justify-content:space-between;gap:7px;text-align:right;display:flex;padding-block:5px}
 .poi-place .online-detail .d-row span{white-space:nowrap}
 .poi-actions{margin:11px 0 5px;flex-wrap:wrap}

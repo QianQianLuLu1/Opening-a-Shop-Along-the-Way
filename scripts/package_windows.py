@@ -125,7 +125,8 @@ def files(wheels: Path | None, *, dist: Path | None = None) -> dict[str, Path]:
         "scripts/verify_browser_engine.py", "scripts/standalone.py", "scripts/check_ui.py", "scripts/check_online_ui.py",
         "scripts/check_v3.py", "scripts/check_v3_map.py", "scripts/check_live_map.py",
         "scripts/check_v4.py", "scripts/check_v4_map.py", "scripts/check_agent.mjs", "scripts/check_scenarios.mjs",
-        "scripts/check_live_v4.py", "scripts/check_walk_v4.py",
+        "scripts/check_live_v4.py", "scripts/check_walk_v4.py", "docs/前后端功能检查清单.md",
+        "scripts/check_initial_sites.py", "scripts/check_walk_anchors.py", "scripts/check_store_review.py",
         "package.json", "package-lock.json", "index.html", "amap.html", "tsconfig.json", "vite.config.ts",
         "Dockerfile", ".dockerignore", ".gitignore",
     ]

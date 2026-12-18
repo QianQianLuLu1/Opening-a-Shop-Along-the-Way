@@ -14,6 +14,7 @@ COPY requirements.txt ./
 RUN python -m pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: -r requirements.txt
 COPY server/ server/
 COPY --from=ui /app/dist/ dist/
+RUN mkdir -p /app/data && chown 10001:10001 /app/data
 USER 10001:10001
 EXPOSE 8000
 HEALTHCHECK --interval=30s --start-period=10s --timeout=4s --retries=3 CMD ["python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/status', timeout=3).close()"]

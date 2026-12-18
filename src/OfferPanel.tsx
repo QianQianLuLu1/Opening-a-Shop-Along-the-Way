@@ -12,8 +12,8 @@ export function OfferButton({site}:{site?:string}){
   const d=data!
   const eligible=(id?:string)=>!!id&&!d.settings.exclude.includes(id)&&d.network.candidates.some(p=>p.id===id)
   const first=[site,...d.result.inspections.map(i=>i.site),...d.result.best.ids,...d.network.candidates.map(p=>p.id)].find(eligible)
-  if(tour||!first)return null
-  return <button disabled={busy||pending} className="offer-open" onClick={()=>show('offers',first)}
+  if(tour||!first||!d.settings.count)return null
+  return <button disabled={busy||pending} className="offer-open" data-surface="actions" onClick={()=>show('offers',first)}
     aria-label="比较等待与报价"><Grid2X2 size={15}/>等待与报价试算表<ArrowRight size={14}/></button>
 }
 
@@ -73,9 +73,9 @@ export function OfferPanel({data,initial,locked}:{data:Data,initial:string,locke
           '等 '+table.reference+' 秒时，覆盖优先下的整元月租上限为 '+yuan(table.threshold)+' 元。':
           '等 '+table.reference+' 秒时，覆盖优先下仅靠降租无法入选。'}</span></div>
       <div className="offer-choice" aria-live="polite">
-        <strong>{site} 店等 {chosen.wait} 秒 · 报价 {yuan(chosen.quote)} 元</strong>
-        <span>{label(chosen.plan)}　合计 {yuan(chosen.plan.rent)} 元/月</span>
-        <p>{chosen.reason}</p>
+        <strong key={'terms'+selection}>{site} 店等 {chosen.wait} 秒 · 报价 {yuan(chosen.quote)} 元</strong>
+        <span key={'plan'+selection}>{label(chosen.plan)}　合计 {yuan(chosen.plan.rent)} 元/月</span>
+        <p key={chosen.reason}>{chosen.reason}</p>
       </div>
       <button type="button" className="primary" disabled={locked||chosen.current} onClick={()=>{
         previewScenario(site,chosen.wait,chosen.quote)

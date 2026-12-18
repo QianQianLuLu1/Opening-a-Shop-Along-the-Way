@@ -4,9 +4,12 @@ export type Indoor={cpid:string,floor?:number,truefloor?:string}
 export type Point={id:string,name:string,lng:number,lat:number,rent:number,poiId?:string|null,address?:string|null,category?:string|null,group?:string,brand?:string,rating?:number,hours?:string,observed?:boolean,sampledBy?:string[],indoor?:Indoor,anchor?:'entrance'|'exit'|'poi'|'stop'}
 export type OnlineOptions={radius:number,exits:number,offices:number,candidates:number,competitors:number,rent:number,qps:number,maxRequests:number}
 export const defaultOnlineOptions:OnlineOptions={radius:1500,exits:4,offices:12,candidates:8,competitors:25,rent:25000,qps:3,maxRequests:60}
-export type OnlineInput={webKey?:string,jsKey?:string,securityCode?:string,options:OnlineOptions,city:string,area:string,centerPoiId?:string,industry:Industry}
+export type InitialSites={stores:Point[],candidates:Point[],supplementCandidates:boolean}
+export type AnalysisTarget={city:string,area:string,centerPoiId?:string,industry:Industry}
+export type OnlineInput=AnalysisTarget&{webKey?:string,jsKey?:string,securityCode?:string,options:OnlineOptions,sites?:InitialSites}
 export type PlaceItem={poiId:string,name:string,city:string,address:string,category:string,lng:number,lat:number}
-export type PlaceDetail={name:string,address:string,city:string,category:string,district:string,entrance?:string,indoor?:Indoor}
+export type PlaceDetail={name:string,address:string,city:string,category:string,district:string,
+ poiLocation?:string,entrance?:string,exit?:string,indoor?:Indoor,brand?:string,rating?:number,hours?:string}
 export type Priorities={coverage:number,amenities:number,competition:number}
 export type RouteReview={exit:string,site:string,office:string,direct:number,first:number,second:number,coords:string}
 export type Settings={
@@ -30,8 +33,10 @@ export type Finance={id:string,rent:number,threshold:number|null,breakEven:numbe
 export type Result={best:Plan,balanced:Plan,context:Context,gap:Gap,inspections:Inspection[],second:Plan|null,baseline:Plan,singles:Plan[],plans:Plan[],total:number,existing:number,checked:number,uncertain:number,routes:Route[],finance:Finance[],stability:{label:string,ids:string[],gain:number,weight:number}[],methods:{label:string,ids:string[],gain:number,rent:number}[],warnings:string[],
   alternatives?:{runnerUp:Plan|null,bySite:Record<string,string[]>}}
 export type Data={network:Network,settings:Settings,result:Result}
-export type Config={web:boolean,live:boolean,jsKey:string,llm:boolean,model:string,
-  amap?:{source:'env'|'session'|'none',missing:string[],options:OnlineOptions,revision:string}}
+export type ModelInput={apiKey:string,baseUrl:string,model:string}
+export type ModelConfig={source:'env'|'session'|'local'|'none',model:string,baseUrl?:string,revision?:string,persisted?:boolean}
+export type Config={web:boolean,live:boolean,jsKey:string,llm:boolean,model:string,llmConfig?:ModelConfig,
+  amap?:{source:'env'|'session'|'local'|'none',missing:string[],options:OnlineOptions,revision:string,persisted?:boolean}}
 export type View='desk'|'lab'|'report'
 export type Module='offers'|'city'|'cost'|'help'|'trace'|'import'|'site'|'options'|'comparison'|'point'|'route'|'add'|'footfall'
 // Private, temporary observations. Deliberately outside Network and Settings.
@@ -40,6 +45,16 @@ export type Message={q:string,a:string,error?:boolean}
 export type TipKind='info'|'success'|'warning'|'error'
 export const allPoints=(n:Network)=>[...n.candidates,...n.exits,...n.offices,...n.stores,...n.competitors,...n.amenities]
 export const currentPlan=(d:Data)=>d.settings.strategy==='balanced'?d.result.balanced:d.result.best
+export const existingSummary=(r:Result)=>
+ '已有门店覆盖 '+r.existing+' / '+r.total+' 条路线，新增覆盖 0 条，新增月租 0 元。'
+// A lost existing-store route may become a new-store gain even as total
+// coverage declines. Show all three counts when changing existing waits.
+export function storeCoverageChange(before:Data,after:Data){
+ if(!after.network.stores.some(({id})=>before.settings.waitSeconds?.[id]!==after.settings.waitSeconds?.[id]))return ''
+ const from=before.result.existing,to=after.result.existing
+ const old=currentPlan(before).gain,now=currentPlan(after).gain
+ return '已有店覆盖 '+from+' → '+to+' 条，新增覆盖 '+old+' → '+now+' 条，合计覆盖 '+(from+old)+' → '+(to+now)+' 条。'
+}
 export function gapSummary({network:n,result:{gap}}:Data){
  const unknown=gap.unknown?'另有 '+gap.unknown+' 条路线待核实。':''
  if(!gap.missed.length)return '当前没有确认未覆盖的正权重路线。'+unknown

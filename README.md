@@ -38,16 +38,43 @@
 ### 怎样读结果
 
 - 样板含 4 个出口、12 个目的地、8 个候选点和 3 家旧店。48 对起终点中 35 对直达不超过 15 分钟，初始等权，旧店覆盖 7 对。路线条数不代表客流、订单或盈利。
+- 「开店数量」和「更多条件」都支持 0 至 4 家。设为 0 家只评估已有覆盖，仍可点开候选点查看单店测算。已有门店各自覆盖的路线可能重合，合计时只计一次。
+- 点击地图上的已有门店，选择「记录等待与备注」，也可从报告的「已有门店实勘」进入。保存后重算已有覆盖、新增覆盖及合计覆盖。等待支持 0 至 3600 整秒，备注最多 160 字。候选点可另填月租和排除状态。
 - 每条路径的额外用时 = 起点到店 + 店到终点 − 直达 + 该店等待。直达缺失时排除样本，经店缺段或比直达快超过 1 秒时该经店路径按未知处理。旧店覆盖不明时不计入确定新增。遇到重叠只计一次。详见[算法验证](docs/validation.md)。
 - 「覆盖优先」依次比较新增覆盖权重、总月租、平均额外用时。「综合权衡」还考虑竞品与配套。两者共用硬约束。地图的「总览、热力、价值、竞品、配套、流向、差异」共用当前方案。
 - 「热力 → 实勘」记录三个时段各 15 分钟的人次，空白表示未采集，0 表示确实观察到零人次。此项仅本页展示。店铺实勘中的报价和排队秒数会参与重算。刷新、恢复示例或切换业态前先导出需要的报告。
 
+### 调整材质和点触光感
+
+在完整版打开「设置 → 外观」，在独立 HTML 打开顶部「合成演示」。点预览中的「街区」或「热力」查看背景透色，切换「真实」（8 px）、「自然」（默认，16 px）或「柔和」（26 px）即可调整模糊程度。地图浮层、导航和弹窗使用通透材质，列表及报告正文保持清晰底色。预览使用合成街区，不会切换工作台地图或消耗联网额度。
+
+「点触光感」默认开启。按下按钮时，微光从触点亮起，键盘激活时居中亮起。开启系统「减少动态效果」会暂停光感和动画。系统减少透明度时默认使用实色，可在外观中开启「通透材质」。高对比度模式和缺少背景模糊支持的浏览器保留实色。外观偏好只存于当前浏览器，禁用本地存储时仅在当前页面生效。
+
+### 在「设置」中填写密钥
+
+完整版顶部的 **「设置」** 集中管理两项服务。高德地图和选址助手可独立使用，打开设置不会启动分析。独立 HTML 只使用本地样本和规则。
+
+| 目标 | 在哪里填写 | 需要准备 |
+| --- | --- | --- |
+| 用高德检索商圈、复核路线 | 「设置」→「高德地图」→「在线演示」。也可点顶部「合成演示」或「在线演示」直达 | 高德 Web 服务 Key、JS API Key 和配套 JS 安全密钥 |
+| 自定义对话模型 | 「设置」→「选址助手」。也可点左侧输入框下方的「本地分析」或当前模型名称直达 | 模型 API Key、接口地址（Base URL）和模型名称 |
+
+在模型页选择服务商或「自定义」，核对 Base URL 和模型名称后填写 API Key。页面配置仅支持公网 HTTPS 的 OpenAI 兼容接口，模型需支持 JSON 输出。程序会自动追加 `/chat/completions`。点击「保存配置」后下一轮对话即可使用，无需重启。「测试连接」不会保存配置，测试和对话都可能产生费用。详见[选址助手模型接入](docs/高德接入.md#可选大模型)。
+
+保存密钥后可选择全局**密钥保存方式**，高德地图和选址助手共用同一设置：
+
+- **本机保存（默认）**：密钥写入服务端本机文件 `data/credentials.json`（可用 `SHUNLU_DATA_DIR` 改变目录，POSIX 下权限为 `0600`），关闭浏览器或重启应用后仍保留，下次打开无需重新填写。共用电脑可在页面点击「清除配置」或删除该文件。
+- **浏览器缓存**：密钥以明文保存在当前浏览器的 `localStorage` 中，会话缺失时自动回灌；清除浏览器数据后需重新填写，共享电脑请谨慎使用。
+
+在本机与浏览器缓存之间切换时，页面会先完成双向迁移再删除源数据；写入失败会保留原密钥并提示原因。仅使用 `.env` 服务端默认配置时不显示切换控件，环境默认密钥也不会被导出。
+
 ### 使用高德在线分析
 
-1. 在完整版点击顶部「合成演示」，选择「在线演示」。填入本人获授权的 Web 服务 Key、JS API Key 和配套安全密钥，或使用服务端已配置的凭据。
-2. 选择城市与商圈，必要时在「高级设置」缩小采样。连接测试、地图、检索、步行与实勘链接会消耗额度。点击「保存并开始分析」，先看覆盖预览，再核对周边抽样、地图与分析依据。
-3. 在「验证实验室」选一条路径，查看两段经店步行与直达路线。核对入口与方向，确认后将用时应用到该路线。另行填写排队和报价，再看新增、失去的路径。准备实勘时可生成专属地图。高德地点不证明铺位正在招租。
-4. 返回「合成演示」可恢复此前的示例。切回时保留会话配置，共用电脑请主动清除。授权或地图核验失败时会提示原因，保留可用的方案。详见[高德接入与额度](docs/高德接入.md)。
+1. 打开「设置」→「高德地图」→「在线演示」，填入三项高德凭据，或使用服务端已配置的凭据。
+2. 选择城市、商圈和业态。展开「自有点位」，可以手填名称和高德坐标，也可以下载模板后导入 CSV。已有门店最多 40 家，候选点最多 20 个。提交自有候选点后默认只分析这些点，勾选「用高德自动补充候选点」可按目标总数补足。
+3. 检查「高级设置」的请求估算，点击「保存并开始分析」。在线地图、检索、步行和实勘链接等会消耗高德额度。
+4. 点「查看地点详情」核对品牌、评分、营业时间和导航位置。按实际动线选择 POI 坐标、导航入口或导航出口。修改已加入的店铺需确认重算，再到「验证实验室」核对两段经店步行与直达路线。高德地点不证明铺位正在招租。
+5. 返回「合成演示」可恢复此前的示例。切回时保留会话配置，共用电脑请主动清除。授权或地图核验失败时会提示原因。详见[高德接入与额度](docs/高德接入.md)及[功能检查清单](docs/前后端功能检查清单.md)。
 
 ## 架构与配置
 
@@ -57,15 +84,16 @@
 - **调参**时修改预算、租金、绕行、评价权重和经营参数会复用现有矩阵。移动或新增候选点、导入门店后只补发生变化或缺失的路段，重查受影响点位的周边。新商圈重置关站、起点权重、排除点和报价。两种策略共用同一组硬约束，综合权衡按每条确定新增路线的最高点位系数计分。
 - **可选模型**只识别意图和提取参数。完整版配置模型后，即使在合成模式下，助手也可能调用外部模型。未配置时使用本地规则，模型解析失败时回退到规则。覆盖、组合和经营数字均由程序计算。
 
-页面提交的高德配置优先于服务端默认值，保存在单个服务进程的会话内存中。空闲 2 小时、进程重启或主动清除后失效。清除会话不会删除服务端默认值。
+高德和模型配置分别保存在服务进程的会话内存及本机密钥文件中，默认写入本机文件并优先于 `.env` 默认值，当前浏览器会话优先于本机文件。清除其中一项只移除该项的会话与本机配置，恢复该项的服务端默认值，另一项保持不变。选择浏览器缓存时密钥转存 `localStorage`，会话空闲 2 小时、进程重启或清除浏览器数据后由缓存自动回灌。
 
 如需设置默认值，可将 `.env.example` 复制为 `.env` 并按需填写。已有进程需重启才能读到修改，进程环境中的同名变量优先。
 
 | 配置项 | 用途或默认值 |
 | --- | --- |
-| `AMAP_WEB_KEY`、`AMAP_JS_KEY`、`AMAP_JS_SECURITY_CODE` | 高德默认凭据，使用页面会话时可留空 |
+| `AMAP_WEB_KEY`、`AMAP_JS_KEY`、`AMAP_JS_SECURITY_CODE` | 高德默认凭据，使用页面密钥配置时可留空 |
 | `AMAP_QPS`、`AMAP_MAX_REQUESTS` | 初始每秒请求上限 3、每次作业请求上限 60 |
 | `MAX_REMOTE_CALLS_PER_MINUTE` | 每进程每分钟最多 24 次联网业务请求，含调用模型的对话 |
+| `SHUNLU_DATA_DIR` | 本机密钥文件目录，默认项目根 `data/`，其中文件为 `credentials.json`。部署时指向可写且仅服务账号可访问的目录 |
 | `LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL` | 可选模型配置。默认兼容接口为 `https://dashscope.aliyuncs.com/compatible-mode/v1`，模型为 `qwen-plus` |
 
 详见[高德接入、额度和故障处理](docs/高德接入.md)。
@@ -101,16 +129,20 @@ python3.12 -m venv .venv
 
 | 请求 | 用途 |
 | --- | --- |
-| `GET /api/status`、`GET /api/demo?industry=coffee` | 读取配置状态、加载独立合成样板。业态取 `coffee`、`tea` 或 `convenience`。`live` 表示三项配置已齐，实际授权另行核验 |
-| `POST /api/amap/config`、`DELETE /api/amap/config` | 保存或清除当前浏览器会话中的高德配置 |
+| `GET /api/status`、`GET /api/demo?industry=coffee` | 读取配置状态、加载独立合成样板。业态取 `coffee`、`tea` 或 `convenience`。`live` 表示已配置高德，`llm` 表示已配置模型。`amap.source` 与 `llmConfig.source` 为 `session`、`local`、`env` 或 `none`，`persisted` 表示本机文件是否含对应配置。实际授权另行核验 |
+| `POST /api/amap/config`、`DELETE /api/amap/config` | 保存或清除高德配置。可传 `storage: "local" \| "browser"`（默认 `local`）选择写入本机文件或仅保留浏览器会话；清除会同时删除本机对应配置 |
 | `POST /api/amap/test` | 核验 Web 地点检索，浏览器另行测试地图 |
 | `POST /api/amap/search`、`POST /api/amap/detail` | 按城市、关键词或类型、圆形或多边形范围分页检索，查询 POI 详情或按坐标反查地址 |
-| `POST /api/analyze` | `source` 默认为 `demo`。使用 `live` 检索新商圈时可传 `centerPoiId`，传入已有 `network` 时刷新对应矩阵 |
+| `POST /api/llm/test` | 传 `{}` 测试当前模型，或传 `apiKey`、`baseUrl`、`model` 临时测试一组配置。测试不保存 |
+| `POST /api/llm/config`、`DELETE /api/llm/config` | 提交 `apiKey`、`baseUrl`、`model` 与可选 `storage`（默认 `local`）保存模型，或清除会话及本机配置并恢复服务端默认值 |
+| `POST /api/storage/export` | 请求体为 `{}`。只读导出本机文件中的高德（`webKey`、`jsKey`、`securityCode`、`options`）与模型配置，无则为 `null`。仅此接口显式返回完整凭据且响应 `no-store` |
+| `POST /api/storage/mode` | `{"mode":"browser"}` 删除本机文件并保留当前会话；`{"mode":"local","amap"?:…,"llm"?:…}` 校验后一次原子写入本机文件并建立当前浏览器会话 |
+| `POST /api/analyze` | `source` 默认为 `demo`。使用 `live` 检索新商圈时可传 `centerPoiId`、`stores`、`candidates` 和 `supplementCandidates`（默认 `false`）。传入已有 `network` 时刷新对应矩阵 |
 | `POST /api/simulate`、`POST /api/chat` | 按当前路网和参数重新选点，或解析对话并返回计算结果 |
 | `POST /api/route`、`POST /api/trip` | 在线复核 2 至 3 个点的步行路线。传 3 个点和 `compareDirect: true` 可对照直达。实勘链接支持 1 至 8 个点 |
 | `POST /api/report` | 复算并返回 `markdown` 字段，供下载或打印 |
 
-浏览器在线业务请求使用同源 Cookie 与 `X-AMap-Revision`，版本来自最近一次状态或配置响应的 `amap.revision`。当前会话被替换或过期后重新读取状态。服务端只回传加载地图所需的 JS Key，日志中应避免记录凭据、请求体、Cookie 和完整查询串。
+浏览器使用同源 Cookie。高德请求使用 `X-AMap-Revision`，对应 `amap.revision`。模型请求和助手对话使用 `X-LLM-Revision`，对应 `llmConfig.revision`。会话被替换或过期后重新读取状态。服务端只回传加载地图所需的 JS Key，日志中应避免记录凭据、请求体、Cookie 和完整查询串。
 
 `/api/analyze` 在开始前可返回 HTTP 错误。开始后以 `application/x-ndjson` 逐行发送 `stage` 进度。新商圈在线分析会发送 `preview` 覆盖预览，最后一条为 `data` 结果或带 `error` 和 `code` 的错误。即使 HTTP 为 200，也要检查流内错误和最终结果是否完整。输出中 `best` 始终指覆盖优先，`balanced` 为综合权衡，`context` 为各点依据与有效权重，`gap` 为当前策略的未覆盖路线和补点假设。
 
@@ -128,20 +160,24 @@ node scripts/check_agent.mjs
 node --experimental-strip-types scripts/check_scenarios.mjs
 & $py -X utf8 scripts/check_live_v4.py
 & $py -X utf8 scripts/check_online_ui.py
+& $py -X utf8 scripts/check_appearance.py
+& $py -X utf8 scripts/check_initial_sites.py
+& $py -X utf8 scripts/check_walk_anchors.py
 & $py -X utf8 scripts/check_v3_map.py
 & $py -X utf8 scripts/check_v4_map.py
 ```
 
-`verify_engine` 会重新生成 `docs/validation.md`，用时随本机环境变化。另启动无凭据的应用，再执行以下交互回归。脚本默认访问本机 8000 端口，也可在文件名后附本机 URL 或独立 HTML 的文件 URI。
+`check_appearance.py` 使用 `npm run build` 生成的页面并自启临时服务，也可传入 `--standalone "文件路径.html"` 断网验证独立版。`verify_engine` 会重新生成 `docs/validation.md`，用时随本机环境变化。另启动无凭据的应用，再执行以下交互回归。脚本默认访问本机 8000 端口，也可在文件名后附本机 URL 或独立 HTML 的文件 URI。
 
 ```powershell
 & $py -X utf8 scripts/check_v4.py
+& $py -X utf8 scripts/check_store_review.py
 & $py -X utf8 scripts/check_v3.py
 & $py -X utf8 scripts/check_ui.py
 & $py -X utf8 scripts/check_motion.py
 ```
 
-`check_live_v4.py` 缺省只做模拟。旧联调脚本、单独的三点补测及显式联网选项可能消耗真实额度。常规验收无需运行它们。
+`check_online_ui.py` 通过模拟服务验证高德和选址助手的设置流程，以及默认本机保存、浏览器缓存自动回灌、双向迁移、失败回滚与清除；脚本使用临时密钥目录，不会写入仓库 `data/`。`check_live_v4.py` 缺省只做模拟。旧联调脚本、单独的三点补测及显式联网选项可能消耗真实额度。常规验收无需运行它们。
 
 ## 构建交付版本
 
@@ -161,9 +197,9 @@ npm.cmd run build
 
 ```sh
 docker build -t shunlu:local .
-docker run --rm --name shunlu -p 127.0.0.1:8000:8000 shunlu:local
+docker run --rm --name shunlu -p 127.0.0.1:8000:8000 -v shunlu-data:/app/data shunlu:local
 ```
 
-如需读取已有 `.env`，在镜像名之前增加 `--env-file .env`。容器启动后可检查首页、`/amap.html` 和 `/api/status`。
+镜像内 `/app/data` 已授权给运行用户 `10001`。挂载命名卷可让默认的本机密钥保存在容器重建后仍保留；也可用 `-e SHUNLU_DATA_DIR=/app/data` 显式指定数据目录。如需读取已有 `.env`，在镜像名之前增加 `--env-file .env`。容器启动后可检查首页、`/amap.html` 和 `/api/status`。
 
 远程部署时通过同源 HTTPS 转发页面、地图入口、`/api/` 和 `/_AMapService/`，保留原始 Host，并设置 `X-Forwarded-Proto` 为 `https`。按 [Uvicorn 代理配置](https://uvicorn.dev/settings/) 指定受信任的代理来源。对 `/api/analyze` 关闭代理缓冲，读取超时建议超过 120 秒。关闭接口缓存及敏感日志，按使用范围限制访问和调用频率。当前会话与配额计数位于进程内，使用单个服务进程可保持状态一致。

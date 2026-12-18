@@ -24,4 +24,30 @@ assert.deepEqual(retired.observedSites,[])
 assert.deepEqual(retired.waitSeconds,{})
 assert.deepEqual(retired.rents,{})
 assert.deepEqual(scenarioSettings(field,'C',15,23000,{note:'闭店',closed:true}).exclude,['C'])
+const shop={id:'S3',lng:120.25,lat:30.22,poiId:'shop-old'}
+const withStore={...network,stores:[shop]}
+const observed=scenarioSettings({...field,exclude:['C']},shop.id,180,undefined,{note:' 早高峰 '})
+assert.deepEqual(observed.rents,{C:23000})
+assert.deepEqual(observed.exclude,['C'])
+assert.deepEqual(observed.fieldNotes,{C:'南门需刷卡',S3:'早高峰'})
+assert.deepEqual(observed.observedSites,['C','S3'])
+assert.deepEqual(scenarioSettings(observed,shop.id,180).observedSites,['C','S3'])
+const trial=scenarioSettings(observed,shop.id,181)
+assert.deepEqual(trial.observedSites,['C'])
+assert.equal(trial.fieldNotes.S3,'早高峰')
+assert.equal(observed.waitSeconds.S3,180)
+const shifted={...shop,lng:120.2501}
+const relocated=pruneEvidence({network:withStore,settings:observed},{...network,stores:[shifted]})
+assert.deepEqual(relocated.observedSites,observed.observedSites)
+const manual={...shop,poiId:undefined,name:'一楼旧店'}
+const reimport=pruneEvidence({network:{...network,stores:[manual]},settings:observed},
+  {...network,stores:[{...manual,name:'二楼新店'}]})
+assert.deepEqual(reimport.observedSites,['C'])
+assert.deepEqual(reimport.fieldNotes,field.fieldNotes)
+for(const stores of [[],[{...shop,lng:120.27,poiId:undefined}],[{...shop,poiId:'shop-new'}]]){
+  const kept=pruneEvidence({network:withStore,settings:observed},{...network,stores})
+  assert.deepEqual(kept.fieldNotes,field.fieldNotes)
+  assert.deepEqual(kept.observedSites,field.observedSites)
+  assert.deepEqual(kept.waitSeconds,field.waitSeconds)
+}
 console.log('PASS field observations, hypotheses, coordinate changes and closure')

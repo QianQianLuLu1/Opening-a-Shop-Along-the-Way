@@ -1,6 +1,6 @@
 import {useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {ArrowRight,ArrowUpRight,Check,ChevronDown,ClipboardPenLine,Clock3,Footprints,
-  MapPin,Minus,Play,Plus,Route as RouteIcon,Undo2,X,Target,Navigation,ArrowLeft} from 'lucide-react'
+  MapPin,Minus,Play,Plus,Route as RouteIcon,Undo2,X,Target,Settings,ArrowLeft} from 'lucide-react'
 import {currentPlan,label,profiles} from './types'
 import type {Data,Inspection} from './types'
 import {ui,useApp,standAlone} from './store'
@@ -15,6 +15,7 @@ function routeEnds(d:Data,item:Inspection){
 export function useInspection(){
   const data=useApp(s=>s.data)!
   const probe=useApp(s=>s.probe)
+  if(data.settings.count===0)return undefined
   const row=probe&&data.result.routes.find(r=>r.id===probe.routeId)
   if(row&&probe&&probe.site in row.via&&!row.old&&!row.unknown)return probe
   return data.result.inspections[0]
@@ -26,6 +27,7 @@ export function PivotCard(){
   const item=useInspection()
   const [more,setMore]=useState(false)
   const root=useRef<HTMLElement>(null)
+  if(s.count===0)return null
   if(!item)return <div className="no-pivot"><Target size={19}/><span>暂未找到值得试算的路线。核查可用点位、出发点和预算后再次比较。</span></div>
   const {site,routeId}=item
   const row=r.routes.find(row=>row.id===routeId)!
@@ -49,9 +51,10 @@ export function PivotCard(){
   const last=history.at(-1)?.data
   const delta=last?scenarioSummary(currentPlan(last),active):null
   const max=Math.max(1,budget,used??0)
-  const eligible=n.candidates.some(p=>p.id===site)
+  const candidate=n.candidates.some(p=>p.id===site)
+  const existing=n.stores.some(p=>p.id===site)
   return <section aria-label="关键路线试算" className={'pivot-card'+(slack!=null&&slack<0?' over-limit':'')} ref={root}>
-    <div className="pivot-feature">
+    <div className="pivot-feature" data-surface="dark">
       <div className="pivot-kicker"><Clock3 size={15}/><span>临界路线</span>
         <span>{row.reviewed.includes(site)?'已采用复核':n.source==='live'?'高德步行测距':'合成试算'}</span></div>
       <h3>{status}</h3>
@@ -61,10 +64,10 @@ export function PivotCard(){
           <i style={{width:(Math.min(budget,walk)/max*100)+'%'}}/><b style={{width:Math.max(0,(used-walk)/max*100)+'%'}}/>
           <span style={{left:(budget/max*100)+'%'}}/>
         </div>
-        <div className="pivot-formula"><span>绕行 {yuan(walk)} 秒</span><span>＋</span><span>等待 {wait} 秒</span><strong>{yuan(used)} 秒</strong></div>
+        <div className="pivot-formula"><span>绕行 {yuan(walk)} 秒</span><span>＋</span><label htmlFor="trial-wait">等待 {wait} 秒</label><strong>{yuan(used)} 秒</strong></div>
         <div className="wait-adjust">
           <button aria-label="等待减少一秒" disabled={busy||!wait} onClick={()=>update(wait-1)}><Minus size={14}/></button>
-          <input aria-label={site+' 店等待秒数'} aria-valuetext={wait+' 秒'} type="range" min={0} max={upper} step={1}
+          <input id="trial-wait" aria-label={site+' 店等待秒数'} aria-valuetext={wait+' 秒'} type="range" min={0} max={upper} step={1}
             disabled={busy} value={wait} onChange={e=>update(Number(e.target.value))} style={{'--wait':wait/upper*100+'%'} as React.CSSProperties}/>
           <button aria-label="等待增加一秒" disabled={busy||wait>=3600} onClick={()=>update(wait+1)}><Plus size={14}/></button>
         </div>
@@ -79,10 +82,11 @@ export function PivotCard(){
         试谈到整元上限 {yuan(threshold)} 元<ArrowUpRight size={15}/></button>}
     </div>
     <div className="pivot-tail">
-      {eligible&&<button disabled={blocked} aria-label={'记录 '+site+' 店实勘'} onClick={()=>openReview(site)}><ClipboardPenLine size={15}/>实勘与报价</button>}
+      {(candidate||existing)&&<button disabled={blocked} aria-label={'记录 '+site+' 店实勘'} onClick={()=>openReview(site)}>
+        <ClipboardPenLine size={15}/>{existing?'记录等待与备注':'实勘与报价'}</button>}
       {!!fallback.length&&<button aria-expanded={more} onClick={()=>setMore(!more)}>另 {fallback.length} 条待查<ChevronDown size={14}/></button>}
     </div>
-    <OfferButton site={site}/>
+    {candidate&&<OfferButton site={site}/>}
     {more&&<div className="more-pivots">{fallback.map(x=><button key={x.site+x.routeId} disabled={blocked} onClick={()=>{
       ui({probe:x,focusSite:x.site});setMore(false);root.current?.scrollIntoView({block:'nearest'})
     }}>
@@ -94,29 +98,29 @@ export function PivotCard(){
 export function MobilePivot(){
   const item=useInspection()
   const {data,startTour,tour}=useApp()
-  if(tour)return <button className="mobile-pivot" onClick={()=>ui({panel:'chat'})}><Play size={14}/>继续演示 · 第 {tour.step+1} 步<ArrowRight size={16}/></button>
+  if(tour)return <button className="mobile-pivot" data-surface="bar" onClick={()=>ui({panel:'chat'})}><Play size={14}/>继续演示 · 第 {tour.step+1} 步<ArrowRight size={16}/></button>
   const d=data!
-  return <div className="mobile-shelf">
+  return <div className="mobile-shelf" data-surface="bar">
     <button className="mobile-pivot" onClick={()=>ui({panel:'chat'})}>
-      <Clock3 size={15}/>{item?'核查 '+item.site+' 店':'查看选址分析'}<span>{label(currentPlan(d))} · 新增 {currentPlan(d).gain} 条</span><ArrowRight size={15}/></button>
+      <Clock3 size={15}/>{item?'核查 '+item.site+' 店':'查看选址分析'}<span>{d.settings.count===0?'已有覆盖 '+d.result.existing+' 条':label(currentPlan(d))+' · 新增 '+currentPlan(d).gain+' 条'}</span><ArrowRight size={15}/></button>
     {d.network.source==='demo'&&<button className="mobile-tour" aria-label="演示决策过程" onClick={startTour}><Play size={13}/>演示</button>}
   </div>
 }
 
 export function SessionTools(){
-  const {data,busy,pending,config,run,show,startTour,tour,endTour,history,undo,checking}=useApp()
+  const {data,busy,pending,show,startTour,tour,endTour,history,undo,checking}=useApp()
   const blocked=busy||pending||checking
   const {network:n}=data!
-  if(tour)return <button className="top-tour" onClick={endTour}><X size={15}/>结束演示</button>
-  return <div className="session-tools">
-    {history.length>0&&<button aria-label="撤销上一步" title="撤销上一步" className="undo-edit" onClick={undo} disabled={blocked}><Undo2 size={16}/><span>撤销</span></button>}
-    {n.source==='demo'&&<>
-      <button aria-label="演示决策过程" className="top-tour" disabled={blocked} onClick={startTour}><Play size={13} fill="currentColor"/>3 分钟演示</button>
-      {!standAlone&&<button className="quick-live" disabled={blocked} title={config?.live?'将消耗本次分析的高德调用额度':'配置高德地图服务'}
-        onClick={()=>config?.live?run(undefined,n.city,n.area,undefined,n.industry):show('city')}>
-        <Navigation size={14}/>{config?.live?'用高德分析'+n.area:'接入高德'}</button>}
-    </>}
-  </div>
+  return <>
+    {tour?<button className="top-tour" onClick={endTour}><X size={15}/>结束演示</button>:
+      <div className="session-tools">
+        {history.length>0&&<button aria-label="撤销上一步" title="撤销上一步" className="undo-edit" onClick={undo} disabled={blocked}><Undo2 size={16}/><span>撤销</span></button>}
+        {n.source==='demo'&&<button aria-label="演示决策过程" className="top-tour" disabled={blocked} onClick={startTour}><Play size={13} fill="currentColor"/>3 分钟演示</button>}
+      </div>}
+    {!standAlone&&<button className="settings-trigger" disabled={blocked||!!tour} title="设置高德地图、选址助手与外观"
+      aria-label="设置" aria-haspopup="dialog" onClick={()=>show('city')}>
+      <Settings size={16}/><span>设置</span></button>}
+  </>
 }
 
 export function HistorySummary(){
@@ -144,42 +148,59 @@ export function HistorySummary(){
   </div>
 }
 
-export function FieldDialog({id}:{id:string}){
-  const {data,saveField,pending,busy}=useApp()
+export function FieldDialog({id,closing}:{id:string,closing:boolean}){
+  const {data,saveField,cancelReview,reviewError,pending,busy}=useApp()
   const {settings:s,network:n}=data!
   const [site,choose]=useState(id)
-  const point=n.candidates.find(p=>p.id===site)!
+  const candidate=n.candidates.find(p=>p.id===site)
   const [wait,setWait]=useState(String(s.waitSeconds?.[site]??0))
-  const [rent,setRent]=useState(String(s.rents[site]??point.rent))
+  const [rent,setRent]=useState(String(s.rents[site]??candidate?.rent??''))
   const [note,setNote]=useState(s.fieldNotes?.[site]??'')
   const [closed,setClosed]=useState(s.exclude.includes(site))
   const ref=useRef<HTMLDialogElement>(null)
-  const close=()=>ui({reviewSite:undefined})
   useLayoutEffect(()=>{
     const dlg=ref.current!,prior=document.activeElement as HTMLElement|null
+    dlg.inert=closing
+    if(closing)return
     dlg.showModal()
-    return ()=>{dlg.close();if(prior?.isConnected)prior.focus({preventScroll:true})}
-  },[])
+    return ()=>{
+      dlg.close()
+      if(prior?.isConnected&&prior.getClientRects().length)prior.focus({preventScroll:true})
+      else document.querySelector<HTMLElement>('#main-panel')?.focus({preventScroll:true})
+    }
+  },[closing])
   const cap=data!.result.finance.find(f=>f.id===site)?.threshold
-  return <dialog ref={ref} className="field-dialog" aria-label="实勘记录" onCancel={close}>
-    <form onSubmit={e=>{e.preventDefault();saveField(site,+wait,+rent,note,closed)}}>
-      <div className="field-heading"><ClipboardPenLine size={20}/><h2>实勘记录</h2><button type="button" onClick={close} aria-label="关闭实勘记录"><X size={19}/></button></div>
+  const locked=pending||busy||closing
+  return <>{closing&&<div aria-hidden="true" className="dismissed-backdrop"/>}
+  <dialog ref={ref} className={'field-dialog'+(closing?' leaving':'')} data-surface="dialog" aria-label="实勘记录" aria-busy={locked}
+    onCancel={e=>{e.preventDefault();cancelReview()}}>
+    <form onSubmit={e=>{e.preventDefault();if(!locked)saveField(site,+wait,note,candidate?{rent:+rent,closed}:undefined)}}>
+      <div className="field-heading"><ClipboardPenLine size={20}/><h2>实勘记录</h2><button type="button" onClick={cancelReview} aria-label="关闭实勘记录"><X size={19}/></button></div>
       <p>{n.source==='demo'?'合成案例 · 实勘演练':'现场录入 · 当前工作台'}　{n.area}</p>
-      <label>候选点<select value={site} onChange={e=>{
-        const k=e.target.value,p=n.candidates.find(p=>p.id===k)!
-        choose(k);setWait(String(s.waitSeconds?.[k]??0));setRent(String(s.rents[k]??p.rent));setNote(s.fieldNotes?.[k]??'');setClosed(s.exclude.includes(k))
-      }}>{n.candidates.map(p=><option key={p.id} value={p.id}>{p.id}　{p.name}</option>)}</select></label>
-      <div className="field-values">
-        <label>等待时间（秒）<input type="number" min="0" max="3600" step="1" required value={wait} onChange={e=>setWait(e.target.value)}/></label>
-        <label>月租报价（元）<input type="number" min="0" max="1000000000" step="0.01" required value={rent} onChange={e=>setRent(e.target.value)}/></label>
-      </div>
-      {cap!=null&&<p className="field-cap">应用前，覆盖优先方案可接受的整元月租上限为 {yuan(cap)} 元。等待变化后会重新计算。</p>}
-      <label className="gate-check"><input type="checkbox" checked={closed} onChange={e=>setClosed(e.target.checked)}/>入口受限或铺位不可租，排除这个点</label>
-      <label>现场备注<textarea rows={3} maxLength={160} placeholder="记录时段、出入口、过街或报价依据" value={note} onChange={e=>setNote(e.target.value)}/></label>
+      <fieldset disabled={locked}>
+        <label>门店<select value={site} onChange={e=>{
+          const k=e.target.value,p=n.candidates.find(p=>p.id===k)
+          choose(k);setWait(String(s.waitSeconds?.[k]??0));setNote(s.fieldNotes?.[k]??'')
+          setRent(p?String(s.rents[k]??p.rent):'');setClosed(!!p&&s.exclude.includes(k))
+          if(reviewError)ui({reviewError:undefined})
+        }}>
+          {!!n.candidates.length&&<optgroup label="候选点">{n.candidates.map(p=><option key={p.id} value={p.id}>{p.id}　{p.name}</option>)}</optgroup>}
+          {!!n.stores.length&&<optgroup label="已有门店">{n.stores.map(p=><option key={p.id} value={p.id}>{p.id}　{p.name}</option>)}</optgroup>}
+        </select></label>
+        {!candidate&&<p>等待时间计入这家店的每条经店路线。保存后将重新计算已有覆盖。</p>}
+        <div className={candidate?'field-values':undefined}>
+          <label>等待时间（秒）<input type="number" min="0" max="3600" step="1" required value={wait} onChange={e=>setWait(e.target.value)}/></label>
+          {candidate&&<label>月租报价（元）<input type="number" min="0" max="1000000000" step="0.01" required value={rent} onChange={e=>setRent(e.target.value)}/></label>}
+        </div>
+        {candidate&&cap!=null&&<p className="field-cap">应用前，覆盖优先方案可接受的整元月租上限为 {yuan(cap)} 元。等待变化后会重新计算。</p>}
+        {candidate&&<label className="gate-check"><input type="checkbox" checked={closed} onChange={e=>setClosed(e.target.checked)}/>入口受限或铺位不可租，排除这个点</label>}
+        <label>现场备注<textarea rows={3} maxLength={160} placeholder={candidate?'记录时段、出入口、过街或报价依据':'记录时段、出入口或排队情况'} value={note} onChange={e=>setNote(e.target.value)}/></label>
+      </fieldset>
       <p>记录仅在本页会话中保留，可随报告导出。请勿填写个人信息或密钥。</p>
-      <div className="field-actions"><button type="button" onClick={close}>取消</button><button className="primary" type="submit" disabled={pending||busy}><Check size={17}/>应用记录并重算</button></div>
+      {reviewError&&<p role="alert">{reviewError}</p>}
+      <div className="field-actions"><button type="button" onClick={cancelReview}>取消</button><button className="primary" type="submit" disabled={locked}><Check size={17}/>{pending?'正在重算…':'应用记录并重算'}</button></div>
     </form>
-  </dialog>
+  </dialog></>
 }
 
 export function DecisionTour(){
@@ -207,7 +228,7 @@ export function DecisionTour(){
     ['同价，为什么还没选它？','当 '+site+' 店降到 '+yuan(quote)+' 元，两组租金相同。'+label(now)+' 平均额外耗时更短，仍排第一。房东愿意再让 1 元吗？','再降 1 元'],
     ['带着底价去谈租','这次 '+site+' 店重新入选。'+yuan(quote)+' 元是当前等待假设下的整元报价上限。接下来去核对门禁、排队时间和真实租约。','阅读决策报告'],
   ]
-  return <aside className="chat side tour-steps" aria-label="决策演示">
+  return <aside className="chat side tour-steps" data-surface="tour" aria-label="决策演示">
     <div className="tour-caption"><span><Play size={14} fill="currentColor"/>演示　{step+1} / 6</span><button onClick={endTour} aria-label="退出演示">退出演示<X size={15}/></button></div>
     <div className="tour-track" aria-hidden="true">{texts.map((t,i)=><i key={i} className={i<=step?'visited':''}/>)}</div>
     <div className="tour-main" key={step}>

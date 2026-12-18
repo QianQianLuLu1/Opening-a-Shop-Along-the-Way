@@ -1,4 +1,4 @@
-import {currentPlan,label} from './types'
+import {currentPlan,existingSummary,label,storeCoverageChange} from './types'
 import type {Data,Inspection,Settings,Network} from './types'
 import {decisionReason,scenarioSummary,yuan} from './scenarios'
 import {adjustment,modifiers,moneyText,priceHint} from './money'
@@ -153,6 +153,8 @@ export function explainEdit(d:Data,prior:Data,focus?:string){
     if((d.settings.weights[p.id]??1)!==(prior.settings.weights[p.id]??1))
       text+=p.id+' 权重 '+(d.settings.weights[p.id]??1)+'。'
   }
+  if(!d.settings.count)return text+decisionReason(prior,d,id)+existingSummary(d.result)
+  text+=storeCoverageChange(prior,d)
   text+=current.ids.length?(delta.changed?'由 '+label(old)+' 改选 ':'仍选 ')+label(current)+'。':'建议暂缓开店。'
   const cross=old.ids.includes(id)&&prior.result.routes.find(oldRow=>{
     if(!delta.lost.includes(oldRow.id))return false

@@ -20,4 +20,6 @@ deliverables/
 *.pem
 *.pfx
 .runtime/
+data/
+.trae/
 

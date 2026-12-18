@@ -344,6 +344,8 @@ def _display_pair(a, b, digits):
 
 def decision_reason(settings, result, previous=None, site_id=None):
     """Explain the first deciding condition in the current ranking."""
+    if not settings.count:
+        return "开店上限为 0 家，仅评估已有门店。"
     best = result["balanced" if settings.strategy == "balanced" else "best"]
     alternatives = result.get("alternatives", {})
     runner = alternatives.get("runnerUp")
@@ -356,8 +358,6 @@ def decision_reason(settings, result, previous=None, site_id=None):
     rents = {row["id"]:round(row["rent"]*100) for row in result["finance"]}
     pick = pair(best)
     if not rival:
-        if not settings.count:
-            return "可新增门店数为 0，暂缓开店。"
         if not best["ids"]:
             return "当前预算和时间上限内，没有可确认新增覆盖的组合。"
         if rents.get(site_id, 0) > round(settings.budget*100):
@@ -427,6 +427,12 @@ def scenario_answer(net, settings, result, before, site_id, previous_settings=No
         if settings.weights.get(p.id, 1) != previous_settings.weights.get(p.id, 1):
             details.append(f"{p.id} 权重 {settings.weights.get(p.id, 1):g}")
     intro = "。".join(details)
+    if not settings.count:
+        return f"{intro}。{decision_reason(settings, result)}{_existing_summary(result)}"
+    if any(p in net.stores for p in edits):
+        prior_count, current_count = before["existing"], result["existing"]
+        intro += (f"。已有店覆盖 {prior_count} → {current_count} 条，新增覆盖 {old['gain']} → {new['gain']} 条，"
+                  f"合计覆盖 {prior_count + old['gain']} → {current_count + new['gain']} 条")
     action = f"由 {pair(old)} 改选 {pair(new)}" if old["ids"] != new["ids"] else f"仍选 {pair(new)}"
     summary = f"{intro}。{action}。" if new["ids"] else f"{intro}。建议暂缓开店。"
     prior = {row["id"]:row for row in before["routes"]}
@@ -495,13 +501,20 @@ def _field_lines(net, settings, result):
     return lines
 
 
+def _existing_summary(result):
+    return (f"已有门店覆盖 {result['existing']} / {result['total']} 条路线，"
+            "新增覆盖 0 条，新增月租 0 元。")
+
+
 def respond(text, net, s, r, patch, focus=None):
     b=r["balanced"] if s.strategy=="balanced" else r["best"]
     second=r.get("alternatives",{}).get("runnerUp", r["second"] if b==r["best"] else r["best"])
     profile = PROFILES[net.industry]
     first=(f"建议先考察 {pair(b)}，合计月租 {_money(b['rent'])} 元，可新增覆盖 {b['gain']} 条顺路样本。"
            if b["ids"] else "当前条件下建议暂缓开店。请核查预算、可用出口及门店覆盖。")
-    if patch:
+    if not s.count:
+        first = "暂不新增门店。" + _existing_summary(r)
+    elif patch:
         first=f"按最多 {s.count} 家、月租预算 {_money(s.budget)} 元、绕行 {s.limit} 秒重新测算。"+first
     if not patch and re.search("为什么|为何|没选|同价|没入选|排序依据|推荐理由", text) and not re.search("最近|离地铁近|离站近", text):
         target = _candidate(_normalize(text), net)
@@ -514,6 +527,8 @@ def respond(text, net, s, r, patch, focus=None):
     if re.search("缺口|未覆盖|盲区|补点",text):
         return (first if patch else "") + _describe_gap(net, r)
     if re.search("双方案|综合|覆盖优先|两套方案",text):
+        if not s.count:
+            return first + "两种策略都按已有门店计算。"
         coverage, balanced = r["best"], r["balanced"]
         if coverage["ids"] == balanced["ids"]:
             return first + "两种策略选址一致。可改变预算或调整配套和竞争权重，查看决策是否稳定。" + "".join(r["context"]["notes"])
@@ -573,6 +588,8 @@ def report(net, s, r):
     ]
     lines += ["","## 双方案对照",f"覆盖优先 {pair(r['best'])}，综合权衡 {pair(r['balanced'])}。",
               "覆盖、配套、竞争的有效权重比为 " + " / ".join(map(str,r["context"]["weights"])) + "。", *r["context"]["notes"]]
+    if not s.count and net.source=="live":
+        lines.append("开店上限为 0 家，仅评估已有门店。新增覆盖 0 条，新增月租 0 元。")
     if net.source=="demo":
         lines += [respond("双方案",net,s,r,{}),respond("配套",net,s,r,{}),
                   "", "## 未覆盖路线与扩店假设", _describe_gap(net, r)]

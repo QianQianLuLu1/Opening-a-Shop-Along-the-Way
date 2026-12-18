@@ -1,12 +1,15 @@
 /* Interaction tokens. Transform belongs to positioning/FLIP, scale and translate
    belong to input feedback. Map pins animate their own inner surface. */
 :root {
-  --fast:140ms;
-  --normal:220ms;
-  --slow:340ms;
-  --ease-out:cubic-bezier(.2,.75,.2,1);
-  --spring:cubic-bezier(.22,1.29,.34,1);
-  --exit:cubic-bezier(.4,0,.8,.3);
+  --press:90ms;
+  --fast:160ms;
+  --normal:210ms;
+  --travel:280ms;
+  --slow:330ms;
+  --data-time:390ms;
+  --ease-out:cubic-bezier(.2,.78,.22,1);
+  --spring:cubic-bezier(.2,1.12,.32,1);
+  --exit:cubic-bezier(.42,0,.78,.32);
 }
 #root,.workspace{overflow-x:clip}
 @keyframes panel-enter {from{opacity:.1;translate:0 8px}to{opacity:1;translate:0 0}}
@@ -20,25 +23,25 @@
 
 .top{animation:panel-enter .28s var(--ease-out)}
 .top nav {position:relative}
-.top nav button.current:after{content:none}
 .top nav:after{
   content:'';position:absolute;bottom:0;left:0;height:3px;width:var(--active-width,0);
   transform:translateX(var(--active-x,0px));background:var(--green);border-radius:4px 4px 0 0;
-  transition:transform .32s var(--spring),width .26s var(--ease-out);pointer-events:none
+  transition:transform var(--travel) var(--spring),width var(--travel) var(--ease-out);pointer-events:none
 }
 .top nav .current svg,.mobile-nav .selected svg,.tools button.on svg,.stepper b{
   animation:glyph-pop .32s var(--ease-out)
 }
-main:focus{outline:none}
+main:focus-visible{outline:2px solid var(--green);outline-offset:-2px}
 :is(button,a,summary):not(.pin):not(.live-base *) {
   -webkit-tap-highlight-color:transparent;
   transition:color var(--fast),background-color var(--fast),box-shadow var(--normal),border-color var(--fast),
-    scale .22s var(--spring),translate .22s var(--ease-out),opacity var(--fast),filter var(--fast)
+    scale var(--normal) var(--spring),translate var(--normal) var(--ease-out),opacity var(--fast),filter var(--fast)
 }
 :is(button,a,summary):not(:disabled,.pin,.live-base *):active{
-  scale:.97;transition-duration:85ms;transition-timing-function:ease-out
+  scale:var(--pressed-scale,.968);transition-duration:var(--press);transition-timing-function:ease-out
 }
-:is(button,a,summary):focus-visible{outline:2px solid #119377;outline-offset:2px}
+:is(button,a,summary,.input-wrap textarea):focus-visible{outline:2px solid #08765c;outline-offset:2px}
+.input-wrap textarea[aria-invalid=true]:focus-visible{outline-color:#aa392c}
 :is(button,a) svg:not(.turn){transition:translate var(--normal) var(--spring),rotate var(--normal) var(--ease-out),color var(--fast)}
 button[aria-busy=true]:disabled{cursor:progress;opacity:.85}
 .task-progress{
@@ -68,10 +71,47 @@ button[aria-busy=true]:disabled{cursor:progress;opacity:.85}
   .top nav button:hover svg{translate:0 -1px}
   .dialog-body :is(.d-row:is(button),summary):hover{color:var(--green);background:#f1faf7}
   .link,.in-trip a{position:relative}
-  :is(.link,.in-trip a):after{content:"";position:absolute;height:1px;background:currentColor;bottom:0;left:0;right:0;scale:0 1;transform-origin:left;transition:scale var(--normal) var(--ease-out)}
-  :is(.link,.in-trip a):hover:after{scale:1}
+  :is(.link,.in-trip a):before{content:"";position:absolute;height:1px;background:currentColor;bottom:0;left:0;right:0;scale:0 1;transform-origin:left;transition:scale var(--normal) var(--ease-out)}
+  :is(.link,.in-trip a):hover:before{scale:1}
 }
 .brand img{transition:scale var(--normal) var(--spring)}
+/* The selected surface travels independently of its buttons. Varying widths
+   (notably the lab's scrolling filters) share the same measured offsets. */
+:where([data-surface=segments]){position:relative;isolation:isolate}
+[data-surface=segments]::before{
+  content:"";pointer-events:none;position:absolute;left:0;top:3px;bottom:3px;z-index:-1;
+  width:var(--active-width,0px);transform:translateX(var(--active-x,0px));
+  transition:transform var(--travel) var(--spring),width var(--normal) var(--ease-out);
+  border-radius:7px;background:#fff;box-shadow:inset 0 1px #fff,0 1px 4px #14372e21
+}
+.mapview .topic-bar::before{
+  top:5px;bottom:5px;border-radius:11px;background:#07987632;box-shadow:inset 0 0 0 1px #087f6326
+}
+.industry-select[data-surface] button[aria-pressed=true],
+.top .industry-select[data-surface] button[aria-pressed=true],
+.poi-panel .poi-areas[data-surface] button[aria-pressed=true]{background:transparent;box-shadow:none}
+.sl-insights .in-filters::before{
+  top:0;bottom:1px;background:var(--soft);box-shadow:inset 0 0 0 1px #15896a24
+}
+.sl-insights .in-filters[data-surface] button[aria-pressed=true]{background:transparent;box-shadow:none;color:#075d49}
+.top nav button,.settings-tabs button,.mobile-nav button{--pressed-scale:.98}
+.site-card,.case-button,.review-trial,.in-chart-row,.in-todo,.light-switch,.primary,.offer-open,
+.poi-results>button,.strategy-pair button,.review-steps button,.scene-list>button{--pressed-scale:.986}
+:is(.send,.stepper button,.map-zoom button,.wait-adjust button,.modal-head button,.field-heading button){--pressed-scale:.92}
+:is(.primary,.in-btn,.send,.map-search,.map-zoom button,.site-card,.offer-open,.settings-trigger):enabled:active{
+  translate:0 1px
+}
+@media(hover:hover) and (pointer:fine){
+  :is(.settings-trigger,.top-tour,.offer-open,.review-trial,.strategy-pair button,.pivot-buttons button,.field-actions button):enabled:hover{
+    translate:0 -1px
+  }
+  :is(.settings-trigger,.top-tour,.strategy-pair button,.review-focus,.pivot-buttons button,.offer-open):enabled:active{translate:0 1px}
+  :is(.review-trial,.offer-open,.try-button,.review-lab,.pivot-offer):enabled:hover svg:last-child{translate:2px 0}
+  .settings-trigger:enabled:hover svg{rotate:28deg}
+  .material-levels label:not(:has(:checked)):hover{background:#ffffff70}
+  .preview-layers button[aria-pressed=false]:hover{background:#ffffff68}
+  .wait-adjust button:enabled:hover svg{scale:1.1}
+}
 .input-wrap,.stepper,.fields input,.dialog-body input,.in-search{transition:border-color var(--fast),box-shadow var(--normal),background-color var(--normal)}
 .stepper:focus-within,.dialog-body input:focus{border-color:#21a57e;box-shadow:0 0 0 3px #118e6e14}
 @media (min-width:1001px){
@@ -116,7 +156,7 @@ button[aria-busy=true]:disabled{cursor:progress;opacity:.85}
 .choice-tabs,.mobile-nav{position:relative;isolation:isolate}
 .choice-tabs:before,.mobile-nav:before{
   content:"";position:absolute;pointer-events:none;z-index:-1;
-  transition:transform .29s var(--spring)
+  transition:transform var(--travel) var(--spring)
 }
 .choice-tabs:before{inset:4px auto 4px 4px;width:calc(50% - 4px);background:white;box-shadow:var(--shadow);border-radius:6px}
 .choice-tabs.choose-all:before{transform:translateX(100%)}
@@ -129,7 +169,7 @@ button[aria-busy=true]:disabled{cursor:progress;opacity:.85}
 .site-card.linked-site i{animation:glyph-pop .28s var(--ease-out)}
 .right-scroll{position:relative}
 .right-scroll .departing-card{position:absolute;pointer-events:none;user-select:none;margin:0;z-index:1}
-.bar i{transition:width .39s var(--ease-out)}
+.bar i{transition:width var(--data-time) var(--ease-out)}
 .controls,.results .side-title{transition:box-shadow var(--fast),color var(--fast)}
 .controls[data-pending]{box-shadow:inset 0 2px #1bb889}
 .results[aria-busy=true] .side-title{color:var(--green);box-shadow:inset 0 -2px #bdeadd}
@@ -137,12 +177,15 @@ button[aria-busy=true]:disabled{cursor:progress;opacity:.85}
 .results[aria-busy=true] :is(.stats,.coverage,.site-card,.finance-mini){
   position:relative;overflow:clip
 }
-.results[aria-busy=true] :is(.stats,.coverage,.site-card,.finance-mini)::after{
+.results[aria-busy=true] :is(.stats,.coverage,.site-card,.finance-mini)::before{
   content:"";pointer-events:none;position:absolute;inset:0;
   background:linear-gradient(105deg,transparent 10%,#99e7cf4a 36%,#ffffffc7 53%,#90e5c842 68%,transparent 90%);
   transform:translateX(-100%);animation:skeleton-light .85s ease-in-out -.15s infinite
 }
 .reset[aria-busy=true]{color:var(--green)}
+.sliders input{
+  display:block;height:25px;margin:9px 0 -10px;border-block:10px solid transparent;background-clip:content-box
+}
 .sliders input::-webkit-slider-thumb{transition:scale var(--fast) var(--spring),box-shadow var(--fast)}
 .sliders input:not(:disabled):is(:active,:focus-visible)::-webkit-slider-thumb{
   scale:1.22;box-shadow:0 0 0 5px #119c7820
@@ -150,6 +193,36 @@ button[aria-busy=true]:disabled{cursor:progress;opacity:.85}
 .sliders input:not(:disabled):is(:active,:focus-visible)::-moz-range-thumb{scale:1.22;box-shadow:0 0 0 5px #119c7820}
 .sliders label:focus-within b{background:#e7f8f0;border-radius:5px}
 .stepper b{font-variant-numeric:tabular-nums}
+.wait-adjust input::-webkit-slider-thumb{transition:scale var(--fast) var(--spring),box-shadow var(--normal)}
+.wait-adjust input:enabled:is(:active,:focus-visible)::-webkit-slider-thumb{scale:1.22;box-shadow:0 0 0 6px #a2eecd36}
+.wait-adjust input:enabled:is(:active,:focus-visible)::-moz-range-thumb{scale:1.22;box-shadow:0 0 0 6px #a2eecd36}
+.sliders label b,.pivot-feature h3,.pivot-formula strong,.tour-track i{
+  transition:color var(--normal),background-color var(--normal);
+  font-variant-numeric:tabular-nums
+}
+.time-meter :is(i,b){transition:width var(--fast) var(--ease-out)}
+.sliders label:has(input:active) b{color:#026149}
+.pivot-result,.more-pivots,.change-summary,.review-warning,.review-error,.field-links .field-qr,
+.sites-content,.online-options,.own-row,.online-matches,.online-current,
+.site-import-result,.anchor-confirm,.offer-choice>*,.model-result,.field-dialog [role=alert]{
+  animation:small-rise var(--normal) var(--ease-out)
+}
+.online-dialog [role=tabpanel]:not([hidden]),.offer-body table,.foot-editor table{
+  animation:soft-in var(--normal) var(--ease-out)
+}
+.strategy-pair button[aria-pressed=true] svg,.offer-body td button[aria-pressed=true] b,
+.review-leg button[aria-pressed=true] svg,.tour-main .tour-metric strong svg{
+  animation:confirm var(--travel) var(--spring)
+}
+.quick-compare summary svg,.change-summary summary svg,.pivot-tail button svg:last-child,
+.walk-links summary svg:last-child{transition:transform var(--normal) var(--ease-out)}
+:is(.field-dialog,.poi-panel,.offer-pick,.legend-title,.online-dialog) :is(input,textarea,select){
+  transition:border-color var(--fast),background-color var(--fast),box-shadow var(--normal)
+}
+:is(.field-dialog,.poi-panel,.offer-pick,.legend-title,.online-dialog) :is(input:not([type=checkbox],[type=radio]),textarea,select):focus-visible{
+  outline:2px solid #08795e;outline-offset:0;box-shadow:0 0 0 5px #087f6315
+}
+@keyframes small-rise{from{opacity:.45;translate:0 4px}}
 
 /* Native dialogs keep their top layer and focus containment through exit. */
 @keyframes dialog-in {from{opacity:0;transform:translateY(12px) scale(.96)}to{opacity:1;transform:none}}
@@ -158,10 +231,10 @@ button[aria-busy=true]:disabled{cursor:progress;opacity:.85}
 @keyframes sheet-out {to{transform:translateY(100%);opacity:.2}}
 @keyframes route-in {from{transform:translateX(-22px);opacity:0}}
 @keyframes veil-out {to{opacity:0}}
-.modal[open]{animation:dialog-in .3s var(--spring);overscroll-behavior:contain}
+dialog[data-surface=dialog][open]{animation:dialog-in var(--travel) var(--spring);overscroll-behavior:contain}
 .modal.route-dialog[open]{animation:route-in .3s var(--ease-out)}
-.modal[open]::backdrop{animation:soft-in var(--normal) var(--ease-out)}
-.modal.leaving{
+dialog[data-surface=dialog][open]::backdrop{animation:soft-in var(--normal) var(--ease-out)}
+dialog[data-surface=dialog].leaving{
   display:block;position:fixed;inset:0;z-index:96;
   animation:dialog-out .16s var(--exit) forwards;pointer-events:none
 }
@@ -182,12 +255,14 @@ button[aria-busy=true]:disabled{cursor:progress;opacity:.85}
 .dialog-body input[type=checkbox]:checked,.tool-line svg,.csv-ready svg:not(.turn){animation:glyph-pop .3s var(--ease-out)}
 .dialog-body .csv-ready,.route-wait{display:flex;align-items:center;gap:8px}
 .route-wait .turn{color:var(--green)}
-.dialog-body details{interpolate-size:allow-keywords}
-.dialog-body details::details-content{
-  block-size:0;overflow:clip;opacity:0;
-  transition:block-size var(--normal) var(--ease-out),opacity var(--fast),content-visibility var(--normal) allow-discrete
+@supports (interpolate-size:allow-keywords){
+  details{interpolate-size:allow-keywords}
+  details::details-content{
+    block-size:0;overflow:clip;opacity:0;
+    transition:block-size var(--normal) var(--ease-out),opacity var(--fast),content-visibility var(--normal) allow-discrete
+  }
+  details[open]::details-content{block-size:auto;opacity:1}
 }
-.dialog-body details[open]::details-content{block-size:auto;opacity:1}
 .dialog-body details[open]>*:not(summary),.route-wait,.route-dialog .d-row{animation:panel-enter var(--normal) var(--ease-out)}
 .dialog-body summary{cursor:pointer;color:var(--green);font-size:13px;padding:6px 0}
 .dialog-body .d-row{gap:9px}
@@ -195,12 +270,12 @@ button[aria-busy=true]:disabled{cursor:progress;opacity:.85}
 .dialog-body .exit label{min-width:0}
 .dialog-body .exit label:last-child{flex:none}
 @media(max-width:730px){
-  .modal[open],.modal.route-dialog[open],.modal.leaving{
+  dialog[data-surface=dialog][open],.modal.route-dialog[open],dialog[data-surface=dialog].leaving{
     margin:auto auto var(--keyboard,0);width:100%;max-width:100vw;
     max-height:calc(var(--available-h,100dvh) - 18px);
     border-radius:22px 22px 0 0;animation:sheet-in .32s cubic-bezier(.18,.86,.26,1.02)
   }
-  dialog.modal.leaving{animation:sheet-out .16s var(--exit) forwards}
+  dialog[data-surface=dialog].leaving{animation:sheet-out .16s var(--exit) forwards}
   .modal .dialog-body{padding:10px 16px max(19px,env(safe-area-inset-bottom))}
   .modal .modal-head{padding:4px 0}
   .modal-head button{height:40px;width:40px}
@@ -241,11 +316,12 @@ button[aria-busy=true]:disabled{cursor:progress;opacity:.85}
 @container middle (max-width:303px){.plan-change{display:none}}
 .notice-feedback.leaving,.pending-note.leaving{animation:pause-leave .13s ease-in forwards;pointer-events:none}
 @media(prefers-reduced-motion:reduce){
-  *,*::after,*::before,.modal::backdrop{animation:none!important;transition:none!important;scroll-behavior:auto!important}
-  .dialog-body details::details-content{transition:none}
+  *,*::after,*::before,dialog::backdrop{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+  details::details-content{transition:none}
   :is(button,a,summary):not(.pin,.live-base *):is(:hover,:active){scale:1!important;translate:none!important}
   button:hover svg,.brand:hover img{scale:1!important;translate:none!important;rotate:none!important}
-  .sliders input::-webkit-slider-thumb{transition:none!important;scale:1!important}
+  :is(.sliders,.wait-adjust) input::-webkit-slider-thumb{transition:none!important;scale:1!important}
+  :is(.sliders,.wait-adjust) input::-moz-range-thumb{transition:none!important;scale:1!important}
   .task-progress{background:var(--green)}
 }
 

@@ -298,7 +298,7 @@ export function RouteWorkbench({anchor,data,route,points,demoPaths,highlight,onH
     {loading?<><Spinner size={15}/>刷新中…</>:<><RefreshCw size={15}/>刷新高德路线</>}
   </button>
   const label=remaining==null?'待核实':remaining<0?'超出 '+Math.round(-remaining)+' 秒':'还剩 '+Math.round(remaining)+' 秒'
-  return createPortal(<dialog open className={'route-workbench'+(collapsed?' collapsed':'')} aria-labelledby="route-title"
+  return createPortal(<dialog open data-surface="review" className={'route-workbench'+(collapsed?' collapsed':'')} aria-labelledby="route-title"
     aria-modal="false" aria-busy={loading}>
     <header>
       <span><Footprints size={18}/></span>
@@ -376,8 +376,8 @@ export function RouteWorkbench({anchor,data,route,points,demoPaths,highlight,onH
       {!demo&&!tour&&evidence&&<button type="button" className="review-apply" disabled={!canEdit||!qualified||highlight?.alternative}
         onClick={applyReview}><CheckCircle2 size={16}/>应用这次复核</button>}
       {tour?<button type="button" className="review-apply" onClick={closeReview}>继续决策演示 <ArrowRight size={16}/></button>:
-       n.candidates.some(p=>p.id===site.id)&&<button type="button" className="review-edit" disabled={!canEdit||loading}
-        onClick={()=>openReview(site.id)}><ClipboardEdit size={16}/>记录等待与报价</button>}
+       <button type="button" className="review-edit" disabled={!canEdit||loading}
+        onClick={()=>openReview(site.id)}><ClipboardEdit size={16}/>{n.stores.includes(site)?'记录等待与备注':'记录等待与报价'}</button>}
     </footer>}
   </dialog>,container)
 }

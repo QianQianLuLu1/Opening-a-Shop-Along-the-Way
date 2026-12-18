@@ -1,10 +1,15 @@
-"""Short-lived AMap credentials. No credentials or map responses are persisted."""
+"""AMap credentials held in memory or in the optional local credential file.
+
+Credentials are never logged or echoed by status responses; only the explicit
+migration export returns them.
+"""
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 import os
 import secrets
 import time
+from typing import Generic, Literal, TypeVar
 
 from .models import OnlineOptions
 
@@ -33,13 +38,15 @@ class AMapConfig:
     secret: str = field(repr=False)
     options: OnlineOptions = field(default_factory=default_options)
     revision: str = ENV_REVISION
+    origin: Literal["env", "session", "local"] = "env"
 
     @property
     def missing(self) -> list[str]:
         return [name for name, value in zip(KEY_LABELS, (self.web, self.js, self.secret)) if not value]
 
     def status(self) -> dict:
-        source = "session" if self.revision != ENV_REVISION else ("env" if any((self.web, self.js, self.secret)) else "none")
+        present = any((self.web, self.js, self.secret))
+        source = self.origin if self.origin != "env" or present else "none"
         return {
             "live": not self.missing, "web": bool(self.web), "jsKey": self.js if self.secret else "",
             "amap": {"source": source, "missing": self.missing, "options": self.options.model_dump(),
@@ -65,11 +72,14 @@ def current() -> AMapConfig:
     return _active.get() or AMapConfig(os.getenv("AMAP_WEB_KEY", "").strip(), "", "")
 
 
-class Sessions:
+T = TypeVar("T")
+
+
+class Sessions(Generic[T]):
     """Bounded in-memory sessions. Accessed on the single ASGI event loop."""
 
     def __init__(self):
-        self._entries: dict[str, tuple[float, AMapConfig]] = {}
+        self._entries: dict[str, tuple[float, T]] = {}
 
     def _expire(self, now: float):
         # Insertion order follows most recent access.
@@ -79,7 +89,7 @@ class Sessions:
                 break
             del self._entries[oldest]
 
-    def get(self, token: str) -> AMapConfig | None:
+    def get(self, token: str) -> T | None:
         now = time.monotonic()
         self._expire(now)
         entry = self._entries.pop(token, None)
@@ -88,7 +98,7 @@ class Sessions:
             return entry[1]
         return None
 
-    def replace(self, previous: str, config: AMapConfig) -> str:
+    def replace(self, previous: str, config: T) -> str:
         self.clear(previous)
         now = time.monotonic()
         self._expire(now)

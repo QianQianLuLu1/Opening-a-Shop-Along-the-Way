@@ -1,11 +1,14 @@
 import {create} from 'zustand'
 import {beforeLocalWork,presentation} from './timing'
-import type {Data,Settings,Network,View,Module,Point,Message,Config,TipKind,OnlineInput,Industry,Footfall,RouteReview,Inspection} from './types'
+import type {Data,Settings,Network,View,Module,Point,Message,Config,TipKind,OnlineInput,Industry,Footfall,RouteReview,Inspection,ModelConfig,ModelInput} from './types'
 import {profiles,currentPlan,label} from './types'
 import {pointSignature,scenarioSettings,pruneEvidence,scenarioSummary} from './scenarios'
 import {changeTrace} from './changeTrace'
 import {OnlineError,testMap} from './amap'
 import type {HeatScope} from './mapScene'
+import type {AnalysisTarget,InitialSites} from './types'
+import {discardSiteDraft} from './siteDraft'
+import {clearAmap,clearLlm,getMode,readAmap,readLlm,setMode,storageAvailable,writeAmap,writeLlm,type StorageMode,type StoredAmap,type StoredLlm} from './keyStorage'
 
 async function responseError(res:Response){
   const failure=await res.json().catch(()=>null)
@@ -17,9 +20,29 @@ async function responseError(res:Response){
 // The self-contained judging edition never sends user input to a remote service.
 export const standAlone=Boolean((window as any).__SHUNLU_CASE__)
 const offlineConfig:Config={live:false,web:false,jsKey:'',llm:false,model:'本地规则'}
+const localModel:ModelConfig={source:'none',model:'本地规则'}
+function modelStatus(config?:Config):ModelConfig{
+  return config?.llmConfig??(config?.llm?{source:'env',model:config.model}:localModel)
+}
+function modelHeaders(){
+  const h=headers()
+  const revision=useApp.getState().llmConfig.revision
+  if(revision)h.set('X-LLM-Revision',revision)
+  return h
+}
+async function refreshModel(signal?:AbortSignal){
+  const previous=useApp.getState().llmConfig
+  const status=await api<Config>('status',undefined,signal).catch(()=>undefined)
+  if(!signal?.aborted&&useApp.getState().llmConfig===previous&&status)ui({llmConfig:modelStatus(status)})
+}
 function headers(config?:Config){
   const h=new Headers({'content-type':'application/json'})
   if(config?.amap?.revision)h.set('X-AMap-Revision',config.amap.revision)
+  return h
+}
+function llmHeaders(config?:Config){
+  const h=headers(config)
+  if(config?.llmConfig?.revision)h.set('X-LLM-Revision',config.llmConfig.revision)
   return h
 }
 async function readJSON<T>(path:string,init:RequestInit):Promise<T>{
@@ -36,7 +59,7 @@ export async function api<T>(path:string,body?:unknown,signal?:AbortSignal):Prom
     return offline(path,body) as T
   }
   return readJSON<T>(path,body===undefined?{signal}:{
-    method:'POST',headers:headers(),body:JSON.stringify(body),signal
+    method:'POST',headers:path==='chat'?modelHeaders():headers(),body:JSON.stringify(body),signal
   })
 }
 
@@ -80,6 +103,11 @@ const checkedAt=()=> '已验证 · '+new Date().toLocaleTimeString('zh-CN',{hour
 type Mode='add'|'box'|'pan'
 type Task='init'|'restore'|'analyze'|'chat'|'simulate'
 type TaskSource='city'|'import'|'add'|'move'|'reset'|'edit'|'slider'|'scenario'
+// Only a new online analysis can carry a point draft. Refreshes use the
+// existing network, with a distinct action for a confirmed anchor change.
+type AnalysisJob=
+  | {source:'city',target:AnalysisTarget,sites?:InitialSites,network?:never}
+  | {source:'import'|'add'|'move'|'anchor',network:Network}
 // One active writer. Keep the locks used by the controls derived from its identity.
 function activity(task?:Task,taskSource?:TaskSource){
   return {task,taskSource,busy:!!task&&task!=='simulate',pending:task==='simulate'}
@@ -94,14 +122,19 @@ type HistoryEntry=ScenarioFocus & {data:Data}
 type State={
   history:HistoryEntry[],reviewSite?:string,focusSite?:string,probe?:Inspection,tour?:Tour,
   applyReview:()=>void,previewScenario:(site:string,wait:number,rent?:number)=>void,openReview:(site:string)=>void,
-  saveField:(site:string,wait:number,rent:number,note:string,closed:boolean)=>void,
+  reviewError?:string,cancelReview:()=>void,
+  saveField:(site:string,wait:number,note:string,offer?:{rent:number,closed:boolean})=>void,
   undo:()=>void,startTour:()=>Promise<void>,endTour:()=>void,nextTour:()=>void,
   topic:Topic,heatScope?:HeatScope,tally?:Footfall,deltaAgainst?:'baseline'|'other',focus?:{id:string,site?:string,group?:string},preview?:Data,industryChoice?:Industry,
   switchIndustry:(id:Industry)=>Promise<boolean>,
   // data is a complete, committed calculation. Only controls read the draft.
   data?:Data, draft?:Settings, pending:boolean, defaults?:Settings, config?:Config,
+  settingsTab?:'assistant',llmConfig:ModelConfig,
+  storageMode:StorageMode,storageBusy:boolean,storageError:string,
+  migrateStorage:(mode:StorageMode)=>Promise<boolean>,
+  manageModel:(action:'test'|'save'|'clear',input?:ModelInput,signal?:AbortSignal)=>Promise<void>,
   opening?:Data,mapEpoch:number,checking:boolean,onlineError:string,onlineField?:string,
-  onlineTarget?:Pick<OnlineInput,'city'|'area'|'centerPoiId'>,
+  onlineTarget?:AnalysisTarget,
   checks:Partial<Record<'web'|'js'|'poi'|'walking'|'mcp',string>>,
   connect:(input:OnlineInput,start:boolean)=>Promise<boolean>,clearOnline:()=>Promise<void>,returnDemo:()=>void,
   mapReady:(epoch:number,error?:OnlineError)=>void,
@@ -110,7 +143,7 @@ type State={
   active?:string,hovered?:string,routeId?:string,temp?:Point,visible?:string[], messages:Message[],
   task?:Task,taskSource?:TaskSource,tip:string,tipKind:TipKind,tipId:number,progress:string,busy:boolean,failure:string,
   routeAttempt:number,retryRoute:()=>void,
-  init:()=>Promise<void>,run:(network?:Network,city?:string,area?:string,centerPoiId?:string,industry?:Industry)=>Promise<boolean>,
+  init:()=>Promise<void>,run:(job:AnalysisJob)=>Promise<boolean>,
   change:(patch:Partial<Settings>,successMessage?:string,scenario?:boolean,commit?:ScenarioFocus & {tour?:Tour})=>void,ask:(q:string)=>Promise<boolean>,
   goto:(view:View)=>void,show:(modal?:Module,active?:string)=>void,traceRoute:(routeId:string,siteId:string)=>void,
   toast:(s:string,kind?:TipKind)=>void
@@ -134,8 +167,8 @@ const err=(e:unknown)=>e instanceof DOMException&&e.name==='TimeoutError'?'连�
   e instanceof TypeError?'连接分析服务失败，请检查网络后重试':
   e instanceof SyntaxError?'分析响应不完整，请重试':e instanceof Error&&e.message?e.message:'请求失败，请重试'
 const clearSelection={
-  modal:undefined,active:undefined,hovered:undefined,routeId:undefined,evidence:undefined,
-  routeError:undefined,place:undefined,mode:'pan',temp:undefined,visible:undefined,reviewSite:undefined
+  modal:undefined,settingsTab:undefined,active:undefined,hovered:undefined,routeId:undefined,evidence:undefined,
+  routeError:undefined,place:undefined,mode:'pan',temp:undefined,visible:undefined,reviewSite:undefined,reviewError:undefined
 } as const
 const clearScenario={history:[] as HistoryEntry[],probe:undefined,focusSite:undefined,tour:undefined}
 function remember({history,focusSite,probe}:State,previous:Data,next:Settings){
@@ -148,15 +181,14 @@ function saveDemo(data:Data,{messages,history,probe,focusSite}:State){
   return {data,messages:messages.filter(m=>m.a),history,probe,focusSite}
 }
 
-async function analyze(
-  network:Network|undefined,settings:Settings,city:string|undefined,area:string|undefined,
-  signal:AbortSignal,progress:(stage:string)=>void,centerPoiId?:string,industry?:Industry
-):Promise<Data>{
+async function analyze(job:AnalysisJob,settings:Settings,signal:AbortSignal,progress:(stage:string)=>void):Promise<Data>{
+  const {network}=job
   if(standAlone)return api<Data>('analyze',{network,settings},signal)
   const source=network?.source??'live'
+  const input=job.source==='city'?{...job.target,...job.sites}:{network,industry:job.network.industry}
   const res=await fetch('/api/analyze',{
     method:'POST',headers:headers(source==='live'?useApp.getState().config:undefined),signal,
-    body:JSON.stringify({network,settings,source,city,area,centerPoiId,industry})
+    body:JSON.stringify({settings,source,...input})
   })
   if(!res.ok)throw await responseError(res)
   const interrupted='分析中断，保留上一次结果'
@@ -202,18 +234,60 @@ function backToDemo(message='',keepDialog=false){
   if(!snapshot)void state.init()
 }
 
+function refreshConfig(signal:AbortSignal){
+  void api<Config>('status',undefined,signal).catch(()=>offlineConfig).then(async config=>{
+    const next=await syncCredentials(config,signal).catch(()=>config)
+    if(!signal.aborted)ui({config:next,llmConfig:modelStatus(next)})
+  })
+}
+async function syncCredentials(status:Config,signal?:AbortSignal):Promise<Config>{
+  if(standAlone)return status
+  const state=useApp.getState()
+  if(status.amap?.persisted||status.llmConfig?.persisted){
+    clearAmap();clearLlm();setMode('local')
+    if(state.storageMode!=='local'||state.storageError)ui({storageMode:'local',storageError:''})
+    return status
+  }
+  if(state.storageMode!=='browser')return status
+  let next=status
+  let error=''
+  const cachedAmap=readAmap()
+  if(next.amap?.source!=='session'&&cachedAmap){
+    try{
+      const body={webKey:cachedAmap.webKey,jsKey:cachedAmap.jsKey,securityCode:cachedAmap.securityCode,
+        ...(cachedAmap.options?{options:cachedAmap.options}:{}),storage:'browser'}
+      next=await readJSON<Config>('amap/config',{method:'POST',headers:headers(),body:JSON.stringify(body),signal})
+    }catch(e){
+      if(signal?.aborted)return next
+      clearAmap()
+      error='浏览器缓存的密钥已失效，请重新配置。'
+    }
+  }
+  const cachedLlm=readLlm()
+  if(next.llmConfig?.source!=='session'&&cachedLlm){
+    try{
+      const result=await readJSON<{llm:boolean,model:string,llmConfig:ModelConfig}>('llm/config',{
+        method:'POST',headers:llmHeaders(next),body:JSON.stringify({...cachedLlm,storage:'browser'}),signal})
+      next={...next,llm:result.llm,model:result.model,llmConfig:result.llmConfig}
+    }catch(e){
+      if(signal?.aborted)return next
+      clearLlm()
+      error='浏览器缓存的密钥已失效，请重新配置。'
+    }
+  }
+  if(error){
+    ui({storageError:error})
+    useApp.getState().toast(error,'error')
+  }
+  return next
+}
 function fallback(e:OnlineError){
   const state=useApp.getState()
   const message=e.message+(state.data?.network.source==='demo'?' 当前仍为合成演示。':' 已返回合成演示。')
   backToDemo(message,true)
   ui({checks:{},onlineField:e.field})
   // An expired or replaced session must be re-read before the next explicit attempt.
-  if(e.code==='config'){
-    const signal=request!.signal
-    void api<Config>('status',undefined,signal).catch(()=>offlineConfig).then(config=>{
-      if(!signal.aborted)ui({config})
-    })
-  }
+  if(e.code==='config')refreshConfig(request!.signal)
 }
 
 function verified(current:State['checks'],network:Network){
@@ -230,7 +304,8 @@ function defaultsFor(kind:Industry,base?:Settings){
 export const useApp=create<State>((set,get)=>({
   ...clearScenario,
   topic:'overview',view:'desk',panel:'map',mode:'pan',messages:[],tip:'',tipId:0,tipKind:'info',
-  checking:false,onlineError:'',checks:{},mapEpoch:0,
+  checking:false,onlineError:'',checks:{},mapEpoch:0,llmConfig:localModel,
+  storageMode:standAlone?'local':getMode(),storageBusy:false,storageError:'',
   progress:'',...activity(),failure:'',routeAttempt:0,
   async init(){
     const {data:previous,messages}=get()
@@ -244,11 +319,14 @@ export const useApp=create<State>((set,get)=>({
       const [data,config]=await Promise.all([api<Data>('demo',undefined,signal),
         api<Config>('status',undefined,standAlone?signal:AbortSignal.any([signal,AbortSignal.timeout(4000)])).catch(()=>undefined)])
       if(restore)await restore()
+      let status=config
+      if(status&&!standAlone)status=await syncCredentials(status,signal).catch(()=>status)
       if(signal.aborted)return
       lastDemo={data,messages:[],history:[]}
-      set({...clearSelection,...clearScenario,data,config:config??offlineConfig,defaults:data.settings,preview:undefined,topic:'overview',focus:undefined,industryChoice:undefined,progress:'',...activity(),
-        onlineError:config?'':'未能读取在线配置。已加载合成演示，可在演示模式中重新配置。',
-        checks:config?.amap?.revision===get().config?.amap?.revision?get().checks:{},
+      set({...clearSelection,...clearScenario,data,config:status??offlineConfig,defaults:data.settings,preview:undefined,topic:'overview',focus:undefined,industryChoice:undefined,progress:'',...activity(),
+        llmConfig:modelStatus(status),
+        onlineError:config?'':'未能读取在线配置。已加载合成演示，可在设置中重新配置。',
+        checks:status?.amap?.revision===get().config?.amap?.revision?get().checks:{},
         ...freshMap(get().mapEpoch),onlineTarget:undefined,
         messages:[],panel:'map',view:'desk'})
       if(previous)get().toast('已恢复杭州通勤示例','success')
@@ -285,16 +363,105 @@ export const useApp=create<State>((set,get)=>({
     }
   },
   returnDemo(){backToDemo()},
+  async manageModel(action,input,signal){
+    if(standAlone)throw new Error('离线版本仅支持本地分析。')
+    // Do not replace the map config or interrupt a pending POI / walking request.
+    const isTest=action==='test'
+    const mode=get().storageMode
+    try{
+      const result=await readJSON<{llm?:boolean,model?:string,llmConfig?:ModelConfig}>('llm/'+(isTest?'test':'config'),{
+        method:action==='clear'?'DELETE':'POST',headers:modelHeaders(),signal,
+        body:action==='clear'?undefined:JSON.stringify(action==='save'?{...(input??{}),storage:mode}:(input??{}))
+      })
+      signal?.throwIfAborted()
+      if(!isTest){
+        if(!result.llmConfig)throw new Error('未能读取模型配置，请刷新页面。')
+        set({llmConfig:result.llmConfig,storageError:''})
+        if(mode==='browser'){
+          if(action==='clear')clearLlm()
+          else if(input){
+            const stored={apiKey:input.apiKey.trim(),baseUrl:(result.llmConfig.baseUrl??input.baseUrl).trim(),
+              model:(result.model??input.model).trim()}
+            if(!writeLlm(stored))set({storageError:'浏览器无法保存密钥，请检查本地存储权限后重试。'})
+          }
+        }
+      }
+    }catch(e){
+      if(e instanceof OnlineError&&e.code==='model_changed')await refreshModel(signal)
+      throw new Error(err(e))
+    }
+  },
+  async migrateStorage(mode){
+    const state=get()
+    if(standAlone||state.storageBusy||state.busy||state.pending||state.checking)return false
+    if(mode===state.storageMode){set({storageError:''});return true}
+    if(mode==='browser'&&!storageAvailable()){
+      set({storageError:'当前浏览器禁用了本地存储，仅可使用本机保存。'})
+      return false
+    }
+    const signal=begin()
+    set({storageBusy:true,storageError:''})
+    let wroteAmap=false,wroteLlm=false
+    try{
+      if(mode==='browser'){
+        const exported=await readJSON<{amap:StoredAmap|null,llm:StoredLlm|null}>('storage/export',{
+          method:'POST',headers:headers(state.config),body:'{}',signal})
+        signal.throwIfAborted()
+        const {amap,llm}=exported
+        if(!amap&&!llm)throw new Error('当前没有可迁移的密钥，请先保存密钥配置。')
+        if(amap){
+          if(!writeAmap(amap))throw new Error('浏览器无法保存密钥，请检查本地存储权限后重试。')
+          wroteAmap=true
+        }
+        if(llm){
+          if(!writeLlm(llm))throw new Error('浏览器无法保存密钥，请检查本地存储权限后重试。')
+          wroteLlm=true
+        }
+        let next:Config
+        try{
+          next=await readJSON<Config>('storage/mode',{
+            method:'POST',headers:headers(state.config),body:JSON.stringify({mode:'browser'}),signal})
+          signal.throwIfAborted()
+        }catch(e){
+          if(wroteAmap)clearAmap()
+          if(wroteLlm)clearLlm()
+          throw e
+        }
+        setMode('browser')
+        set({storageMode:'browser',config:next,llmConfig:modelStatus(next)})
+        get().toast('已切换为浏览器缓存保存','success')
+        return true
+      }
+      const amap=readAmap()
+      const llm=readLlm()
+      if(!amap&&!llm)throw new Error('浏览器缓存中没有可迁移的密钥。')
+      const next=await readJSON<Config>('storage/mode',{
+        method:'POST',headers:headers(state.config),signal,
+        body:JSON.stringify({mode:'local',...(amap?{amap}:{}),...(llm?{llm}:{})})})
+      signal.throwIfAborted()
+      clearAmap();clearLlm();setMode('local')
+      set({storageMode:'local',config:next,llmConfig:modelStatus(next)})
+      get().toast('已迁移到本机保存，浏览器缓存已清除','success')
+      return true
+    }catch(e){
+      if(!signal.aborted)set({storageError:err(e)})
+      return false
+    }finally{
+      set({storageBusy:false})
+    }
+  },
   async clearOnline(){
     if(standAlone||get().checking||get().busy||get().pending)return
+    const mode=get().storageMode
     const signal=begin()
-    set({checking:true,onlineError:''})
+    set({checking:true,onlineError:'',storageError:''})
     try{
       const config=await readJSON<Config>('amap/config',{method:'DELETE',headers:headers(get().config),signal})
       if(signal.aborted)return
+      if(mode==='browser')clearAmap()
       set({config,checks:{},onlineTarget:undefined})
       backToDemo('',true)
-      get().toast(config.live?'会话配置已清除，可使用服务端默认配置':'会话配置已清除','success')
+      get().toast(config.live?'配置已清除，可使用服务端默认配置':'配置已清除','success')
     }catch(e){
       if(!signal.aborted){
         if(e instanceof OnlineError&&e.needsConfig)fallback(e)
@@ -306,21 +473,31 @@ export const useApp=create<State>((set,get)=>({
     if(standAlone||get().checking||get().busy||get().pending)return false
     const {city,area,centerPoiId,options,webKey,jsKey,securityCode}=input
     const oldKey=get().config?.jsKey
+    const mode=get().storageMode
     const signal=begin()
-    set({checking:true,onlineError:'',onlineField:undefined,tip:''})
+    set({checking:true,onlineError:'',onlineField:undefined,storageError:'',tip:''})
     try{
       let config=get().config
       if(webKey||jsKey||securityCode||!config?.live||!config.amap||
           Object.entries(options).some(([k,v])=>config?.amap?.options[k as keyof typeof options]!==v)){
         config=await readJSON<Config>('amap/config',{method:'POST',headers:headers(config),
-          body:JSON.stringify({webKey,jsKey,securityCode,options}),signal})
+          body:JSON.stringify({webKey,jsKey,securityCode,options,storage:mode}),signal})
         signal.throwIfAborted()
         set({config,checks:{}})
+        if(mode==='browser'){
+          const submitted=Boolean(webKey||jsKey||securityCode)
+          const cached=submitted
+            ? {webKey:(webKey??'').trim(),jsKey:(jsKey??'').trim(),securityCode:(securityCode??'').trim(),options}
+            : readAmap()
+          if(cached&&!writeAmap(submitted?cached:{...cached,options})){
+            set({storageError:'浏览器无法保存密钥，请检查本地存储权限后重试。'})
+          }
+        }
       }
       if(!config.live||!config.jsKey)throw new OnlineError('请补全高德 Web 服务 Key、JS API Key 和安全密钥。','config')
       if(start){
         set({checking:false})
-        return get().run(undefined,city,area,centerPoiId,input.industry)
+        return get().run({source:'city',target:{city,area,centerPoiId,industry:input.industry},sites:input.sites})
       }
       await onlineApi('amap/test',{city,area},signal)
       signal.throwIfAborted()
@@ -346,6 +523,7 @@ export const useApp=create<State>((set,get)=>({
     const opened=state.opening
     const checks={...state.checks,js:checkedAt()}
     if(!opened){set({checks});return}
+    if(state.onlineTarget)discardSiteDraft(state.onlineTarget)
     set({...clearSelection,...clearScenario,data:opened,opening:undefined,topic:"overview",preview:undefined,focus:undefined,industryChoice:undefined,defaults:defaultsFor(opened.network.industry,state.defaults),messages:[],progress:'',...activity(),
       onlineError:'',checks:verified(checks,opened.network)})
     const mcpWarning=opened.network.warnings.find(item=>item.includes('MCP')&&item.includes('改用'))
@@ -372,7 +550,9 @@ export const useApp=create<State>((set,get)=>({
       begin()
       set({checking:false})
     }
-    set({...clearSelection,modal,active,tip:'',industryChoice:modal==='city'?get().industryChoice:undefined,temp:modal==='add'?temp:undefined,
+    set({...clearSelection,modal,active:modal==='city'?undefined:active,tip:'',
+      settingsTab:modal==='city'&&active==='assistant'?'assistant':undefined,
+      industryChoice:modal==='city'?get().industryChoice:undefined,temp:modal==='add'?temp:undefined,
       visible:modal==='comparison'||modal==='site'?visible:undefined})
   },
   traceRoute(routeId,active){set({...clearSelection,view:'desk',panel:'map',routeId,active,modal:'route',tip:'',routeAttempt:get().routeAttempt+1})},
@@ -380,29 +560,30 @@ export const useApp=create<State>((set,get)=>({
     const {modal,routeError,routeAttempt}=get()
     if(modal==='route'&&routeError)set({routeError:undefined,evidence:undefined,routeAttempt:routeAttempt+1,tip:''})
   },
-  async run(network,city,area,centerPoiId,industry){
+  async run(job){
+    const {network}=job
     const {data,busy,pending}=get()
     if(!data||busy||pending||get().tour)return false
     const live=!network||network.source==='live'
     if(live&&(!get().config?.live||standAlone)){
-      fallback(new OnlineError('请先完成高德在线配置。','config'))
+      if(job.source==='anchor')set({onlineError:'请先完成高德在线配置。原落点和方案已保留。',modal:undefined})
+      else fallback(new OnlineError('请先完成高德在线配置。','config'))
       return false
     }
     if(live&&data.network.source==='demo')lastDemo=saveDemo(data,get())
     const signal=begin()
-    const kind=network?.industry??industry??data.network.industry
+    const kind=job.source==='city'?job.target.industry:job.network.industry
     const settings=network?pruneEvidence(data,network):{...data.settings,...(kind!==data.network.industry?{...profiles[kind].finance,days:30}:{}),closed:[],exclude:[],rents:{},weights:{},waitSeconds:{},reviews:[],fieldNotes:{},observedSites:[]}
-    const source=!network?'city':network.stores!==data.network.stores?'import':
-      network.candidates.length>data.network.candidates.length?'add':'move'
+    const source=job.source==='anchor'?'move':job.source
     const reveal=presentation(source==='city'?320:220,signal)
     const progress={city:'正在准备商圈分析',import:'正在导入门店并重算',add:'正在计算新候选点的覆盖范围',move:'正在更新点位和步行路径'}[source]
     set({...clearSelection,...activity('analyze',source),preview:undefined,progress,panel:'map',tip:'',
       ...(live?{view:'desk',onlineError:''}:{}),
-      ...(!network&&city&&area?{onlineTarget:{city,area,centerPoiId}}:{})})
+      ...(job.source==='city'?{onlineTarget:job.target}:{})})
     try{
-      const next=await analyze(network,settings,city,area,signal,progress=>{
+      const next=await analyze(job,settings,signal,progress=>{
         if(!signal.aborted)set({progress})
-      },centerPoiId,kind)
+      })
       await reveal()
       if(signal.aborted)return false
       if(live&&!network){
@@ -417,7 +598,14 @@ export const useApp=create<State>((set,get)=>({
       return true
     }catch(e){
       if(!signal.aborted){
-        if(live&&e instanceof OnlineError&&e.needsConfig)fallback(e)
+        if(live&&e instanceof OnlineError&&e.needsConfig){
+          if(job.source!=='anchor')fallback(e)
+          else{
+            set({...activity(),preview:undefined,progress:'',checks:{},onlineField:e.field,
+              onlineError:e.message+' 原落点和方案已保留，请在设置中重新核验高德配置。'})
+            if(e.code==='config')refreshConfig(signal)
+          }
+        }
         else if(live)set({preview:undefined,progress:'',...activity(),onlineError:err(e)+(data.network.source==='live'?' 在线结果未刷新，已保留上次方案。':' 当前仍为合成演示。')})
         else{
           set({progress:'',...activity()})
@@ -471,20 +659,32 @@ export const useApp=create<State>((set,get)=>({
   },
   openReview(site){
     const {data,busy,pending}=get()
-    if(!data||busy||pending||get().tour||!data.network.candidates.some(p=>p.id===site))return
+    if(!data||busy||pending||get().tour||![...data.network.candidates,...data.network.stores].some(p=>p.id===site))return
     set({...clearSelection,reviewSite:site,tip:''})
   },
-  saveField(site,wait,rent,note,closed){
+  cancelReview(){
+    const {reviewSite,pending}=get()
+    if(!reviewSite)return
+    if(pending)begin()
+    set({reviewSite:undefined,reviewError:undefined,draft:undefined,...activity()})
+  },
+  saveField(site,wait,note,offer){
     const {data,reviewSite,busy,pending}=get()
-    if(!data||!reviewSite||busy||pending||get().tour||!data.network.candidates.some(p=>p.id===site))return
-    const settings=scenarioSettings(data.settings,site,wait,rent,{note,closed})
-    set({...clearSelection,view:'desk',panel:compactLayout.matches?'result':'map',topic:'overview'})
-    get().change(settings,'已应用 '+site+' 店记录并重新选址',true,
-      {focusSite:site,probe:data.result.inspections.find(v=>v.site===site)})
+    if(!data||!reviewSite||busy||pending||get().tour)return
+    const candidate=data.network.candidates.some(p=>p.id===site)
+    if(candidate ? !offer : !data.network.stores.some(p=>p.id===site))return
+    if(!Number.isInteger(wait)||wait<0||wait>3600||note.length>160){
+      set({reviewError:'等待时间需为 0 至 3600 整秒，备注最多 160 字。'})
+      return
+    }
+    const terms=candidate?offer:undefined
+    const settings=scenarioSettings(data.settings,site,wait,terms?.rent,{note,closed:terms?.closed})
+    get().change(settings,'已应用 '+site+' 店记录并重新选址',true,{focusSite:site})
   },
   previewScenario(site,wait,rent){
     const {data,draft,busy,probe}=get()
     if(!data||busy||get().tour||![...data.network.candidates,...data.network.stores].some(p=>p.id===site))return
+    if(rent!==undefined&&!data.network.candidates.some(p=>p.id===site))return
     const check=probe?.site===site?probe:data.result.inspections.find(item=>item.site===site)
     set({...clearSelection,view:'desk',topic:'overview',focus:undefined})
     get().change(scenarioSettings(draft??data.settings,site,wait,rent),undefined,true,{probe:check,focusSite:site})
@@ -519,7 +719,7 @@ export const useApp=create<State>((set,get)=>({
     get().toast('已撤销上一步，恢复 '+label(currentPlan(prior.data)),'success')
   },
   change(patch,successMessage,scenario=false,commit){
-    const {data,draft,busy,defaults,taskSource,tour}=get()
+    const {data,draft,busy,defaults,taskSource,tour,reviewSite}=get()
     if(!data||busy||tour&&!commit?.tour)return
     const settings={...(draft??data.settings),...patch}
     if(patch.rents&&!scenario&&patch!==defaults){
@@ -531,14 +731,18 @@ export const useApp=create<State>((set,get)=>({
     // input debounce is already part of that interval.
     if(!draft||source!=='slider'||taskSource!=='slider')simulationStart=performance.now()
     const reveal=presentation(scenario?0:source==='reset'?200:170,signal,simulationStart)
-    set({draft:settings,...activity('simulate',source),tip:''})
+    set({draft:settings,...activity('simulate',source),tip:'',reviewError:undefined})
     timer=window.setTimeout(async()=>{
       try{
         const result=await api<Data['result']>('simulate',{network:data.network,settings},signal)
         await reveal()
         if(signal.aborted)return
         const next={...data,settings,result}
+        // Keep the editable record and the previous focus until its calculation succeeds.
         set({data:next,history:remember(get(),data,settings),draft:undefined,...activity(),...commit,
+          ...(reviewSite?{...clearSelection,view:'desk' as const,topic:'overview' as const,focus:undefined,
+            panel:compactLayout.matches?'result' as const:'map' as const,
+            probe:result.inspections.find(item=>item.site===commit?.focusSite)}:{}),
           ...(commit?.tour?{topic:'overview' as const,focus:undefined}:{}),
           ...(source==='reset'?{probe:undefined,focusSite:undefined}:{})})
         if(successMessage){
@@ -547,8 +751,9 @@ export const useApp=create<State>((set,get)=>({
         }
       }catch(e){
         if(signal.aborted)return
-        set({draft:undefined,...activity()})
-        get().toast('复算失败，已恢复上次参数。'+err(e),'error')
+        const message='复算失败，已恢复上次参数。'+err(e)
+        set({draft:undefined,...activity(),reviewError:reviewSite?message:undefined})
+        if(!reviewSite)get().toast(message,'error')
       }
     },scenario?24:62)
   },
@@ -578,8 +783,9 @@ export const useApp=create<State>((set,get)=>({
     const reveal=presentation(200,signal)
     set({...activity('chat'),tip:'',messages:[...messages,{q,a:''}]})
     try{
-      const resp=await api<{text:string,result:Data['result'],settings:Settings,search?:State['place'],focusSite?:string|null}>(
+      const resp=await api<{text:string,result:Data['result'],settings:Settings,search?:State['place'],focusSite?:string|null,modelChanged?:boolean}>(
         'chat',{network:data.network,settings:data.settings,text:q,focusSite:get().focusSite},signal)
+      if(resp.modelChanged)void refreshModel(signal)
       await reveal()
       if(signal.aborted)return false
       const key=resp.focusSite??undefined

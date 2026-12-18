@@ -3,17 +3,19 @@ import type {Data,Network,Settings,Point,Plan} from './types'
 export const pointSignature=(points:Point[])=>points.map(p=>p.lng.toFixed(6)+','+p.lat.toFixed(6)).join('|')
 export const yuan=(value:number)=>value.toLocaleString('zh-CN',{maximumFractionDigits:2})
 export function scenarioSettings(settings:Settings,site:string,wait:number,rent?:number,
-  field?:{note:string,closed:boolean}):Settings{
+  field?:{note:string,closed?:boolean}):Settings{
   const observed=new Set(settings.observedSites)
   const next={...settings,waitSeconds:{...settings.waitSeconds,[site]:wait}}
   if(rent!==undefined)next.rents={...settings.rents,[site]:rent}
   if(field){
     observed.add(site)
     next.fieldNotes={...settings.fieldNotes,[site]:field.note.trim()}
-    const excluded=new Set(settings.exclude)
-    if(field.closed)excluded.add(site)
-    else excluded.delete(site)
-    next.exclude=[...excluded]
+    if(field.closed!==undefined){
+      const excluded=new Set(settings.exclude)
+      if(field.closed)excluded.add(site)
+      else excluded.delete(site)
+      next.exclude=[...excluded]
+    }
   }else if(wait!==settings.waitSeconds?.[site] || (rent!==undefined&&rent!==settings.rents[site])){
     observed.delete(site)
   }
@@ -23,15 +25,24 @@ export function scenarioSettings(settings:Settings,site:string,wait:number,rent?
 // Point letters are only local identifiers. A shop at a new address must not
 // inherit observations or a planned walk from its predecessor.
 export function pruneEvidence({settings:s,network:old}:Data,network:Network):Settings{
-  const all=(n:Network)=>[...n.exits,...n.offices,...n.stores,...n.candidates]
-  const prior=new Map(all(old).map(p=>[p.id,p]))
-  const keep=new Set(all(network).filter(p=>{
-    const before=prior.get(p.id)
-    return before&&pointSignature([before])===pointSignature([p])&&before.poiId===p.poiId
-  }).map(p=>p.id))
+  const sameLocation=new Set<string>(),keep=new Set<string>()
+  for(const group of ['exits','offices','stores','candidates'] as const){
+    const prior=new Map(old[group].map(p=>[p.id,p]))
+    for(const p of network[group]){
+      const before=prior.get(p.id)
+      if(!before)continue
+      // Re-imported CSV rows can reuse a local ID and the same building.
+      // Only a matching POI can carry shop records across an anchor move.
+      const samePoint=pointSignature([before])===pointSignature([p])
+      const sameShop=p.poiId?p.poiId===before.poiId:!before.poiId&&samePoint&&p.name===before.name
+      if(!sameShop)continue
+      if(samePoint)sameLocation.add(p.id)
+      if(group==='stores'||group==='candidates')keep.add(p.id)
+    }
+  }
   const filter=<T>(map?:Record<string,T>)=>Object.fromEntries(Object.entries(map??{}).filter(([id])=>keep.has(id)))
   return {...s,
-    reviews:(s.reviews??[]).filter(r=>[r.exit,r.site,r.office].every(id=>keep.has(id))),
+    reviews:(s.reviews??[]).filter(r=>[r.exit,r.site,r.office].every(id=>sameLocation.has(id))),
     waitSeconds:filter(s.waitSeconds),fieldNotes:filter(s.fieldNotes),observedSites:(s.observedSites??[]).filter(id=>keep.has(id)),
     rents:filter(s.rents),exclude:s.exclude.filter(id=>keep.has(id))}
 }
@@ -71,6 +82,7 @@ function scorePortfolio(data:Data,ids:string[]){
 /** Explain the first deciding condition, using the active objective in each snapshot. */
 export function decisionReason(before:Data,after:Data,focusSite?:string):string{
   const {settings:s,result:r}=after
+  if(!s.count)return '开店上限为 0 家，仅评估已有门店。'
   const old=before.settings.strategy==='balanced'?before.result.balanced:before.result.best
   const winner=s.strategy==='balanced'?r.balanced:r.best
   const pick=winner.ids.join(' + ')
@@ -81,7 +93,6 @@ export function decisionReason(before:Data,after:Data,focusSite?:string):string{
   const rival=changed&&old.ids.length?old.ids:
     (site?r.alternatives?.bySite[site]:undefined)??r.alternatives?.runnerUp?.ids
   if(!rival?.length){
-    if(!s.count)return '可新增门店数为 0，暂缓开店。'
     if(!pick)return '当前预算和时间上限内，没有可确认新增覆盖的组合。'
     const price=r.finance.find(f=>f.id===site)?.rent
     if(price!=null&&price>s.budget)return site+' 店月租超出总预算 '+yuan(price-s.budget)+' 元。'

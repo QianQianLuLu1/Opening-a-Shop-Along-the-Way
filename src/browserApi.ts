@@ -1,6 +1,6 @@
 import {solve,refreshDemo} from './browserEngine'
 import {localRequest,inspectionText,explainEdit,fieldReport,applyOffers,applyLimit,normalize} from './agent'
-import {Data,Settings,Network,label,Industry,currentPlan,profiles,gapSummary} from './types'
+import {Data,Settings,Network,label,Industry,currentPlan,profiles,gapSummary,existingSummary} from './types'
 import {decisionReason} from './scenarios'
 
 const seed=(industry:Industry='coffee')=>(window as unknown as {__SHUNLU_CASE__:Record<Industry,{network:Network,settings:Settings}>}).__SHUNLU_CASE__[industry]
@@ -53,6 +53,7 @@ function explanation(q:string,data:Data,focusSite?:string){
  }
  if(/缺口|未覆盖|盲区|补点/.test(q))return gapSummary({network:n,result:r,settings:s})
  if(/双方案|综合|覆盖优先|两套方案/.test(q)){
+   if(!s.count)return '开店上限为 0 家，两种策略都按已有门店计算。'
    const a=r.best,c=r.balanced
    return label(a)===label(c)?'两种策略都建议'+label(a)+'。调整预算或配套及竞争权重可检查结论是否稳定。':
      '覆盖优先选 '+label(a)+'，新增 '+a.gain+' 条。综合权衡选 '+label(c)+'，新增 '+c.gain+' 条。后者月租变化 '+(c.rent-a.rent)+' 元，平均绕行变化 '+(c.detour-a.detour).toFixed(1)+' 秒。'
@@ -65,6 +66,7 @@ function explanation(q:string,data:Data,focusSite?:string){
       return v?id+' 点 500 米内'+Object.entries(v.counts).map(([k,v])=>k+' '+v).join('、')+'，同业 '+v.rivals+(v.nearest!=null?'，最近约 '+v.nearest+' 米':'')+'。':''
    }).join('')
  }
+ if(!s.count)return '暂不新增门店。'+existingSummary(r)
  if(!b.ids.length)return '当前约束下没有可确认新增覆盖的组合，建议暂缓开店。'
  if(/客流|人流|热力|人数|销量|营收/.test(q))return '热力按每条路线的起终点各计一半权重。路线样本仅说明顺路程度。请先实测目标客群人数、进店率、订单量，才能检验营收假设。'
  if(/实勘|考察|风险|现场/.test(q))return '先走访 '+label(b)+'。在目标营业时段对比直达和经店路线，核实门禁、过街等待，检查租约与物业费。'

@@ -8,8 +8,12 @@ from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
-from scripts.check_online_ui import SDK, local_service
-from scripts.check_v3_map import ADAPTER, LOCA
+if __package__:
+    from .check_online_ui import SDK, local_service
+    from .check_v3_map import ADAPTER, LOCA
+else:
+    from check_online_ui import SDK, local_service
+    from check_v3_map import ADAPTER, LOCA
 
 
 NATIVE = r"""

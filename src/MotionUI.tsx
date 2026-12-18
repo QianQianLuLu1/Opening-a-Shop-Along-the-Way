@@ -67,7 +67,7 @@ export function Notice({inside=false}:{inside?:boolean}){
   const text=stage||tip
   const {item,closing}=useExit(text && (inside===!!modal)?{text,kind:stage?'working' as const:tipKind,id:stage?'progress':tipId}:undefined)
   const small=useExit(!text&&!modal&&!inside&&compactLabel?compactLabel:undefined,130)
-  if(!text&&!modal&&!inside&&onlineError&&!compactLabel)return <div className="toast notice-feedback kind-warning online-failure" role="alert">
+  if(!text&&!modal&&!inside&&onlineError&&!compactLabel)return <div className="toast notice-feedback kind-warning online-failure" data-surface="notice" role="alert">
     <TriangleAlert size={18}/><span>{onlineError}</span>
     <button className="configure" onClick={()=>show('city')}>在线配置</button>
     <button aria-label="关闭通知" onClick={()=>ui({onlineError:''})}><X size={15}/></button>
@@ -77,7 +77,7 @@ export function Notice({inside=false}:{inside?:boolean}){
   const Icon=kinds[item.kind]
   const working=item.kind==='working'
   return <div className={(working?'working':'toast')+' notice-feedback kind-'+item.kind+(closing?' leaving':'')+(inside?' in-dialog':'')}
-     role={item.kind==='error'?'alert':'status'} aria-atomic="true" aria-hidden={closing||undefined} key={item.id}>
+     data-surface="notice" role={item.kind==='error'?'alert':'status'} aria-atomic="true" aria-hidden={closing||undefined} key={item.id}>
     <Icon size={18}/><StateSwap stateKey={item.text}>{item.text}</StateSwap>
     {!working&&<button aria-label="关闭通知" disabled={closing} onClick={()=>ui({tip:''})}><X size={15}/></button>}
   </div>

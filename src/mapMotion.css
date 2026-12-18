@@ -181,7 +181,9 @@
 .mapview .map-waiting.map-out {animation:map-fade-out 150ms ease both;pointer-events:none}
 .mapview .tools button.on svg {animation:map-waypoint 240ms var(--spring)}
 .mapview .legend .swatch {animation:map-waypoint var(--normal) var(--spring)}
-.mapview .map-zoom button:not(:disabled):hover {background-color:#f1faf7;color:#087f63}
+@media(hover:hover) and (pointer:fine){
+  .mapview .map-zoom button:not(:disabled):hover {background-color:#f1faf7;color:#087f63}
+}
 .mapview .map-zoom button {border-radius:inherit}
 @keyframes map-base-in {from{opacity:.3}}
 @keyframes map-marker-in {from{opacity:0;transform:translate(-50%,-50%) scale(.72)}}
@@ -203,7 +205,38 @@
 @keyframes map-menu-in {from{opacity:0;transform:translateY(-5px) scale(.94)}}
 @keyframes map-menu-out {to{opacity:0;transform:translateY(-4px) scale(.96)}}
 @keyframes map-hint-in {from{opacity:0;translate:0 -5px}}
+/* Only the geometry's paint changes. The root transform always belongs to
+   the geographic projection, even if the user pans during a topic change. */
+.mapview .scene-drawing{animation:soft-in var(--travel) var(--ease-out)}
+.mapview .value-pillar>g{
+  transform-origin:bottom;transform-box:fill-box;
+  animation:rise-pillar var(--data-time) var(--ease-out)
+}
+@keyframes rise-pillar{from{transform:scaleY(.1)}}
+.mapview .scene-legend,.mapview .legend,.mapview .scene-list,.mapview .route-key,
+.mapview .poi-panel,.mapview .poi-draw-controls,.mapview .indoor-card{
+  animation:panel-enter var(--travel) var(--ease-out)
+}
+.mapview .poi-panel:not(.poi-detail),.mapview .topic-bar{animation:map-hint-in var(--normal) var(--ease-out)}
+.mapview .poi-panel .poi-scroll,.mapview .poi-advanced,.mapview .poi-results,
+.mapview .poi-tips,.mapview .poi-place,.mapview .legend-buttons,.mapview .gap-list section{
+  animation:small-rise var(--normal) var(--ease-out)
+}
+.mapview .topic-bar button[aria-pressed=true] svg,
+.mapview .map-zoom button[aria-pressed=true] svg{animation:confirm var(--travel) var(--spring)}
+.mapview .poi-number{animation:map-marker-in var(--travel) var(--ease-out)}
+.mapview .pin.candidates.is-moving b{scale:1.14}
+.mapview .pin.candidates.is-moving.invalid b{scale:1.04}
+@media(max-height:620px){
+  .mapview[data-basemap=demo] .map-zoom{bottom:16px}
+}
 @media(max-width:730px){
+  /* Expand only the hit area of small POIs. Keep the geographic anchor,
+     icon, captions and walking geometry at their projected size. */
+  .mapview .pin:is(.offices,.exits,.stores)::before{
+    content:"";position:absolute;inset:50% auto auto 50%;width:24px;height:24px;
+    translate:-50% -50%;border-radius:50%
+  }
   .mapview .pin.candidates {--disc:25px;--halo:40px}
   .mapview .pin.candidates b {font-size:13px}
   .mapview .pin.candidates.best {--emphasis:1.28}

@@ -4,10 +4,10 @@ import type {AMapSession} from './amap'
 import {ui,useApp} from './store'
 import {allPoints,currentPlan,distance,profiles,type Data,type Point} from './types'
 import {coord,pointAt,type Coordinate,type Pair} from './mapScene'
-import {categories,identical,searchPage,suggestions,validPolygon,xy,type Item,type Query,type Results} from './poi'
+import {categories,identical,searchPage,suggestions,validPolygon,type Item,type Query,type Results} from './poi'
 import {DrawRegion,SearchOverlays,type Drawing,type Projection} from './ExploreMap'
 import {PlaceDetails} from './Online'
-import {Spinner} from './Feedback'
+import {Segments,Spinner} from './Feedback'
 
 type Props=Projection&{data:Data,session?:AMapSession,width:number,height:number,fly:(p:Coordinate,close?:boolean)=>void,close:()=>void}
 type Area='city'|'nearby'|'viewport'|Drawing
@@ -33,19 +33,17 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
  const [brand,setBrand]=useState(''),[rating,setRating]=useState(0)
  const [hours,setHours]=useState(''),[order,setOrder]=useState<'near'|'rating'|'original'>('near')
  const [chosen,choose]=useState<Item>(),[watch,setWatch]=useState(false)
- const [entry,setEntry]=useState<Pair>(),[atEntry,setAtEntry]=useState(false)
+ const [located,setLocated]=useState<Item>()
  const [minimised,setMinimised]=useState(false)
  const search=useRef<AbortController>()
  const last=useRef<Query>()
  const center=useMemo(()=>n.candidates.find(p=>p.id===centre)??(n.center?pointAt(n.center):n.candidates[0]),[n,centre])
  const observed=useMemo(()=>n.competitors.filter(p=>p.observed),[n])
  const active=chosen&&observed.find(p=>identical(chosen,p))
- const entrance=chosen&&entry&&!demo?pointAt(entry):undefined
- const entryDistance=chosen&&entrance?distance(chosen,entrance):0
- const located=useMemo<Item|undefined>(()=>chosen&&entry&&atEntry?
-  {...chosen,...pointAt(entry),anchor:'entrance'}:chosen,[chosen,entry,atEntry])
  const priority=useMemo(()=>{
    const list=watch?observed:(result?.items??[]).filter(p=>{
+    // Keep the selected marker visible until returning to the filtered list.
+    if(chosen===p)return true
     const matchesBrand=!brand.trim()||p.brand?.toLowerCase().includes(brand.trim().toLowerCase())
     const matchesHours=!hours||!!p.hours&&(hours==='known'||/24小时|24h|00:00.?(?:-|至|~).?(?:24:00|23:59)/i.test(p.hours))
     return matchesBrand&&matchesHours&&(!rating||(p.rating??-1)>=rating)
@@ -53,7 +51,7 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
    if(order==='near'&&center)return list.slice().sort((a,b)=>distance(center,a)-distance(center,b))
    if(order==='rating')return list.slice().sort((a,b)=>(b.rating??-1)-(a.rating??-1))
    return list
- },[brand,rating,hours,order,result,watch,center,observed])
+ },[brand,rating,hours,order,result,watch,center,observed,chosen])
  useLayoutEffect(()=>{
    return ()=>{search.current?.abort()}
  },[])
@@ -90,7 +88,7 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
    if(a==='box'||a==='polygon')setDrawing(a)
  }
  function select(p:Item){
-   setEntry(p.entrance??undefined);setAtEntry(false);setError('')
+   setLocated(p);setError('')
    setTyping(false);choose(p);setMinimised(false);fly(p,true)
  }
  async function find(page=1,keywords=word.trim()){
@@ -126,7 +124,7 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
    const used=new Set(allPoints(n).map(x=>x.id))
    let i=1
    while(used.has(prefix+i))i++
-   const {entrance,sampledBy,group,...rest}=p
+   const {entrance,exit,detail,sampledBy,group,...rest}=p
    return {...rest,id:prefix+i,observed,rent:0}
  }
  function add(p:Item,role:'candidate'|'store'){
@@ -142,7 +140,7 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
    }else{
      if(n.stores.length>=40){setError('已有门店已达 40 家。');return}
      close()
-     void run({...n,stores:[...n.stores,makePoint(p,'S')]})
+     void run({source:'import',network:{...n,stores:[...n.stores,makePoint(p,'S')]}})
    }
  }
  if(drawing)return <DrawRegion mode={drawing} toGeo={toGeo} onComplete={shape=>{
@@ -164,28 +162,27 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
      <button aria-label={minimised?'展开地点面板':'收起地点面板'} onClick={()=>setMinimised(!minimised)}><ChevronDown size={17}/></button>
      <button aria-label="关闭地点探索" onClick={close}><X size={17}/></button>
    </header>
-   {!minimised&&<div className="poi-scroll">
+   <div className="poi-scroll" hidden={minimised}>
    {chosen?<div className="poi-place">
      <h3>{chosen.name}</h3>
-     <p>{chosen.category||chosen.group||'地点'} · 距参考点 {distance(chosen,center)} 米</p>
-     {chosen.address&&<p>{chosen.address}</p>}
-     {(chosen.brand||chosen.rating!=null||chosen.hours)&&<p>{[chosen.brand,chosen.rating!=null?chosen.rating+' 分':'',chosen.hours].filter(Boolean).join(' · ')}</p>}
-     {!demo&&<PlaceDetails key={chosen.id} point={chosen} closing={false}
-       onIndoor={indoor=>choose(p=>p&&p.id===chosen.id?{...p,indoor}:p)} onEntrance={value=>{
-       const point=xy(value)
-       if(point){setEntry(point);setAtEntry(false)}
+     <p>{demo&&(chosen.category||chosen.group||'地点')+' · '}距参考点 {distance(located??chosen,center)} 米</p>
+     {demo?<>{chosen.address&&<p>{chosen.address}</p>}
+       {(chosen.brand||chosen.rating!=null||chosen.hours)&&<p>{[chosen.brand,chosen.rating!=null?chosen.rating+' 分':'',chosen.hours].filter(Boolean).join(' · ')}</p>}
+     </>:<PlaceDetails key={chosen.id} point={chosen} closing={false} onPreview={(next,move)=>{
+       setLocated(next)
+       if(move)fly(next,true)
+       else if(!watch){
+         // Refresh only this page's attributes. A preview never moves the POI
+         // used for search distance, deduplication and scope checks.
+         const enriched={...next,lng:chosen.lng,lat:chosen.lat,anchor:chosen.anchor}
+         choose(enriched)
+         setResult(page=>page&&{...page,items:page.items.map(p=>p===chosen?enriched:p)})
+       }
      }}/>}
-     {entrance&&entryDistance>0&&<div className="poi-coordinate">
-       <div role="group" aria-label="步行测算落点">
-         <button aria-pressed={!atEntry} onClick={()=>{setAtEntry(false);fly(chosen,true)}}>POI 坐标</button>
-         <button aria-pressed={atEntry} onClick={()=>{setAtEntry(true);fly(entrance,true)}}>导航入口</button>
-       </div>
-       <small>两处相距 {entryDistance} 米，将按{atEntry?'导航入口':'POI 坐标'}测算步行。</small>
-     </div>}
      <div className="poi-actions">
       <button disabled={readOnly} onClick={()=>add(located??chosen,'candidate')}>加入候选</button>
       <button disabled={readOnly} onClick={()=>add(located??chosen,'store')}>加入已有店</button>
-      <button disabled={readOnly} aria-pressed={!!active} onClick={()=>watchPoint(chosen)}>{active?'移出观察':'加入观察'}</button>
+      <button disabled={readOnly} aria-pressed={!!active} onClick={()=>watchPoint(located??chosen)}>{active?'移出观察':'加入观察'}</button>
      </div>
      <small>{tour?'演示期间可浏览地点，退出演示后可修改选区。':'观察名单仅供复查。新位置需核实入口、租金与可租状态。'}</small>
     </div>:<>
@@ -198,9 +195,9 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
       {candidates.length>0&&<div className="poi-tips">{candidates.map(x=><button type="button" key={x} onClick={()=>{
         clear();setWord(x);void find(1,x)
       }}><MapPin size={14}/>{x}</button>)}</div>}
-      <div className="poi-areas" role="group" aria-label="地点搜索范围">
+      <Segments selection={area} className="poi-areas" aria-label="地点搜索范围">
        {areas.map(([a,title])=><button type="button" key={a} aria-pressed={area===a} onClick={()=>changeArea(a)}>{title}</button>)}
-      </div>
+      </Segments>
       {area==='nearby'&&<div className="poi-selects">
         <select value={centre} aria-label="检索中心" onChange={e=>{clear();setCentre(e.target.value)}}>
          {n.center&&<option value="">商圈中心</option>}
@@ -247,7 +244,7 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
     </div>}
    </>}
    {error&&<p className="notice" role="alert">{error}</p>}
-   </div>}
+   </div>
   </section>
  </>
 }

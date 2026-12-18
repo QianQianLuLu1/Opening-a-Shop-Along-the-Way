@@ -13,7 +13,9 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
-from .amap import AMap, AuthError, BudgetError, ProviderError, Throttled, remaining_calls
+from . import llm_transport
+from .llm_config import ModelConfig
+from .amap import AMap, AuthError, BudgetError, NetworkError, ProviderError, Throttled, remaining_calls
 from .models import POI_ID_PATTERN, Network, OnlineOptions, Point, Settings, Industry
 from .profiles import POI_TYPES, PROFILES
 from .amap_config import current
@@ -251,7 +253,8 @@ async def explore(city: str, keywords: str, types: str, page: int, size: int,
         seen.add(key)
         items.append(dict(name=name, lng=coord[0], lat=coord[1], poiId=poi_id or None, city=_city(row),
                           address=_text(row.get("address"),500),category=_text(row.get("type")),
-                          entrance=_navigation(row), **_commercial(row), **_indoor(row)))
+                          entrance=_navigation(row), exit=_navigation(row, "exit_location"),
+                          **_commercial(row), **_indoor(row)))
     if center:
         items.sort(key=lambda p:_distance(center,(p["lng"],p["lat"])))
     return dict(items=items, page=page, more=len(rows)>=size, service=f"v5/place/{path}")
@@ -288,6 +291,8 @@ async def detail(poiId: str | None, lng: float, lat: float, *, extended: bool = 
             if entry := _navigation(item):
                 result["entrance"] = _xy(entry)
             if extended:
+                if location := _coord(item.get("location")):
+                    result["poiLocation"] = _xy(location)
                 result.update(_indoor(item))
                 result.update(_commercial(item))
                 if departure := _navigation(item, "exit_location"):
@@ -425,7 +430,7 @@ def _sample(rows: Iterable[dict], prefix: str, limit: int, center: Coord,
     fallback = sum(p.anchor == "poi" for p in points)
     if fallback and prefix in {"O", ""}:
         label = "目的地" if prefix == "O" else "候选点"
-        warnings.append(f"{fallback} 个{label}缺少导航入口，按 POI 坐标估算，需现场复核。")
+        warnings.append(f"初次采样时有 {fallback} 个{label}缺少导航入口，按 POI 坐标估算，需现场复核。")
     return points
 
 
@@ -535,7 +540,8 @@ async def _matrix(api: AMap, net: Network, progress: Progress) -> Network:
 
 async def discover(city: str, area: str, stores: list[Point], candidates: list[Point], progress: Progress,
                    options: OnlineOptions | None = None, centerPoiId: str | None = None,
-                   industry: Industry = "coffee", preview: Callable | None = None) -> Network:
+                   industry: Industry = "coffee", preview: Callable | None = None,
+                   supplement_candidates: bool = False) -> Network:
     """Resolve a district and acquire a single scoped sample, without persistence."""
     city, area = _query(city, area)
     options = options or OnlineOptions()
@@ -579,26 +585,43 @@ async def discover(city: str, area: str, stores: list[Point], candidates: list[P
         competitors = [] if preview else _sample(await nearby(profile["rival"]), "K", options.competitors, center, options, warnings)
         if not stores:
             warnings.append("未提供既有门店，按空白网络评估新增覆盖。")
-        if not candidates:
+        outside = sum(_distance((p.lng, p.lat), center) > options.radius for p in stores + candidates)
+        if outside:
+            warnings.append(f"有 {outside} 个自有点位在检索半径外，已保留。请核对商圈和高德坐标，"
+                            "直线距离超过 5 公里的路段不会自动测距。")
+        supplied = len(candidates)
+        target = options.candidates if not supplied or supplement_candidates else supplied
+        # Preserve every supplied point and its quote, even above the automatic target.
+        if supplied < target:
             await progress("寻找可实勘的商业入口，租赁状态需另行确认")
-            rows, notes = [], []
+            rows, notes, automatic = [], [], []
             for keyword in ("商业街", "商业广场", "沿街商铺", "购物中心"):
                 # The mall category is also a destination of tea customers.
                 # Query it without a keyword if no named commercial site remains.
-                if keyword == "购物中心" and candidates and keyword in profile["destinations"]:
+                if keyword == "购物中心" and automatic and keyword in profile["destinations"]:
                     rows.extend(groups[profile["destinations"].index(keyword)])
                 else:
-                    rows.extend(await nearby(keyword, types_only=keyword == "购物中心" and not candidates))
+                    rows.extend(await nearby(keyword, types_only=keyword == "购物中心" and not automatic))
                 notes.clear()
-                candidates = _sample(rows, "", options.candidates, center, options, notes,
-                                     exclude=offices + stores + exits)
-                if len(candidates) >= options.candidates:
+                automatic = _sample(rows, "", target - supplied, center, options, notes,
+                                    exclude=offices + stores + exits + candidates)
+                if len(automatic) >= target - supplied:
                     break
-            if not candidates:
-                raise ProviderError("缺少适合实勘的商业位置，请在地图上自选候选点。")
+            if not supplied and not automatic:
+                raise ProviderError("未找到候选点，请在「设置 → 高德地图 → 自有点位」导入或手动添加候选点后重试。")
             warnings.extend(notes)
-            rent = f"{options.rent:,.2f}".rstrip("0").rstrip(".")
-            warnings.append(f"自动候选仅用作周边实勘参照，不代表可租铺位。月租按每处 {rent} 元假设，需填入实际报价。")
+            if automatic:
+                used = {p.id for p in stores + candidates}
+                letters = [letter for letter in "ABCDEFGHIJKLMNOPQRST" if letter not in used]
+                if len(letters) < len(automatic):
+                    raise ProviderError("候选点编号不足，请为已有门店使用 S1、S2 等编号。")
+                candidates = candidates + [p.model_copy(update={"id": letter}) for p, letter in zip(automatic, letters)]
+                rent = f"{options.rent:,.2f}".rstrip("0").rstrip(".")
+                warnings.append(f"自动候选仅用作周边实勘参照，不代表可租铺位。月租按每处 {rent} 元假设，需填入实际报价。")
+        counts = f"首次分析使用已有门店 {len(stores)} 家、自有候选 {supplied} 处、高德自动候选 {len(candidates)-supplied} 处。"
+        if len(candidates) < target:
+            counts += f"未达到目标 {target} 处，已按实际 {len(candidates)} 处计算。"
+        warnings.append(counts)
         warnings.append(f"首屏按同城和类别筛选后取 {len(exits)} 个起点、{len(offices)} 个目的地。"
                         "地铁出口按站轮取，目的地和自动候选按方位轮取，同类相距不足 15 米合并。")
         net = Network(city=city, area=area, source="live", industry=industry, center=center, centerPoiId=centerPoiId,
@@ -975,13 +998,12 @@ TOPICS = {"nearest":"最近", "rent":"谈租", "alternatives":"次选", "finance
 _SCALARS = {"budget", "count", "limit", "price", "variable", "fixed", "days", "orders"}
 
 
-async def parse_intent(text: str, settings: Settings) -> dict:
+async def parse_intent(text: str, settings: Settings, config: ModelConfig | None = None) -> dict:
     """Strict scalar patch only. The model never receives a network or tools."""
-    key = os.getenv("LLM_API_KEY", "").strip()
-    if not key:
+    config = config or ModelConfig.defaults(os.getenv("LLM_API_KEY", ""))
+    if not config.key:
         raise ProviderError("尚未配置 LLM_API_KEY。")
-    endpoint = (os.getenv("LLM_BASE_URL", "").strip() or "https://dashscope.aliyuncs.com/compatible-mode/v1").rstrip("/")
-    model = os.getenv("LLM_MODEL", "").strip() or "qwen-plus"
+    model = config.model
     data = {"current": settings.model_dump(include=_SCALARS), "text": text[:2000]}
     payload = {
         "model": model, "temperature": 0, "max_tokens": 256,
@@ -992,10 +1014,26 @@ async def parse_intent(text: str, settings: Settings) -> dict:
     if model.lower().startswith("qwen"):
         payload["enable_thinking"] = False
     try:
-        async with _client() as client:
-            response = await client.post(endpoint + "/chat/completions", json=payload,
-                                         headers={"Authorization": f"Bearer {key}"})
+        if config.session:
+            response = await llm_transport.post_chat(config.base_url, config.key, payload)
+        else:
+            # The operator's endpoint is trusted and may use a private network or a proxy.
+            async with _client() as client:
+                response = await client.post(config.base_url + "/chat/completions", json=payload,
+                                             headers={"Authorization": f"Bearer {config.key}"})
         response.raise_for_status()
+    except httpx.HTTPStatusError as error:
+        status = error.response.status_code
+        if status in (401, 403):
+            raise AuthError("模型授权失败，请检查 API Key 和模型权限。") from None
+        if status == 429:
+            raise Throttled("模型服务限流或额度不足，请检查账户后重试。") from None
+        raise NetworkError(f"模型服务返回 HTTP {status}，请检查服务地址与模型名称。") from None
+    except (httpx.TimeoutException, TimeoutError):
+        raise NetworkError("模型连接超时，请稍后重试。") from None
+    except (httpx.HTTPError, OSError, ValueError, httpx.InvalidURL):
+        raise NetworkError("无法连接模型服务，请检查网络及服务地址。自定义地址仅支持公网 HTTPS。") from None
+    try:
         patch = json.loads(response.json()["choices"][0]["message"]["content"])
         meta = {}
         if isinstance(patch,dict):
@@ -1015,5 +1053,5 @@ async def parse_intent(text: str, settings: Settings) -> dict:
             raise ValueError
         updated = Settings.model_validate({**settings.model_dump(), **patch})
         return {**updated.model_dump(include=set(patch)), **meta}
-    except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError, OverflowError):
+    except (KeyError, IndexError, TypeError, ValueError, OverflowError, RecursionError):
         raise ProviderError("无法安全解析模型返回的参数。") from None

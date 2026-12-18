@@ -329,7 +329,7 @@ export function solve(n:Network,s:Settings):Result {
   if(stale) warnings.push(stale+' 条复核记录与当前坐标不符，已忽略并沿用步行矩阵。')
   if(outside) warnings.push(outside+' 条详细复核的直达用时超过 15 分钟，相关经店路径按未知处理。')
   if(unknown) warnings.push(unknown+' 条样本存在未核实路段，按确定新增下界排序。')
-  if(!ranked.length) warnings.push('当前约束下没有可确认新增覆盖的可行组合，建议暂缓开店。')
+  if(s.count>0&&!ranked.length) warnings.push('当前约束下没有可确认新增覆盖的可行组合，建议暂缓开店。')
   if(perDay<=0) warnings.push('单均贡献不为正，当前经营假设无法通过增加单量保本。')
   const plans=ranked.slice(0,10).map(t=>plan(t))
   const context=evidence(n,s,candidates),factors=candidates.map(p=>context.sites[p.id].factor)

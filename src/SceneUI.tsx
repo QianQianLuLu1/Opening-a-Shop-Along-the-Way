@@ -2,6 +2,7 @@ import {useEffect,useState} from 'react'
 import {ArrowLeftRight,ArrowUpRight,BarChart3,Check,ChevronDown,Flame,Landmark,Map as MapIcon,Route as RouteIcon,Store,X} from 'lucide-react'
 import {ui,useApp,type Topic} from './store'
 import {TimeSlots} from './Footfall'
+import {Segments} from './Feedback'
 import {duration,label,profiles,type Data} from './types'
 import {colors,heatRadius,ring,type Coordinate,type Difference,type HeatScope,type Pair,type Scene} from './mapScene'
 
@@ -12,10 +13,10 @@ const topics=[
 ] as const
 const keyNames={gain:'仅当前',lost:'仅对照',shared:'共同'}
 export function TopicBar({topic,onSelect}:{topic:Topic,onSelect:(topic:Topic)=>void}){
-  return <div className="topic-bar raised" role="group" aria-label="地图分析主题">
+  return <Segments selection={topic} className="topic-bar raised" aria-label="地图分析主题">
     {topics.map(([key,short,title,Icon])=><button key={key} aria-pressed={topic===key} aria-label={title} title={title} onClick={()=>onSelect(key)}>
       <Icon size={16}/><span>{short}</span></button>)}
-  </div>
+  </Segments>
 }
 
 export function SceneDrawing({scene,project,draw,circle,reduced,compact}:{compact:boolean,scene:Scene,project:(p:Coordinate)=>Pair,draw:boolean,circle:boolean,reduced:boolean}){
@@ -90,15 +91,16 @@ function GapList({data}:{data:Data}){
   </div>
 }
 type Detail='rows'|'gain'|'lost'|'shared'|'places'|'values'|'heat'
-type Props={scene:Scene,data:Data,scope:HeatScope,setScope:(s:HeatScope)=>void,against:'baseline'|'other',fallback:boolean}
-export function SceneLegend({scene,data,scope,setScope,against,fallback}:Props){
+type Props={scene:Scene,data:Data,scope:HeatScope,setScope:(s:HeatScope)=>void,against:'baseline'|'other',fallback:boolean,short:boolean}
+export function SceneLegend({scene,data,scope,setScope,against,fallback,short}:Props){
   const {network:n,result:r,settings:s}=data
   const {target,counts,topic,dots,edges,flows,reference,plan}=scene
   const {focus,show,traceRoute,busy,pending,tally}=useApp()
   const field=scope==='field'?tally:undefined
   const [detail,setDetail]=useState<Detail>()
-  const [collapsed,setCollapsed]=useState(false)
-  useEffect(()=>setCollapsed(false),[topic,data,scope])
+  const [collapsed,setCollapsed]=useState(short)
+  useEffect(()=>setCollapsed(short),[short])
+  useEffect(()=>{if(!short)setCollapsed(false)},[data,scope,short])
   const routeRows=detail==='rows'?flows:edges.filter(e=>e.kind===detail)
   useEffect(()=>{
     setDetail(undefined)

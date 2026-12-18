@@ -155,14 +155,18 @@ def test_extended_details_and_search_only_publish_valid_indoor_anchors(monkeypat
                          "indoor": {"indoor_map": "1", "cpid": "../invalid"}}])
 
     transport(monkeypatch, upstream)
-    detail = asyncio.run(providers.detail("B02", 120, 30, extended=True))
+    detail = asyncio.run(providers.detail("B02", 120.0001, 30.0002, extended=True))
+    assert detail["poiLocation"] == "120.000000,30.000000"
     assert detail["indoor"] == {"cpid": "B001", "floor": -1, "truefloor": "B1"}
     assert detail["rating"] == 4.2 and "do-not-echo" not in str(detail)
     assert detail["entrance"] == "120.000100,30.000200" and detail["exit"] == "120.000300,30.000100"
     hits = asyncio.run(providers.explore("杭州", "大厦", "", 1, 10, None, 500, []))["items"]
     assert hits[0]["indoor"] == detail["indoor"]
     assert hits[0]["entrance"] == (120.0001, 30.0002)
+    assert hits[0]["exit"] == (120.0003, 30.0001)
     assert len(hits) == 3 and all("indoor" not in hit for hit in hits[1:])
+    place["location"] = "invalid"
+    assert "poiLocation" not in asyncio.run(providers.detail("B02", 120, 30, extended=True))
 
 
 @pytest.mark.parametrize("industry,destination,rival", [

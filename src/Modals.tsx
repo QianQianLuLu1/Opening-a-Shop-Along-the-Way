@@ -3,6 +3,7 @@ import {AnimatedNumber,Notice,useExit} from './MotionUI'
 import {BusyLabel,Spinner,useActivity} from './Feedback'
 import {play} from './motion'
 import {presentation} from './timing'
+import {parseSiteCSV,siteId} from './siteDraft'
 import {Check, X,ArrowRight,ClipboardEdit,CircleAlert} from 'lucide-react'
 import {useApp,standAlone} from './store'
 import {ComparisonTable,SiteEvidence} from './Decision'
@@ -54,7 +55,7 @@ export default function Modals(){
  return <ModalBody key={[item.modal,item.active,item.routeId].join('/')} state={item} closing={closing}/>
 }
 function ModalBody({state,closing}:{state:ReturnType<typeof useApp.getState>,closing:boolean}){
- const {modal,data,active,config,show,change,run,goto,temp,visible,busy,pending}=state
+ const {modal,data,active,llmConfig,show,change,run,goto,temp,visible,busy,pending}=state
  const locked=busy||pending||closing||!!state.tour
  const {network:n,result:r,settings:s}=data!
  const [form,set]=useState(s)
@@ -124,11 +125,9 @@ function ModalBody({state,closing}:{state:ReturnType<typeof useApp.getState>,clo
      const invalid='请核对表头、门店名称、经纬度及行数'
      let rows:Point[]
      try{
-       const {default:Papa}=await import('papaparse')
+       const records=await parseSiteCSV(String(reader.result),'stores')
        if(!current())return
-       const result=Papa.parse<Record<string,string>>(String(reader.result),{header:true,skipEmptyLines:'greedy'})
-       if(result.errors.length||!result.data.length||result.data.length>40)return reject(invalid)
-       rows=result.data.map((a,i)=>({id:'S'+(i+1),name:a.name?.trim(),lng:+a.lng,lat:+a.lat,rent:0}))
+       rows=records.map((a,i)=>({id:siteId('stores',i),name:a.name,lng:+a.lng,lat:+a.lat,rent:0}))
        if(rows.some(a=>!a.name||a.name.length>100||!(a.lng>=73&&a.lng<=136&&a.lat>=3&&a.lat<=54)))return reject(invalid)
      }catch{return reject(invalid)}
      await reveal()
@@ -166,11 +165,12 @@ function ModalBody({state,closing}:{state:ReturnType<typeof useApp.getState>,clo
  <h3>继续找位置</h3><p>用放大镜搜索地点，可按城市、参考点周边、地图视野或自绘选区检索。观察名单仅供对照。在线地图可切换近景、二维和卫星影像，合成示意中的建筑高度仅用于展示。</p>
  <h3>调整决策条件</h3><p>尝试输入「只开一家」「月租预算改为 4 万」「C 点租金涨到 4 万」「关闭 M2 出口」。更多条件里可调整各出口权重。</p>
  <h3>核对结果</h3><p>{n.source==='live'?'覆盖按当次业态的路线样本计算。点击点位查看高德地点信息，前往验证实验室复核步行路线。':'地图上的 4 分钟步行圈为示意路网的可达范围。顺路选址另算绕经门店的额外时间。'}决策报告可下载或打印。</p>
- {line('演示模式',n.source==='live'?'在线演示':'合成演示')}{line('对话引擎',config?.model)}
- <button className="primary" onClick={()=>show('city')}>{standAlone?'查看合成案例':'切换演示模式与配置高德'}</button></>
+ {line('演示模式',n.source==='live'?'在线演示':'合成演示')}{line('对话引擎',llmConfig.model)}
+ <button className="primary" onClick={()=>show('city')}>{standAlone?'查看合成案例':'设置高德地图与选址助手'}</button></>
  else if(modal==='options'||modal==='cost')content=<form onSubmit={e=>{e.preventDefault();apply()}}>
  {modal==='options'?<>
- <div className="fields">{field('count','最多开店数',1,4)}{field('budget','总月租上限（元）',0,1e9)}{field('limit','绕行上限（秒）',0,3600)}</div>
+ <div className="fields">{field('count','最多开店数',0,4)}{field('budget','总月租上限（元）',0,1e9)}{field('limit','绕行上限（秒）',0,3600)}</div>
+ <p>最多新增 0 至 4 家。设为 0 家时，仅评估已有门店覆盖。</p>
  <h3>综合权重</h3><p>修改相对权重后自动归一化。配套取 500 米内已检出类别占比。每家同业按距离线性衰减，竞争得分为 1 ÷（1 + 各家影响之和）。</p>
  <div className="fields priority-fields">{([['coverage','新增覆盖'],['amenities','周边配套'],['competition','竞争环境']] as const).map(([k,t])=>
   <Field key={k} title={t} v={form.priorities[k]} max={100} update={v=>patch({priorities:{...form.priorities,[k]:v}})}/>)}</div>
@@ -183,7 +183,7 @@ function ModalBody({state,closing}:{state:ReturnType<typeof useApp.getState>,clo
  {line('每店月租承受上限',<>¥ <AnimatedNumber value={Math.round(form.days*form.orders*(form.price-form.variable)-form.fixed)}/></>)}
  {form.price<=form.variable&&<div className="notice">单均贡献不足，无法通过增加订单保本。</div>}</>}
  {submit('应用并重算')}</form>
- else if(modal==='add'&&newPoint)content=<form onSubmit={e=>{e.preventDefault();if(!locked)run({...n,candidates:[...n.candidates,newPoint]})}}>
+ else if(modal==='add'&&newPoint)content=<form onSubmit={e=>{e.preventDefault();if(!locked)run({source:'add',network:{...n,candidates:[...n.candidates,newPoint]}})}}>
   {n.source==='live'&&line('步行测算坐标',newPoint.lng.toFixed(6)+', '+newPoint.lat.toFixed(6))}
  <ValidatedInput title={'候选点 '+newPoint.id+' 的名称'} maxLength={180} value={newPoint.name} onChange={e=>edit({...newPoint,name:e.target.value})}/>
  <Field title="月租假设（元）" v={newPoint.rent} max={1e9} step={.01} update={v=>edit({...newPoint,rent:v})}/>
@@ -196,44 +196,55 @@ function ModalBody({state,closing}:{state:ReturnType<typeof useApp.getState>,clo
  {!!stores.length&&<div role="status" className="notice csv-ready"><Check size={15}/>已校验 {stores.length} 家门店，确认后替换</div>}
  {error&&<div role="alert" id="file-error" className="notice csv-error"><CircleAlert size={16}/>{error}</div>}
  {n.source==='demo'&&<p>示意图仅适合与合成点位对照。实际门店请在对应联网商圈分析。</p>}
- <button className="primary" aria-busy={reading} disabled={locked||reading||!stores.length} onClick={()=>run({...n,stores})}>
+ <button className="primary" aria-busy={reading} disabled={locked||reading||!stores.length} onClick={()=>run({source:'import',network:{...n,stores}})}>
   <BusyLabel busy={reading} label="正在读取文件…">{stores.length?'导入 '+stores.length+' 家并重算':'导入并重算'}</BusyLabel>
  </button></>
  else if(modal==='comparison')content=<>
  {visible?<><p>框选了 {visible.length} 个候选点。下方逐项对比各自单独开店时的结果。</p>
  {r.singles.filter(m=>visible.includes(m.ids[0])).map(m=><button className="d-row" key={label(m)} onClick={()=>show('site',m.ids[0])}>{label(m)} · {money(m.rent)}元<b>新增 {m.gain} 条</b></button>)}
  <button className="primary" disabled={locked} onClick={()=>{change({exclude:n.candidates.filter(p=>!visible.includes(p.id)).map(p=>p.id)},'已按选区重新选址');show()}}>仅在选区内重新选址</button></>:<>
- <ComparisonTable data={data!}/><p>以下按覆盖优先展示预算内排名靠前的组合。重叠表示新店之间重复覆盖的样本。</p>
+ <ComparisonTable data={data!}/>{s.count>0&&<><p>以下按覆盖优先展示预算内排名靠前的组合。重叠表示新店之间重复覆盖的样本。</p>
  {line('单店顺选 '+label(r.baseline),'新增 '+r.baseline.gain+' 条')}
  {r.plans.map((p,i)=><div className="d-row" key={label(p)}><b>{i+1}　{label(p)}</b><span>{money(p.rent)}元 · 重叠 {p.duplicate}</span><b>新增 {p.gain} 条</b></div>)}
- <button className="primary" onClick={()=>goto('lab')}>查看差异路线</button></>}</>
+ </>}<button className="primary" onClick={()=>goto('lab')}>{s.count===0?'核对已有覆盖':'查看差异路线'}</button></>}</>
  else if(point){
    const id=point.id,excluded=s.exclude.includes(id)
    content=<><h3>{id}　{point.name}</h3>
-    {n.source==='live'&&<PlaceDetails point={point} closing={closing}/>}
+    {n.source==='live'&&<PlaceDetails point={point} closing={closing} locked={locked}
+      onApply={n.candidates.includes(point)||n.stores.includes(point)?next=>{
+        if(locked||useApp.getState().data!==data)return
+        const group=n.candidates.includes(point)?'candidates':'stores'
+        void run({source:'anchor',network:{...n,[group]:n[group].map(p=>p===point?next:p)}})
+      }:undefined}/>}
     {modal==='site'?<>
     <form onSubmit={e=>{e.preventDefault();apply()}}>
     <Field title="月租（元）" v={s.rents[id]??point.rent} max={1e9} step={.01} update={v=>patch({rents:{...form.rents,[id]:v}})}/>
     {single&&line('单独开店新增覆盖',single.gain+' 条')}
     <SiteEvidence point={point} data={data!}/>
-    {calc&&<>{line('保本日单量',calc.breakEven??'无法保本')}{line('覆盖优先整元月租上限',calc.threshold==null?'仅降租无法入选':money(calc.threshold)+'元')}{line('保守 / 基准 / 乐观月结余',[calc.conservative,calc.base,calc.optimistic].map(v=>'¥'+v.toLocaleString()).join(' / '))}</>}
+    {calc&&<>{line('保本日单量',calc.breakEven??'无法保本')}{s.count>0&&line('覆盖优先整元月租上限',calc.threshold==null?'仅降租无法入选':money(calc.threshold)+'元')}{line('保守 / 基准 / 乐观月结余',[calc.conservative,calc.base,calc.optimistic].map(v=>'¥'+v.toLocaleString()).join(' / '))}</>}
     <p>以上为本轮测算。更改租金后点击应用查看新结果。</p>{submit('应用报价并重算')}</form>
     <button className="secondary" disabled={locked} onClick={()=>state.openReview(id)}><ClipboardEdit size={15}/>记录等待与报价</button>
     <button className="secondary" disabled={locked} onClick={()=>{change({exclude:excluded?s.exclude.filter(v=>v!==id):[...s.exclude,id]},excluded?'已恢复此点并复算':'已排除此点并复算');show()}}>{excluded?'重新纳入选址':'排除此点并重算'}</button>
     </>:<>{line('点位类型',n.exits.includes(point)?profiles[n.industry].from:n.stores.includes(point)?'已有门店':n.offices.includes(point)?profiles[n.industry].to:n.amenities.includes(point)?point.group:point.observed?'观察名单':'竞品门店')}
-    {point.hours&&line('营业时间',point.hours)}{point.rating!=null&&line('评分',point.rating)}
+    {n.source==='demo'&&<>{point.hours&&line('营业时间',point.hours)}{point.rating!=null&&line('评分',point.rating)}</>}
+    {n.stores.includes(point)&&<>
+      {(s.waitSeconds?.[id]!=null||s.observedSites?.includes(id))&&
+        line(s.observedSites?.includes(id)?n.source==='demo'?'实勘演练':'现场录入':'试算','等待 '+(s.waitSeconds?.[id]??0)+' 秒')}
+      {s.fieldNotes?.[id]&&line('现场备注',s.fieldNotes[id])}
+      <button className="secondary" disabled={locked} onClick={()=>state.openReview(id)}><ClipboardEdit size={15}/>记录等待与备注</button>
+    </>}
     {point.observed&&<button className="secondary" disabled={locked} onClick={()=>{useApp.setState({data:{...data!,network:{...n,competitors:n.competitors.filter(x=>x!==point)}}});show()}}>移出观察名单</button>}
     {n.exits.includes(point)&&<button className="primary" onClick={()=>show('options')}>调整出口状态</button>}</>}
    </>
  }
  return <>{closing&&<div aria-hidden="true" className="dismissed-backdrop"/>}
- <dialog ref={dia} aria-labelledby="modal-title" aria-busy={busy||pending||reading||state.checking}
+ <dialog ref={dia} data-surface="dialog" aria-labelledby="modal-title" aria-busy={busy||pending||reading||state.checking}
    onCancel={e=>{e.preventDefault();if(!closing)show()}}
    onClick={e=>{if(!closing&&e.target===e.currentTarget)show()}}
    onSubmitCapture={e=>{if(locked){e.preventDefault();e.stopPropagation()}}}
    className={'modal '+(modal==='offers'?'offer-dialog ':'')+(modal==='city'&&!standAlone?'online-dialog ':'')+(closing?'leaving':'')}>
    <div className="dialog-body">
-    <div className="modal-head"><h2 id="modal-title">{titles[modal!]}</h2><button title="关闭" aria-label="关闭" onClick={()=>show()}><X size={19}/></button></div>
+    <div className="modal-head"><h2 id="modal-title">{modal==='city'?(standAlone?'演示模式与外观':'设置'):titles[modal!]}</h2><button title="关闭" aria-label="关闭" onClick={()=>show()}><X size={19}/></button></div>
     {content}
     {!closing&&<Notice inside/>}
    </div>

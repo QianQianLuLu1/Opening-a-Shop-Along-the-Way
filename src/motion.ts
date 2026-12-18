@@ -9,6 +9,27 @@ export function subscribeMotion(notify:()=>void){
 }
 export function useReducedMotion(){return useSyncExternalStore(subscribeMotion,isReduced,isReduced)}
 
+// Measure only after selection or layout changes. Offsets stay relative to
+// the strip even when it scrolls, or a parent is animating into view.
+export function useIndicator<T extends HTMLElement>(selection:string|number){
+  const ref=useRef<T>(null)
+  useLayoutEffect(()=>{
+    const bar=ref.current!
+    function measure(){
+      const active=bar.querySelector<HTMLElement>(':scope > :is([aria-pressed=true],[aria-current=page])')
+      if(!active?.offsetWidth)return
+      bar.style.setProperty('--active-x',active.offsetLeft+'px')
+      bar.style.setProperty('--active-width',active.offsetWidth+'px')
+    }
+    const watch=new ResizeObserver(measure)
+    watch.observe(bar)
+    bar.querySelectorAll('button').forEach(button=>watch.observe(button))
+    measure()
+    return ()=>watch.disconnect()
+  },[selection])
+  return ref
+}
+
 // Normalized damped release. Keep the small overshoot for spatial motion only.
 export function springEase(t:number){
   if(t<=0 || t>=1) return t<=0?0:1

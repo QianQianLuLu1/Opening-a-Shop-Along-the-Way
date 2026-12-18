@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronDown, ChevronRight,
   Download, FlaskConical, Printer, Search, ShieldCheck } from 'lucide-react'
 import type { Data, Point, Route } from './types'
 import {ComparisonTable} from './Decision'
-import { currentPlan, profiles, duration, label, gapSummary } from './types'
+import { currentPlan, profiles, duration, existingSummary, label, gapSummary } from './types'
 import { api, useApp } from './store'
 import {OfferButton} from './OfferPanel'
 import {FieldLinks} from './RouteWorkbench'
@@ -11,7 +11,7 @@ import {inspectionText} from './agent'
 import {changeTrace} from './changeTrace'
 import { useReducedMotion } from './motion'
 import { AnimatedNumber } from './MotionUI'
-import { BusyLabel, Spinner, StateSwap, useActivity } from './Feedback'
+import { BusyLabel, Segments, Spinner, StateSwap, useActivity } from './Feedback'
 import { presentation } from './timing'
 import './insights.css'
 
@@ -194,7 +194,7 @@ function Lab({data,onRoute}:Props) {
   function selectFilter(index:number, active=selection.active, search=selection.search) {
     select({active,filter:index,search})
     const bar = evidence.current?.querySelector('.in-filters')
-    const chip = bar?.children[index]
+    const chip = bar?.querySelector('[data-filter="'+index+'"]')
     if (chip && bar) {
       const item = chip.getBoundingClientRect(), parent = bar.getBoundingClientRect()
       if(item.right>parent.right || item.left<parent.left) {
@@ -219,8 +219,10 @@ function Lab({data,onRoute}:Props) {
   const methods = useMemo(()=>[...r.methods.slice(0,2), {...r.baseline, label:'单店排名'}, {...(balanced?r.best:r.balanced),label:balanced?'覆盖优先':'综合权衡'},
     {...pickPlan,label:balanced?'综合权衡':'覆盖优先'}],[r,balanced,pickPlan])
   const cmp = methods[active]
+  const existingOnly=s.count===0
+  const viaIds=existingOnly?n.stores.map(p=>p.id):pickPlan.ids
   const rows = r.routes.map(route=>{
-    const base = bestVia(route, cmp.ids), pick = bestVia(route, pickPlan.ids)
+    const base = bestVia(route, cmp.ids), pick = bestVia(route, viaIds)
     const plus = pickPlan.covered.includes(route.id)
     const prior = !route.old && !route.unknown && base.seconds!=null && base.seconds<=s.limit
     const category = route.old ? 4 : plus ? prior ? 3 : 1 : prior ? 2 : 5
@@ -241,12 +243,15 @@ function Lab({data,onRoute}:Props) {
       {d.id} · {d.seconds==null?'待核':duration(d.seconds)}<ArrowUpRight size={13}/>
     </button>
   return <>
-    <section className="in-split">
+    {existingOnly?<section className="in-card">
+      <h2>已有门店覆盖</h2><p>{existingSummary(r)}</p>
+      <p className="in-note">每条路线取经已有门店的最短已知绕行时间，含等待。额外用时不超过 {s.limit} 秒计为覆盖。</p>
+    </section>:<section className="in-split">
       <article className="in-card">
         <EvidenceChart methods={methods} active={selection.active} choose={i=>selectFilter(0,i,'')}/>
         <p className="in-note">点选前四行切换对照组，绿色行是当前推荐。直线法取出口周围 300 米，步行法取出口步行 4 分钟。各方法选点后，统一按步行绕行与店内等待之和 ≤ {s.limit} 秒复核。</p>
       </article>
-      <article className="in-card in-contrast" aria-busy={comparing}>
+      <article className="in-card in-contrast" data-surface="dark" aria-busy={comparing}>
         <div className="in-title"><h2 key={cmp.label}>比{cmp.label}多覆盖多少？</h2><FlaskConical size={19}/></div>
         <div className="in-delta"><b><AnimatedNumber value={delta} format={signedInt}/></b> 条净变化</div>
         <div className="in-sr" role="status">相对{cmp.label}净变化 {signed(delta)} 条</div>
@@ -258,7 +263,7 @@ function Lab({data,onRoute}:Props) {
         <p key={cmp.label}>从 {names(cmp.ids)} 换到 {label(pickPlan)}，新店间重复覆盖由 {duplicate} 条变为 {pickPlan.duplicate} 条，每月租金变化 {signed(pickPlan.rent-cmp.rent)} 元。{weighted?'按出口权重优化，条数单独统计。':'每条顺路样本等权。'}</p>
         {comparing&&<div key={selection.active} className="in-scan" aria-hidden="true"><span><Spinner/>正在对比方案</span></div>}
       </article>
-    </section>
+    </section>}
     <section className="in-card" id="in-evidence" ref={evidence}>
       <div className="in-title"><h2>逐条核对顺路样本</h2>
         <label className="in-search"><Search size={16}/><input ref={searchInput} type="search" value={selection.search} aria-label="搜索站口或楼宇"
@@ -266,15 +271,15 @@ function Lab({data,onRoute}:Props) {
           {selection.search && <small aria-hidden="true"><StateSwap stateKey={String(visible.length)}>{visible.length} 条</StateSwap></small>}</label>
       </div>
       <div role="status" className="in-sr">{updating?'正在更新'+views[selection.filter]:views[filter]+'，共 '+visible.length+' 条匹配路线'}</div>
-      <div className="in-filters" role="group" aria-label="筛选路线">{views.map((name,i)=><button key={i} onClick={()=>selectFilter(i)}
-        aria-pressed={selection.filter===i}>{name}<b><AnimatedNumber value={counts[i]}/></b></button>)}</div>
+      <Segments className="in-filters" selection={selection.filter} aria-label="筛选路线">{views.map((name,i)=>existingOnly&&i>0&&i<4?null:<button key={i} onClick={()=>selectFilter(i)}
+        data-filter={i} aria-pressed={selection.filter===i}>{name}<b><AnimatedNumber value={counts[i]}/></b></button>)}</Segments>
       <div className="in-sample-frame" id="in-samples" aria-busy={updating}>
         <div className="in-overflow in-expand" ref={samples.box}>
-          <table className="in-traces"><thead><tr><th>{profiles[n.industry].from}与{profiles[n.industry].to}</th><th>直达</th><th>对照绕行 · {names(cmp.ids)}</th>
-            <th>推荐绕行 · {label(pickPlan)}</th><th>覆盖变化</th></tr></thead>
+          <table className="in-traces"><thead><tr><th>{profiles[n.industry].from}与{profiles[n.industry].to}</th><th>直达</th>{!existingOnly&&<th>对照绕行 · {names(cmp.ids)}</th>}
+            <th>{existingOnly?'已有店绕行':'推荐绕行 · '+label(pickPlan)}</th><th>{existingOnly?'覆盖情况':'覆盖变化'}</th></tr></thead>
             <tbody key={active+'-'+filter}>{visible.slice(0,samples.limit).map(({route,base,pick,category,incomplete},i)=><tr key={route.id}>
               <td>{points[route.exit]} <ArrowRight size={13}/> {points[route.office]}</td>
-              <td>{duration(route.direct)}</td><td>{detour(route,base,i)}</td><td>{detour(route,pick,i)}</td>
+              <td>{duration(route.direct)}</td>{!existingOnly&&<td>{detour(route,base,i)}</td>}<td>{detour(route,pick,i)}</td>
               <td><span className={'in-flag in-type-'+category}>
                 {category===5?(incomplete?'待核实':'未覆盖'):views[category]}
               </span></td></tr>)}
@@ -294,9 +299,9 @@ function Lab({data,onRoute}:Props) {
       </div>
       {visible.length>6&&<button className="in-more" disabled={updating} aria-controls="in-samples" aria-expanded={samples.expanded} onClick={samples.toggle}>
         <StateSwap stateKey={String(samples.expanded)}>{samples.expanded?'收起样本':'查看全部 '+visible.length+' 条'}</StateSwap><ChevronDown size={15}/></button>}
-      <p className="in-note">只纳入直达不超过 15 分钟的起点与目的地组合。时间含排队，点击查看对应路线。两种方案均取各自最省时的已知门店，已有店覆盖的路线不再计入新增。</p>
+      <p className="in-note">只纳入直达不超过 15 分钟的起点与目的地组合。时间含排队，点击查看对应路线。{!existingOnly&&'两种方案均取各自最省时的已知门店，已有店覆盖的路线不再计入新增。'}</p>
     </section>
-    <section className="in-card">
+    {!existingOnly&&<section className="in-card">
       <div className="in-title"><h2>覆盖优先方案的敏感性</h2><span className="in-muted">{switches.length} / {r.stability.length} 种情景发生变化</span></div>
       <p className="in-note">以覆盖优先的 {label(r.best)} 为基准，每次改变一个条件重新计算。入口关闭时移除其样本，变化次数不代表开店成功概率。</p>
       <OfferButton/>
@@ -305,7 +310,7 @@ function Lab({data,onRoute}:Props) {
           <small>{p.gain} 条</small></div>)}</div>
       {r.stability.length>6 && <button className="in-more" aria-controls="in-scenarios" aria-expanded={scenarios.expanded} onClick={scenarios.toggle}>
         <StateSwap stateKey={String(scenarios.expanded)}>{scenarios.expanded?'收起情景':'展开全部情景'}</StateSwap><ChevronDown size={15}/></button>}
-    </section>
+    </section>}
     <section className="in-proof"><ShieldCheck size={21}/><div><b>独立枚举复核 · 128 / 128 组一致</b>
       <p>用整数位掩码遍历合成算例的全部子集，对照最优集合、逐条新增样本及可行组合数。17 组严格优于单店顺选，105 组同分，6 组均无正新增。验证范围限于算法正确性。</p>
       <code>python -m scripts.verify_engine</code>
@@ -418,9 +423,10 @@ function Report({data,onSite}: Props) {
   const margin = s.price-s.variable
   return <div className="in-doc">
     <article className="in-card in-paper">
-      <h2>01　优先考察位置 · {s.strategy==='balanced'?'综合权衡':'覆盖优先'}</h2>
+      <h2>01　{s.count===0?'已有门店覆盖':'优先考察位置'} · {s.strategy==='balanced'?'综合权衡':'覆盖优先'}</h2>
       <p className="in-lead">{best.ids.length ? chosen.map(p=>p.id+' '+p.name).join('　+　') : '暂缓开店'}</p>
-      {best.ids.length?<p>选中位置合计月租 {fmt(best.rent)} 元，预算剩余 {fmt(s.budget-best.rent)} 元。已有门店覆盖 {r.existing} 条，扣除重叠后新增 {best.gain} 条，合计覆盖 {r.existing+best.gain} / {r.total} 条顺路样本。</p>:
+      {s.count===0?<p>开店上限为 0 家。{existingSummary(r)}</p>:
+        best.ids.length?<p>选中位置合计月租 {fmt(best.rent)} 元，预算剩余 {fmt(s.budget-best.rent)} 元。已有门店覆盖 {r.existing} 条，扣除重叠后新增 {best.gain} 条，合计覆盖 {r.existing+best.gain} / {r.total} 条顺路样本。</p>:
         <p>在当前预算、位置与绕行条件下，没有能够确认新增覆盖的开店组合。请优先检查路线完整性，再调整预算和候选位置。</p>}
       {delta&&<p className="in-note"><b>上一步　{delta.title}　</b>{delta.reason}{delta.text}。</p>}
       {best.ids.length>0&&<div className="in-facts">
@@ -431,9 +437,9 @@ function Report({data,onSite}: Props) {
       {compare && <p>备选组合 {label(compare)} 可新增 {compare.gain} 条，月租 {fmt(compare.rent)} 元。
         {premium>0 && margin>0 && compare.ids.length===best.ids.length &&
         '首选组合平均每天合计至少要多卖 '+fmt(Math.ceil(premium/(s.days*margin)))+' 单，才能补齐每月 '+fmt(premium)+' 元的租金差额。'}</p>}
-      {r.uncertain>0 && <p className="in-alert">{r.uncertain} 条样本存在未核实路段。当前组合的确定新增与可能新增范围为 {best.gain} 至 {best.upper} 条。</p>}
-      <h2>选址策略对照 · {profiles[n.industry].name}</h2>
-      <ComparisonTable data={data}/>
+      {s.count>0 && r.uncertain>0 && <p className="in-alert">{r.uncertain} 条样本存在未核实路段。当前组合的确定新增与可能新增范围为 {best.gain} 至 {best.upper} 条。</p>}
+      {s.count>0&&<><h2>选址策略对照 · {profiles[n.industry].name}</h2>
+      <ComparisonTable data={data}/></>}
       <p className="in-note"><b>未覆盖路线与扩店假设　</b>{gapSummary(data)}</p>
       {chosen.map(p=>{const c=r.context.sites[p.id];return <p key={p.id}><b>{p.id} 点</b>　500 米内{Object.entries(c.counts).map(([k,v])=>k+' '+(v??'未知')).join('、')}，同业 {c.rivals??'待核'}{c.nearest!=null?'，最近约 '+c.nearest+' 米':''}。综合系数 {c.factor.toFixed(3)}。</p>})}
       <h2>02　租金与保本门槛</h2>
@@ -447,7 +453,7 @@ function Report({data,onSite}: Props) {
         </tbody></table></div>
       {!r.finance.length&&<p className="in-empty">当前没有参与比较的位置</p>}
       <p className="in-note">金额单位为元 / 月。三档结余分别按假设订单的 80%、100%、120% 计算，未计入一次性投入。保本日单量按月固定支出含租金除以营业天数和单均贡献后向上取整。</p>
-      <h2>03　谈租与替换条件</h2>
+      <h2>03　{s.count===0?'门店实勘':'谈租与替换条件'}</h2>
       {r.finance.filter(f=>best.ids.includes(f.id)).map(f=><p key={f.id}>
         <b>{f.id} 点</b>　{f.maxRent<0?'按当前订单假设，免租仍有亏损。':'按当前订单假设，保本月租上限 '+fmt(f.maxRent)+' 元。'}
         {f.threshold!==null?'其他条件不变时，进入覆盖优先组合的整元月租上限为 '+fmt(f.threshold)+' 元。':''}</p>)}
@@ -460,15 +466,16 @@ function Report({data,onSite}: Props) {
           return <p key={p.id}><b>{p.id} 店 · {s.observedSites?.includes(p.id)?n.source==='demo'?'实勘演练':'现场录入':'试算'}</b>
             {'　等待 '+(s.waitSeconds?.[p.id]??0)+' 秒'}
             {n.candidates.includes(p)&&'，月租 '+fmt(s.rents[p.id]??p.rent)+' 元'}
-            {s.exclude.includes(p.id)&&'，已排除'}
+            {n.candidates.includes(p)&&s.exclude.includes(p.id)&&'，已排除'}
             {offer?.threshold!=null&&'，覆盖优先整元月租上限 '+fmt(offer.threshold)+' 元'}
-            {s.fieldNotes?.[p.id]&&<small>备注　{s.fieldNotes[p.id]}</small>}</p>
+            {s.fieldNotes?.[p.id]&&<small>备注　{s.fieldNotes[p.id]}</small>}
+            {!tour&&n.stores.includes(p)&&<button disabled={blocked} onClick={()=>openReview(p.id)}>编辑 {p.id} 店实勘<ArrowUpRight size={14}/></button>}</p>
         })}
         <small>等待时间计入经店额外耗时。报价、租赁状态、时段与入口条件请以现场核验为准。</small>
       </section>
-      <p><b>覆盖优先方案压力测试</b></p>
+      {s.count>0&&<><p><b>覆盖优先方案压力测试</b></p>
       {r.stability.filter(x=>names(x.ids)!==label(r.best)).slice(0,3).map(x=><p key={x.label}>{x.label}后，调整为 <b>{names(x.ids)}</b>，新增 {x.gain} 条。</p>)}
-      {!r.stability.some(x=>names(x.ids)!==label(r.best)) && <p>已测试的单项条件变化均未改变覆盖优先组合。</p>}
+      {!r.stability.some(x=>names(x.ids)!==label(r.best)) && <p>已测试的单项条件变化均未改变覆盖优先组合。</p>}</>}
     </article>
     <aside>
       <section className="in-card">
@@ -485,11 +492,15 @@ function Report({data,onSite}: Props) {
           onClick={()=>setDone(items=>items.includes(i)?items.filter(v=>v!==i):[...items,i])}>
           <span aria-hidden="true"><Check size={13} strokeWidth={3}/></span>{text}</button>)}
         <p className="in-note">勾选进度仅保留在当前页面。</p>
-        {n.candidates.length>0&&!tour&&<button className="in-btn in-solid" disabled={blocked} onClick={()=>openReview(chosen[0]?.id??n.candidates[0].id)}>填写实勘记录<ArrowUpRight size={15}/></button>}
+        {!tour&&<div className="field-entries" data-surface="actions">
+          {n.candidates.length>0&&<button className="in-btn in-solid" disabled={blocked} onClick={()=>openReview(chosen[0]?.id??n.candidates[0].id)}>填写实勘记录<ArrowUpRight size={15}/></button>}
+          {n.stores.length>0&&<button className="in-btn" disabled={blocked} onClick={()=>openReview(n.stores[0].id)}>已有门店实勘<ArrowUpRight size={15}/></button>}
+        </div>}
         <FieldLinks points={chosen}/>
       </section>
       <section className="in-card"><h2>解读边界</h2>
-        <p>{r.checked} 个预算内非空组合在覆盖优先模式按加权新增样本排序，同分优先租金低、平均绕行短的方案。</p>
+        {s.count===0?<p>多家已有店能覆盖同一路线时只计一次。候选点经营测算供单店比较，未计入本轮覆盖。</p>:
+          <p>{r.checked} 个预算内非空组合在覆盖优先模式按加权新增样本排序，同分优先租金低、平均绕行短的方案。</p>}
         <p>起点与目的地的配对不代表真实客流。样本重叠仅提示潜在分流风险，不能直接推断顾客消费或营业收入。</p>
         {r.warnings.map((w,i)=><p className="in-alert" key={i}>{w}</p>)}
         {n.source==='live'&&<p>导出和打印包含策略选择、经营测算与核验清单，地图证据保留在当前应用中。</p>}
@@ -534,7 +545,7 @@ export default function Insights(props: Props) {
           <div className="in-tags"><h1>{lab?'验证实验室':'扩店决策书'}</h1>
             <span className="in-flag">{network.source==='demo'?'合成演示':'在线演示'}</span>
             {waiting&&<small className="in-previous">上次结果</small>}</div>
-          {!lab&&<div className="in-buttons">
+          {!lab&&<div className="in-buttons" data-surface="actions">
             <button className="in-btn" disabled={disabled} aria-busy={status==='print'} onClick={()=>save('print')}>
               <BusyLabel busy={status==='print'} label="准备打印…"><Printer size={16}/>打印 / PDF</BusyLabel>
             </button>

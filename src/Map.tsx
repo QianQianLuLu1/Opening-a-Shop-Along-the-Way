@@ -10,7 +10,7 @@ import {SceneDrawing,SceneLegend,TopicBar} from './SceneUI'
 import {Explorer} from './Explorer'
 import {allPoints,Point,currentPlan,profiles,showRivals} from './types'
 import {pointSignature} from './scenarios'
-import {background,geo,walk,walkingBoundary,xy} from './streets'
+import {drawStreets,geo,walk,walkingBoundary,xy} from './streets'
 import {isReduced,play,springEase,useReducedMotion} from './motion'
 import {useExit} from './MotionUI'
 import {Spinner,useActivity} from './Feedback'
@@ -146,6 +146,7 @@ export default function MapView(){
  const [labelsReady,setLabelsReady]=useState(false)
  const [session,setSession]=useState<AMapSession>()
  const [relief,setRelief]=useState(true)
+ const [panning,setPanning]=useState(false)
  const [satellite,setSatellite]=useState(false),[flat,setFlat]=useState(false)
  const [native,setNative]=useState<OverlayStatus>({route:false,circle:false,loca:false})
  const [locaState,setLocaState]=useState<'pending'|'available'|'fallback'>('pending')
@@ -178,6 +179,7 @@ export default function MapView(){
  const drag=useRef<Gesture>(),rollback=useRef<Animation>()
  const revision=useRef(0)
  // Keep the northernmost labels below the floating toolbar, even at 320px.
+ const short=h<300
  const baseScale=Math.min(w/880,h/800), k=baseScale*camera.scale
  const padding=Math.max(14,Math.min(54,(w<=460?163:180)-h/2+232*baseScale))
  const dx=w/2-486*k+camera.x,dy=h/2-418*k+padding+camera.y
@@ -231,7 +233,9 @@ export default function MapView(){
    moveTo(home);setDragged(undefined);setMenu(false)
    return ()=>{revision.current++;rollback.current?.cancel()}
  },[venue])
- useLayoutEffect(()=>{if(demo&&canvas.current)background(canvas.current,w,h,k,dx,dy,relief)},[demo,w,h,k,dx,dy,relief])
+ useLayoutEffect(()=>{
+   if(demo&&canvas.current)drawStreets(canvas.current,w,h,k,dx,dy,relief,panning)
+ },[demo,w,h,k,dx,dy,relief,panning])
  function screen(p:Coordinate):Pair{
    if(demo){const [x,y]=xy(p);return [dx+k*x,dy+k*y]}
    const a=viewport.current?.project(p)
@@ -441,9 +445,10 @@ export default function MapView(){
   }
   // Name and id are required by the local Point schema. Use role names instead
   // of a user's private branch names. Walking only needs location and POI hints.
-  const anchors=trip.map(({lng,lat,poiId,indoor},i)=>({
+  const anchors=trip.map(({lng,lat,poiId,indoor,anchor},i)=>({
     id:['start','site','end'][i],name:['起点','门店','终点'][i],lng,lat,
-    poiId:poiId||undefined,indoor:indoor?{cpid:indoor.cpid}:undefined
+    // A POI hint could snap a deliberately selected exit back to its entrance.
+    poiId:i===1&&anchor==='exit'?undefined:poiId||undefined,indoor:indoor?{cpid:indoor.cpid}:undefined
   }))
   onlineApi<RouteEvidence>('route',{points:anchors,compareDirect:true},controller.signal).then(async v=>{
    if(!current())return
@@ -486,6 +491,8 @@ export default function MapView(){
  function release(){
    const gesture=drag.current
    drag.current=undefined
+   // Repaint fractional street coordinates exactly on release or cancellation.
+   if(gesture?.moved)setPanning(false)
    if(gesture?.target.hasPointerCapture(gesture.pointer))gesture.target.releasePointerCapture(gesture.pointer)
    setRect(undefined);setCursor(undefined)
  }
@@ -548,8 +555,11 @@ export default function MapView(){
    }
    if(d.pointer!==e.pointerId)return
    const [x,y]=local(e),[a,b]=d.origin
-   if(!d.moved&&Math.hypot(a-x,b-y)<4)return
-   d.moved=true
+   if(!d.moved){
+     if(Math.hypot(a-x,b-y)<4)return
+     d.moved=true
+     if(demo&&mode==='pan'&&!d.id)setPanning(true)
+   }
    if(mode==='box')setRect(frame(d.origin,[x,y]))
    else if(mode==='add')setCursor([x,y])
    else if(d.id&&n.candidates.some(p=>p.id===d.id)&&!busy&&!pending){
@@ -592,7 +602,7 @@ export default function MapView(){
      const moved=demo?{...original,...p}:{id:original.id,...p,rent:original.rent,name:'自选点 '+original.id}
      const seq=++revision.current
      setDragged({id:original.id,at,waiting:moved})
-     const ok=await run({...n,candidates:n.candidates.map(v=>v.id===original.id?moved:v)})
+     const ok=await run({source:'move',network:{...n,candidates:n.candidates.map(v=>v.id===original.id?moved:v)}})
      if(seq!==revision.current)return
      const current=useApp.getState()
      if(!d.target.isConnected||current.task==='restore'||(!ok&&current.data?.network!==n)){
@@ -664,7 +674,7 @@ export default function MapView(){
  const previewPoint=adding?addition:modal==='add'?temp:undefined
  const preview=previewPoint?screen(previewPoint):mode==='add'?cursor:undefined
  return <><div className={'mapview '+mode+(ready?' ready':'')+(pending?' recomputing':'')} ref={box}
-   data-topic={topic} data-basemap={demo?'demo':satellite?'satellite':flat||indoor?'flat':'3d'}
+   data-topic={topic} data-short={short||undefined} data-basemap={demo?'demo':satellite?'satellite':flat||indoor?'flat':'3d'}
    data-loca={demo?'offline':native.loca?'ready':locaState==='pending'?'pending':'fallback'} data-search={exploring||undefined}
    data-review={trip?'active':undefined} data-indoor={indoor?floorStatus:undefined}
    style={{'--scene-height':h+'px'} as CSSProperties}
@@ -688,8 +698,10 @@ export default function MapView(){
     style={{animationDelay:edge.leaving?'0ms':Math.min(i*13,140)+'ms'}}
     points={edge.points} pathLength="1" fill="none" stroke="#00986d" opacity=".45" strokeWidth="2.5" vectorEffect="non-scaling-stroke"/>)}
   </g>}
-  {ready&&!hideAnalysis&&<SceneDrawing scene={scene} project={screen} reduced={reduced} compact={w<460||h<520}
-    draw={demo||!native.loca} circle={demo||!native.circle}/>}
+  {ready&&!hideAnalysis&&<g className="scene-drawing" key={topic+'/'+scope+'/'+deltaAgainst}>
+    <SceneDrawing scene={scene} project={screen} reduced={reduced} compact={w<460||h<520}
+      draw={demo||!native.loca} circle={demo||!native.circle}/>
+  </g>}
   {!demo&&!native.loca&&topic==='overview'&&layers.reach&&!hideAnalysis&&scene.dots.map(({point,value})=>{
     const [cx,cy]=screen(point)
     return <circle key={point.id} cx={cx} cy={cy} r={10+value*4} fill="#008569" opacity=".32"/>
@@ -763,7 +775,7 @@ export default function MapView(){
  {ready&&!hideAnalysis&&!menu&&mode==='pan'&&<TopicBar topic={topic} onSelect={selectTopic}/>}
  {exploring&&<Explorer data={bundle} session={session} width={w} height={h} screen={screen} toGeo={toGeo} fly={fly}
     close={()=>setExploring(false)}/>}
- {hint.item&&<button className={'map-hint'+(hint.closing?' map-out':'')} disabled={hint.closing} onClick={()=>ui({mode:'pan'})}>
+ {hint.item&&<button data-surface="hint" className={'map-hint'+(hint.closing?' map-out':'')} disabled={hint.closing} onClick={()=>ui({mode:'pan'})}>
    {hint.item==='add'?'点击地图添加候选位置':rect?'已框选 '+boxed.length+' 个候选点':'拖动框选候选点'} <X size={14}/></button>}
  {layerMenu.item&&<div ref={menuPanel} className={'layer-menu raised'+(layerMenu.closing?' map-out':'')} aria-hidden={layerMenu.closing}>
   {(Object.keys(groupTitles) as Group[]).filter(g=>demo||g!=='flow').map(g=><button key={g}
@@ -783,7 +795,7 @@ export default function MapView(){
   <div className="raised"><button aria-label="放大地图" disabled={!ready} onClick={()=>zoom(1.25)}><Plus size={20}/></button><button aria-label="缩小地图" disabled={!ready} onClick={()=>zoom(.8)}><Minus size={20}/></button></div>
  </div>
  {!hideAnalysis&&(topic==='overview'?<div className="legend raised"><span><i className="dot pick"/>推荐点</span><span><i className="dot normal"/>候选点</span><span><i className="dot old"/>已有店</span>{layers.reach&&<span><i className="swatch"/>{demo?'4 分钟步行圈':'目的地新增覆盖'}</span>}</div>:
-   <SceneLegend scene={scene} data={bundle} scope={scope} setScope={setScope} against={deltaAgainst} fallback={!demo&&!native.loca&&locaState!=='pending'}/>)}
+   <SceneLegend key={topic} short={short} scene={scene} data={bundle} scope={scope} setScope={setScope} against={deltaAgainst} fallback={!demo&&!native.loca&&locaState!=='pending'}/>)}
  {trip&&!!path.length&&<div className="route-key raised">
    {highlight?<><i className="focus-line"/><span title={highlight.label}>{highlight.label}</span>
      <button onClick={()=>setHighlight(undefined)} aria-label="显示整条路线">看全程</button></>:

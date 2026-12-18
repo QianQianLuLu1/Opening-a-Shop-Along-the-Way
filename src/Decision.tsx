@@ -1,16 +1,17 @@
 import {ArrowRight, Coffee, CupSoda, Store, Check, Target, SlidersHorizontal, Navigation, ChartNoAxesCombined, MapPin, ChevronRight} from 'lucide-react'
 import {ui,useApp} from './store'
-import {currentPlan, distance, duration, label, money, profiles} from './types'
+import {Segments} from './Feedback'
+import {currentPlan, distance, duration, existingSummary, label, money, profiles} from './types'
 import type {Data,Industry,Point,Strategy} from './types'
 import './decision.css'
 
 const kinds={coffee:Coffee,tea:CupSoda,convenience:Store}
 export function IndustrySwitch(){
  const {data,busy,pending,checking,switchIndustry}=useApp()
- return <div role="group" aria-label="开店业态" className="industry-select">{(Object.keys(profiles) as Industry[]).map(k=>{
+ return <Segments selection={data!.network.industry} aria-label="开店业态" className="industry-select">{(Object.keys(profiles) as Industry[]).map(k=>{
    const Icon=kinds[k]
    return <button type="button" key={k} aria-pressed={data!.network.industry===k} disabled={busy||pending||checking} onClick={()=>switchIndustry(k)}><Icon size={15}/>{profiles[k].name}</button>
- })}</div>
+ })}</Segments>
 }
 export function StrategySwitch(){
  const {data,show,busy:working,pending,change,tour}=useApp()
@@ -21,7 +22,7 @@ export function StrategySwitch(){
  const gain=r.balanced.gain-r.best.gain
  return <div className="strategies">
   <div className="strategy-head"><b>推荐策略</b><button type="button" disabled={!!tour} onClick={()=>show('options')}><SlidersHorizontal size={13}/>调整权重</button></div>
-  <div role="group" aria-label="推荐策略" className="strategy-pair">
+  <div role="group" aria-label="推荐策略" data-surface="segment" className="strategy-pair">
    {(['coverage','balanced'] as Strategy[]).map(k=>{
     const choice=k==='coverage'?r.best:r.balanced
     return <button type="button" key={k} disabled={busy||pending} aria-pressed={k===s.strategy} onClick={()=>k!==s.strategy&&change({strategy:k})}>
@@ -40,7 +41,7 @@ export function StrategySwitch(){
 export function EarlyResult({data}:{data:Data}){
  const b=data.result.best
  return <section className="early-result" role="status"><Target size={23}/><h3>{data.network.area} · 覆盖测算已完成</h3>
- <strong>{label(b)}</strong><p>可确认新增 {b.gain} 条，合计月租 {money(b.rent)}元。</p>
+ <strong>{label(b)}</strong><p>{data.settings.count===0?existingSummary(data.result):<>可确认新增 {b.gain} 条，合计月租 {money(b.rent)}元。</>}</p>
  <p>正在核验周边配套和地图授权。完成后可对照综合方案。</p></section>
 }
 export function QuickEvidence({data}:{data:Data}){
@@ -97,6 +98,7 @@ export function ComparisonTable({data}:{data:Data}){
  return <div className="compare-grid"><table><thead><tr><th>策略</th><th>组合</th><th>新增</th><th>月租</th><th>综合值</th></tr></thead>
  <tbody>{[r.best,r.balanced].map((p,i)=><tr key={i}><td>{i?'综合权衡':'覆盖优先'}</td><td>{label(p)}</td><td>{p.gain} 条</td><td>{money(p.rent)}</td>
  <td>{(i?r.context.balancedValue:r.context.coverageValue).toFixed(2)}</td></tr>)}</tbody></table>
- <p>每条新增路线只计一次，取可服务门店的最高综合系数乘以路线权重后求和。有效权重比为 {r.context.weights.join(' / ')}（覆盖、配套、竞争）。</p>
+ {data.settings.count===0?<p>开店上限为 0 家，两种策略都仅评估已有覆盖。{existingSummary(r)}</p>:
+ <p>每条新增路线只计一次，取可服务门店的最高综合系数乘以路线权重后求和。有效权重比为 {r.context.weights.join(' / ')}（覆盖、配套、竞争）。</p>}
  {r.context.notes.map(note=><p key={note}>{note}</p>)}</div>
 }

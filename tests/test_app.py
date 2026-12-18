@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from scripts import online_check
-from server import amap, amap_config, main, providers
+from server import amap, amap_config, llm_transport, main, providers
 from server.sample import demo_network
 
 
@@ -19,6 +19,8 @@ def isolate(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(main, "ledger", deque())
     monkeypatch.setattr(main, "sessions", amap_config.Sessions())
+    monkeypatch.setattr(main, "model_sessions", amap_config.Sessions())
+    monkeypatch.setattr(llm_transport, "post_chat", lambda *_: pytest.fail("unexpected model request"))
     monkeypatch.setenv("MAX_REMOTE_CALLS_PER_MINUTE", "24")
     monkeypatch.setattr(providers, "_client", lambda: pytest.fail("no external request is permitted"))
 
@@ -56,6 +58,28 @@ def case(client):
     return {"network":body["network"], "settings":body["settings"]}
 
 
+@pytest.mark.parametrize("strategy", ["coverage", "balanced"])
+def test_existing_only_plan(client, case, strategy):
+    case["settings"]["strategy"] = strategy
+    chat = client.post("/api/chat", json={**case, "text": "最多开 0 家"}).json()
+    assert chat["settings"]["count"] == 0
+    case["settings"] = chat["settings"]
+    result = client.post("/api/simulate", json=case).json()
+    assert result == chat["result"]
+    assert result["existing"] == 7 and result["inspections"] == []
+    assert len(result["singles"]) == len(case["network"]["candidates"])
+    for key in ("best", "balanced", "baseline"):
+        assert result[key]["ids"] == []
+        assert result[key]["gain"] == result[key]["rent"] == 0
+    report = client.post("/api/report", json=case).json()["markdown"]
+    for text in (chat["text"], report):
+        assert "已有门店覆盖 7" in text and "新增月租 0 元" in text
+        assert "请核查预算" not in text
+    assert not any("没有可确认新增覆盖" in line for line in result["warnings"])
+    case["settings"].update(count=2, budget=0)
+    assert any("没有可确认新增覆盖" in line for line in client.post("/api/simulate", json=case).json()["warnings"])
+
+
 def _live(monkeypatch):
     monkeypatch.setattr(main, "WEB", "private-web-value")
     monkeypatch.setattr(main, "SECRET", "private-js-value")
@@ -78,7 +102,7 @@ LOOKUP = {"city": "杭州", "keywords": "钱江新城"}
 
 
 def _configure(client, **changes):
-    response = client.post(CONFIG, json={**KEYS, **changes})
+    response = client.post(CONFIG, json={**KEYS, "storage": "browser", **changes})
     assert response.status_code == 200 and "private-" not in response.text
     return {"X-AMap-Revision": response.json()["amap"]["revision"]}
 
@@ -91,7 +115,7 @@ def test_session_settings_are_private_and_reversible(monkeypatch):
     defaults = browser.get("/api/status").json()
     assert defaults["amap"]["source"] == "env"
     assert defaults["amap"]["options"]["qps"] == 7
-    saved = browser.post(CONFIG, json={**KEYS, "options": {"radius": 2300}})
+    saved = browser.post(CONFIG, json={**KEYS, "storage": "browser", "options": {"radius": 2300}})
     cookie = saved.headers["set-cookie"].lower()
     assert all(part in cookie for part in ["httponly", "secure", "samesite=strict"])
     assert "max-age" not in cookie and "private-" not in saved.text + cookie
@@ -308,6 +332,103 @@ def test_llm_failure_still_recalculates(monkeypatch, client, case):
     assert reply["result"]["best"]["ids"] == ["A", "H"]
 
 
+LLM_CONFIG = "/api/llm/config"
+MODEL = {"apiKey": "private-model-key", "baseUrl": "https://model.example/v1", "model": "vendor/model-A"}
+
+
+def test_model_session_independent_of_map_and_other_browsers(monkeypatch):
+    browser = AppClient("https://testserver")
+    monkeypatch.setattr(main, "LLM", "private-environment-key")
+    monkeypatch.setenv("LLM_MODEL", "default-model")
+    initial = browser.get("/api/status").json()
+    assert initial["llmConfig"]["source"] == "env"
+    saved = browser.post(LLM_CONFIG, json={**MODEL, "storage": "browser"})
+    assert saved.status_code == 200 and "private-" not in saved.text
+    cookie = saved.headers["set-cookie"].lower()
+    assert all(flag in cookie for flag in ("httponly", "samesite=strict", "secure"))
+    assert "max-age" not in cookie and "private-" not in cookie
+    status = browser.get("/api/status")
+    assert "private-" not in status.text and status.headers["cache-control"] == "no-store"
+    config = status.json()["llmConfig"]
+    assert config["source"] == "session" and config["baseUrl"] == MODEL["baseUrl"]
+    assert status.json()["llm"] and status.json()["model"] == MODEL["model"]
+    assert AppClient().get("/api/status").json() == initial
+    assert browser.post(CONFIG, json={**KEYS, "storage": "browser"}).json()["llmConfig"] == config
+    assert browser.delete(CONFIG).json()["llmConfig"] == config
+    amap = browser.post(CONFIG, json={**KEYS, "storage": "browser"}).json()["amap"]
+    cleared = browser.delete(LLM_CONFIG, headers={"X-LLM-Revision": config["revision"]})
+    assert cleared.json()["llmConfig"] == initial["llmConfig"]
+    status = browser.get("/api/status").json()
+    assert status["model"] == "default-model" and status["amap"] == amap
+    assert not main.ledger
+
+
+def test_probe_does_not_replace_active_model_and_chat_uses_session(monkeypatch, client, case):
+    calls = []
+
+    async def provider(url, key, payload):
+        calls.append((url, key, payload["model"]))
+        assert "candidates" not in str(payload)
+        content = json.dumps({"count": 1})
+        return httpx.Response(200, request=httpx.Request("POST", url),
+                              json={"choices": [{"message": {"content": content}}]})
+
+    monkeypatch.setattr(llm_transport, "post_chat", provider)
+    active = client.post(LLM_CONFIG, json={**MODEL, "storage": "browser"}).json()["llmConfig"]
+    headers = {"X-LLM-Revision": active["revision"]}
+    other = {"apiKey": "private-probe", "baseUrl": "https://other.example/v2/", "model": "next"}
+    assert client.post("/api/llm/test", json=other, headers=headers).json() == {"ok": True}
+    assert client.get("/api/status").json()["llmConfig"] == active
+    assert client.post("/api/llm/test", json={}, headers=headers).json() == {"ok": True}
+    reply = client.post("/api/chat", json={**case, "text": "采用小规模扩张计划"}, headers=headers)
+    assert reply.json()["settings"]["count"] == 1 and "private-" not in reply.text
+    client.post("/api/chat", json={**case, "text": "C 店排队 15 秒"}, headers=headers)
+    assert calls == [("https://other.example/v2", "private-probe", "next"),
+                     (MODEL["baseUrl"], MODEL["apiKey"], MODEL["model"]),
+                     (MODEL["baseUrl"], MODEL["apiKey"], MODEL["model"])]
+    assert len(main.ledger) == 3
+
+
+def test_model_revision_expiry_and_redaction(monkeypatch, client, case):
+    monkeypatch.setattr(main, "LLM", "private-fallback")
+    first = client.post(LLM_CONFIG, json={**MODEL, "storage": "browser"}).json()["llmConfig"]
+    old = {"X-LLM-Revision": first["revision"]}
+    current = client.post(LLM_CONFIG, json={**MODEL, "model": "new-model", "storage": "browser"}, headers=old).json()["llmConfig"]
+    headers = {"X-LLM-Revision": current["revision"]}
+    for body in ({"baseUrl": "https://other.example"}, {**MODEL, "apiKey": "private-\nvalue"},
+                 {**MODEL, "baseUrl": "http://127.0.0.1/v1"}, {**MODEL, "private-name": True},
+                 {**MODEL, "model": MODEL["apiKey"]}, {**MODEL, "baseUrl": "https://x.example/v1?key=private-value"}):
+        for url in (LLM_CONFIG, "/api/llm/test"):
+            error = client.post(url, json=body, headers=headers)
+            assert error.status_code == 422 and "private-" not in error.text
+    assert client.delete(LLM_CONFIG, headers=old).status_code == 409
+    assert client.post(LLM_CONFIG, json={**MODEL, "storage": "browser"}, headers=old).status_code == 409
+    assert client.post("/api/llm/test", json={}, headers=old).status_code == 409
+    assert client.get("/api/status").json()["llmConfig"] == current
+    for rev in (old, headers):
+        if rev == headers:
+            monkeypatch.setattr(amap_config, "IDLE_SECONDS", 0)
+        answer = client.post("/api/chat", json={**case, "text":"最多开一家"}, headers=rev).json()
+        assert answer["settings"]["count"] == 1 and answer["modelChanged"] and "本地规则" in answer["text"]
+    assert not main.ledger
+
+
+@pytest.mark.parametrize("failure, message", [(401, "API Key"), (429, "限流"), (500, "服务"),
+                                              ("timeout", "超时"), ("malformed", "解析")])
+def test_probe_error_preserves_model_and_hides_upstream_details(monkeypatch, client, failure, message):
+    async def provider(url, key, payload):
+        if failure == "timeout":
+            raise httpx.ReadTimeout("private-timeout")
+        return httpx.Response(failure if isinstance(failure, int) else 200, text="private-trace",
+                              request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(llm_transport, "post_chat", provider)
+    active = client.post(LLM_CONFIG, json={**MODEL, "storage": "browser"}).json()["llmConfig"]
+    response = client.post("/api/llm/test", json={}, headers={"X-LLM-Revision": active["revision"]})
+    assert response.is_error and "private-" not in response.text and message in response.json()["detail"]
+    assert client.get("/api/status").json()["llmConfig"] == active
+
+
 def test_simulate_matches_report_and_stays_stateless(client, case):
     case["settings"].update(budget=30000, exclude=["A"], rents={"B":29000}, orders=100)
     result = client.post("/api/simulate", json=case).json()
@@ -377,7 +498,8 @@ def test_cross_city_check_stops_on_account_failure(monkeypatch, capsys, failure)
 def test_cross_city_check_status_only(monkeypatch, capsys, mcp):
     _live(monkeypatch)
     visited = []
-    async def discover(city, area, *_):
+    async def discover(city, area, stores, candidates, progress, options, center, industry, preview, supplement=False):
+        assert not stores and not candidates and not supplement
         visited.append((city, area))
         test_net = demo_network()
         test_net.candidates[1].name = "private-candidate"
@@ -386,7 +508,7 @@ def test_cross_city_check_status_only(monkeypatch, capsys, mcp):
             "sampled":{p.id:["competition","商务园区","公交站"] for p in test_net.candidates},
             "tools":["Web · v5/place/around", "Web · v3/distance", "MCP · maps_search_detail"],
         })
-        await _[-1](sample)
+        await preview(sample)
         return sample
     async def route(points, compare_direct=False):
         assert len(points) == 3 and compare_direct

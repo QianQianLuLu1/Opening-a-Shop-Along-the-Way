@@ -160,5 +160,12 @@
   .route-workbench footer button {min-height:32px}
 }
 @media(prefers-reduced-motion:no-preference) {
-  .route-workbench:not(.collapsed) .review-scroll {animation:soft-in .18s ease-out}
+  .route-workbench:not(.collapsed) .review-scroll {animation:soft-in var(--normal) var(--ease-out)}
+  .route-workbench.collapsed header,.route-workbench .route-summary,.route-workbench .review-trial{
+    animation:small-rise var(--normal) var(--ease-out)
+  }
+  .route-workbench:not(.collapsed) {animation:route-in var(--travel) var(--ease-out)}
+  @media(max-width:1000px){
+    .route-workbench:not(.collapsed){animation:panel-enter var(--travel) var(--ease-out)}
+  }
 }

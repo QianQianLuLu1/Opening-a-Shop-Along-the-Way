@@ -1,6 +1,7 @@
 """Same-origin web app and stateless decision API. No route or POI database."""
 import asyncio
 import json
+import logging
 import os
 import re
 import secrets
@@ -21,7 +22,8 @@ from starlette.concurrency import run_in_threadpool
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
 
-from . import amap_config, providers
+from . import amap_config, key_store, llm_config, providers
+from .llm_config import CurrentModel, ModelConfig, ModelInput
 from .amap import AuthError, ConfigError, NetworkError, ProviderError, Throttled
 from .amap_config import AMapConfig, COOKIE, KEY_LABELS
 from .models import Network, OnlineOptions, Point, POI_ID_PATTERN, Settings, Industry
@@ -33,11 +35,80 @@ from .advisor import scenario_intent, scenario_answer, respond, report
 app = FastAPI(title="顺路开店", version="4.0")
 providers_lock = asyncio.Semaphore(2)
 ledger = deque()
-sessions = amap_config.Sessions()
+sessions = amap_config.Sessions[AMapConfig]()
+model_sessions = amap_config.Sessions[ModelConfig]()
 WEB = os.getenv("AMAP_WEB_KEY", "")
 JS = os.getenv("AMAP_JS_KEY", "")
 SECRET = os.getenv("AMAP_JS_SECURITY_CODE", "")
 LLM = os.getenv("LLM_API_KEY", "")
+log = logging.getLogger(__name__)
+AMAP_KEY_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+_local_amap: AMapConfig | None = None
+_local_llm: ModelConfig | None = None
+_local_loaded = False
+
+
+def reset_local():
+    global _local_amap, _local_llm, _local_loaded
+    _local_amap = None
+    _local_llm = None
+    _local_loaded = False
+
+
+def _valid_revision(value) -> str | None:
+    if isinstance(value, str) and value.strip() and len(value.strip()) <= 128:
+        return value.strip()
+    return None
+
+
+def _parse_amap_section(section) -> AMapConfig | None:
+    if not isinstance(section, dict):
+        return None
+    try:
+        credentials = [section["webKey"], section["jsKey"], section["securityCode"]]
+        if not all(isinstance(value, str) and AMAP_KEY_PATTERN.fullmatch(value) for value in credentials):
+            return None
+        web, js, secret = credentials
+        if js in (web, secret):
+            return None
+        options = OnlineOptions.model_validate(section.get("options", {}))
+        revision = _valid_revision(section.get("revision")) or secrets.token_urlsafe(12)
+        return AMapConfig(web, js, secret, options, revision, "local")
+    except (KeyError, TypeError, ValueError, ValidationError):
+        return None
+
+
+def _parse_llm_section(section) -> ModelConfig | None:
+    if not isinstance(section, dict):
+        return None
+    try:
+        data = {name: section[name] for name in ("apiKey", "baseUrl", "model")}
+        revision = _valid_revision(section.get("revision"))
+        return ModelInput.model_validate(data).config("local", revision)
+    except (KeyError, TypeError, ValueError, ValidationError):
+        return None
+
+
+def _parse_local_sections(sections: dict) -> tuple[AMapConfig | None, ModelConfig | None]:
+    amap = _parse_amap_section(sections.get("amap"))
+    llm = _parse_llm_section(sections.get("llm"))
+    if sections.get("amap") is not None and amap is None:
+        log.warning("本机密钥文件中的高德配置无效，已忽略。")
+    if sections.get("llm") is not None and llm is None:
+        log.warning("本机密钥文件中的模型配置无效，已忽略。")
+    return amap, llm
+
+
+def _load_local():
+    global _local_amap, _local_llm, _local_loaded
+    if _local_loaded:
+        return
+    try:
+        sections = key_store.load_sections()
+    except Exception:
+        sections = {}
+    _local_amap, _local_llm = _parse_local_sections(sections)
+    _local_loaded = True
 
 
 @app.middleware("http")
@@ -63,6 +134,8 @@ async def boundaries(request: Request, call_next):
 @app.exception_handler(RequestValidationError)
 async def invalid(request, exc):
     err = exc.errors()[0]
+    if request.url.path.startswith("/api/llm/"):
+        return JSONResponse({"code":"data", "detail":"请检查模型名称、Base URL 和 API Key，三项均需完整填写。"}, 422)
     if request.url.path == "/api/amap/config":
         # Never echo a submitted value or an arbitrary field name.
         field = err["loc"][-1]
@@ -71,12 +144,33 @@ async def invalid(request, exc):
         if field in OnlineOptions.model_fields:
             return JSONResponse(ProviderError("在线参数超出范围，请检查后重试。", field=field).payload(), 422)
         return JSONResponse(ProviderError("在线配置格式无效，请检查后重试。").payload(), 422)
+    if request.url.path.startswith("/api/storage/"):
+        parts = [str(part) for part in err["loc"][1:]]
+        field = parts[-1] if parts else ""
+        if parts and parts[0] == "llm":
+            name = field if field in ("apiKey", "baseUrl", "model") else "llm"
+            return JSONResponse({"code": "config", "field": name,
+                                 "detail": "请检查模型名称、Base URL 和 API Key，三项均需完整填写。"}, 422)
+        if field in KEY_LABELS:
+            return JSONResponse(ConfigError(f"{KEY_LABELS[field]} 格式无效，请检查后重试。", field=field).payload(), 422)
+        if field in OnlineOptions.model_fields or "options" in parts:
+            name = field if field in OnlineOptions.model_fields else "options"
+            return JSONResponse(ProviderError("在线参数超出范围，请检查后重试。", field=name).payload(), 422)
+        if field == "mode":
+            return JSONResponse({"code": "config", "field": "mode",
+                                 "detail": "保存方式仅支持本机保存或浏览器缓存。"}, 422)
+        return JSONResponse({"code": "config", "detail": "参数无效，请检查后重试。"}, 422)
     return JSONResponse({"code": "data", "detail": "参数无效 · " + ".".join(map(str,err["loc"][1:])) + " " + err["msg"][:150]},422)
 
 
 @app.exception_handler(ProviderError)
 async def upstream_error(request, exc: ProviderError):
     return JSONResponse(exc.payload(), exc.status)
+
+
+@app.exception_handler(key_store.StorageError)
+async def storage_error(request, exc: key_store.StorageError):
+    return JSONResponse({"code": "storage", "detail": str(exc)[:200]}, 503)
 
 
 @app.exception_handler(ValueError)
@@ -100,13 +194,55 @@ def defaults() -> AMapConfig:
     return AMapConfig(web, js if js not in (web, secret) else "", secret)
 
 
-def public_status(config: AMapConfig) -> dict:
-    return {**config.status(), "llm": bool(LLM), "model": os.getenv("LLM_MODEL", "qwen-plus") if LLM else "本地规则"}
+def fallback_amap() -> AMapConfig:
+    _load_local()
+    return _local_amap or defaults()
+
+
+def current_model(request: Request, response: Response) -> ModelConfig:
+    token = request.cookies.get(llm_config.COOKIE, "")
+    config = model_sessions.get(token) if token else None
+    if token and not config:
+        response.delete_cookie(llm_config.COOKIE, httponly=True, secure=request.url.scheme == "https", samesite="strict")
+    if config:
+        return config
+    _load_local()
+    return _local_llm or ModelConfig.defaults(LLM)
+
+
+class ModelChanged(ProviderError):
+    code = "model_changed"
+    status = 409
+
+
+class MigrationError(ProviderError):
+    code = "config"
+    status = 422
+
+
+def resolve_model(request: Request, response: Response) -> ModelConfig:
+    """A stale tab must never send a prompt to a different model or spend its quota."""
+    model = current_model(request, response)
+    revision = request.headers.get("X-LLM-Revision")
+    if ((llm_config.COOKIE in request.cookies and not model.session)
+            or (revision is not None and revision != model.revision)
+            or (not revision and (model.session or (model.key and "origin" in request.headers)))):
+        raise ModelChanged("模型配置已过期或已在其他页面更改，请在设置中确认当前模型。")
+    return model
+
+
+def public_status(config: AMapConfig, request: Request, response: Response,
+                  model: ModelConfig | None = None) -> dict:
+    _load_local()
+    result = {**config.status(), **(model or current_model(request, response)).status()}
+    result["amap"]["persisted"] = _local_amap is not None
+    result["llmConfig"]["persisted"] = _local_llm is not None
+    return result
 
 
 def resolve(request: Request, *, online: bool = False) -> AMapConfig:
     token = request.cookies.get(COOKIE, "")
-    config = sessions.get(token) if token else defaults()
+    config = sessions.get(token) if token else fallback_amap()
     revision = request.headers.get("X-AMap-Revision")
     # Scripts can still use .env without a browser session.
     if (not config or (revision is not None and revision != config.revision)
@@ -120,13 +256,72 @@ def resolve(request: Request, *, online: bool = False) -> AMapConfig:
     return config
 
 
-@app.get("/api/status")
-async def status(request: Request, response: Response):
+def _session_amap(request: Request, response: Response) -> AMapConfig | None:
     token = request.cookies.get(COOKIE, "")
     config = sessions.get(token) if token else None
     if token and not config:
         response.delete_cookie(COOKIE, httponly=True, secure=request.url.scheme == "https", samesite="strict")
-    return public_status(config or defaults())
+    return config
+
+
+@app.get("/api/status")
+async def status(request: Request, response: Response):
+    return public_status(_session_amap(request, response) or fallback_amap(), request, response)
+
+
+def _llm_section(config: ModelConfig) -> dict:
+    return {"apiKey": config.key, "baseUrl": config.base_url, "model": config.model, "revision": config.revision}
+
+
+def _amap_section(config: AMapConfig) -> dict:
+    return {"webKey": config.web, "jsKey": config.js, "securityCode": config.secret,
+            "options": config.options.model_dump(), "revision": config.revision}
+
+
+class ModelConfigInput(ModelInput):
+    storage: Literal["local", "browser"] = "local"
+
+
+@app.post("/api/llm/config")
+async def configure_model(req: ModelConfigInput, request: Request, response: Response):
+    resolve_model(request, response)
+    config = req.config()
+    if req.storage == "local":
+        key_store.save_llm(_llm_section(config))
+    else:
+        key_store.clear_llm()
+    reset_local()
+    token = model_sessions.replace(request.cookies.get(llm_config.COOKIE, ""), config)
+    response.set_cookie(llm_config.COOKIE, token, httponly=True, secure=request.url.scheme == "https", samesite="strict")
+    result = config.status()
+    result["llmConfig"]["persisted"] = req.storage == "local"
+    return result
+
+
+@app.delete("/api/llm/config")
+async def clear_model(request: Request, response: Response):
+    resolve_model(request, response)
+    key_store.clear_llm()
+    reset_local()
+    model_sessions.clear(request.cookies.get(llm_config.COOKIE, ""))
+    response.delete_cookie(llm_config.COOKIE, httponly=True, secure=request.url.scheme == "https", samesite="strict")
+    result = ModelConfig.defaults(LLM).status()
+    result["llmConfig"]["persisted"] = False
+    return result
+
+
+@app.post("/api/llm/test")
+async def test_model(req: ModelInput | CurrentModel, request: Request, response: Response):
+    config = resolve_model(request, response)
+    if isinstance(req, ModelInput):
+        config = req.config()
+    if not config.key:
+        raise ConfigError("请先填写模型服务地址、模型名称和 API Key。")
+    charge()
+    result = await providers.parse_intent("最多开一家店", Settings(), config)
+    if result.get("count") != 1:
+        raise ProviderError("模型未正确返回测试参数，请确认模型支持 JSON 结构化输出。")
+    return {"ok": True}
 
 
 class OnlineConfig(BaseModel):
@@ -135,6 +330,7 @@ class OnlineConfig(BaseModel):
     jsKey: str = Field("", pattern=r"^[A-Za-z0-9_-]{0,128}$")
     securityCode: str = Field("", pattern=r"^[A-Za-z0-9_-]{0,128}$", repr=False)
     options: OnlineOptions = Field(default_factory=OnlineOptions)
+    storage: Literal["local", "browser"] = "local"
 
 
 @app.post("/api/amap/config")
@@ -147,7 +343,7 @@ async def configure(req: OnlineConfig, request: Request, response: Response):
                 raise ConfigError(f"更换高德凭据时请完整填写三项，缺少{KEY_LABELS[name]}。", field=name)
         if req.jsKey in (req.webKey, req.securityCode):
             raise ConfigError("JS API Key 与 Web 服务 Key、JS 安全密钥应分别填写。", field="jsKey")
-        previous = sessions.get(token) or defaults()
+        previous = sessions.get(token) or fallback_amap()
     else:
         previous = resolve(request)
         if previous.missing:
@@ -155,19 +351,95 @@ async def configure(req: OnlineConfig, request: Request, response: Response):
             raise ConfigError(f"请先配置高德{fields}。", field=previous.missing[0])
         credentials = (previous.web, previous.js, previous.secret)
     options = previous.options.model_copy(update=req.options.model_dump(exclude_unset=True))
-    config = AMapConfig(*credentials, options, secrets.token_urlsafe(12))
+    config = AMapConfig(*credentials, options, secrets.token_urlsafe(12), "session")
+    if req.storage == "local":
+        key_store.save_amap(_amap_section(config))
+    else:
+        key_store.clear_amap()
+    reset_local()
     session = sessions.replace(token, config)
     response.set_cookie(COOKIE, session, httponly=True, secure=request.url.scheme == "https", samesite="strict")
-    return public_status(config)
+    return public_status(config, request, response)
 
 
 @app.delete("/api/amap/config")
 async def clear_config(request: Request, response: Response):
     if request.headers.get("X-AMap-Revision"):
         resolve(request)
+    key_store.clear_amap()
+    reset_local()
     sessions.clear(request.cookies.get(COOKIE, ""))
     response.delete_cookie(COOKIE, httponly=True, secure=request.url.scheme == "https", samesite="strict")
-    return public_status(defaults())
+    return public_status(defaults(), request, response)
+
+
+class EmptyPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class StoredAMap(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    webKey: str = Field(pattern=r"^[A-Za-z0-9_-]{1,128}$", repr=False)
+    jsKey: str = Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")
+    securityCode: str = Field(pattern=r"^[A-Za-z0-9_-]{1,128}$", repr=False)
+    options: OnlineOptions = Field(default_factory=OnlineOptions)
+
+
+class StorageModeInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["local", "browser"]
+    amap: StoredAMap | None = None
+    llm: ModelInput | None = None
+
+
+@app.post("/api/storage/export")
+async def export_storage(req: EmptyPayload):
+    _load_local()
+    return {
+        "amap": {"webKey": _local_amap.web, "jsKey": _local_amap.js,
+                 "securityCode": _local_amap.secret, "options": _local_amap.options.model_dump()}
+                if _local_amap else None,
+        "llm": {"apiKey": _local_llm.key, "baseUrl": _local_llm.base_url, "model": _local_llm.model}
+               if _local_llm else None,
+    }
+
+
+@app.post("/api/storage/mode")
+async def storage_mode(req: StorageModeInput, request: Request, response: Response):
+    if req.mode == "browser":
+        if "amap" in req.model_fields_set or "llm" in req.model_fields_set:
+            raise MigrationError("浏览器缓存模式不接受密钥数据。")
+        key_store.clear_all()
+        reset_local()
+        return public_status(_session_amap(request, response) or fallback_amap(), request, response)
+    if req.amap is None and req.llm is None:
+        raise MigrationError("没有可迁移的密钥。")
+    amap_config_obj = None
+    llm_config_obj = None
+    if req.amap is not None:
+        if req.amap.jsKey in (req.amap.webKey, req.amap.securityCode):
+            raise MigrationError("JS API Key 与 Web 服务 Key、JS 安全密钥应分别填写。", field="jsKey")
+        amap_config_obj = AMapConfig(req.amap.webKey, req.amap.jsKey, req.amap.securityCode,
+                                     req.amap.options, secrets.token_urlsafe(12), "local")
+    if req.llm is not None:
+        llm_config_obj = req.llm.config("local")
+    key_store.replace_all(_amap_section(amap_config_obj) if amap_config_obj else None,
+                          _llm_section(llm_config_obj) if llm_config_obj else None)
+    reset_local()
+    secure = request.url.scheme == "https"
+    if amap_config_obj is not None:
+        token = sessions.replace(request.cookies.get(COOKIE, ""), amap_config_obj)
+        response.set_cookie(COOKIE, token, httponly=True, secure=secure, samesite="strict")
+    else:
+        sessions.clear(request.cookies.get(COOKIE, ""))
+        response.delete_cookie(COOKIE, httponly=True, secure=secure, samesite="strict")
+    if llm_config_obj is not None:
+        token = model_sessions.replace(request.cookies.get(llm_config.COOKIE, ""), llm_config_obj)
+        response.set_cookie(llm_config.COOKIE, token, httponly=True, secure=secure, samesite="strict")
+    else:
+        model_sessions.clear(request.cookies.get(llm_config.COOKIE, ""))
+        response.delete_cookie(llm_config.COOKIE, httponly=True, secure=secure, samesite="strict")
+    return public_status(amap_config_obj or fallback_amap(), request, response, model=llm_config_obj)
 
 
 class Location(BaseModel):
@@ -285,6 +557,7 @@ class Analysis(BaseModel):
     centerPoiId:str|None=Field(default=None,pattern=POI_ID_PATTERN)
     stores:list[Point]=Field(default_factory=list,max_length=40)
     candidates:list[Point]=Field(default_factory=list,max_length=20)
+    supplementCandidates:bool = Field(default=False, strict=True)
     network:Network|None=None
     settings:Settings=Field(default_factory=Settings)
 
@@ -326,6 +599,12 @@ async def analyze(req:Analysis, request:Request):
         req.settings = industry_defaults(industry)
     if req.network and req.source!=req.network.source:
         raise HTTPException(400,"数据来源与选区不匹配")
+    if req.source == "live" and not req.network:
+        points = req.stores + req.candidates
+        if len({p.id for p in points}) != len(points):
+            raise HTTPException(422, "已有门店和候选点须使用不同的编号。")
+        if len({(p.name.strip(), round(p.lng, 6), round(p.lat, 6)) for p in points}) != len(points):
+            raise HTTPException(422, "自有点位中存在名称和坐标相同的重复记录，请检查后重试。")
     config = resolve(request, online=True) if req.source == "live" else None
 
     async def stream():
@@ -344,7 +623,8 @@ async def analyze(req:Analysis, request:Request):
                                 net=await providers.refresh(req.network,progress,True)
                             else:
                                 net = await providers.discover(req.city, req.area, req.stores, req.candidates,
-                                                               progress, config.options, req.centerPoiId, industry, preview)
+                                                               progress, config.options, req.centerPoiId, industry, preview,
+                                                               req.supplementCandidates)
                 else:
                     await progress("计算示意路网的过街与绕行时间")
                     net=refresh_demo(req.network) if req.network else demo_network(industry)
@@ -377,7 +657,7 @@ def simulate(req:Case):
 
 
 @app.post("/api/chat")
-async def chat(req:Chat):
+async def chat(req:Chat, request:Request, response:Response):
     from .advisor import decision_reason
     warning=""
     patch={}
@@ -387,11 +667,16 @@ async def chat(req:Chat):
                     result=await run_in_threadpool(solve,req.network,req.settings))
     scenario = "waitSeconds" in explicit or "rents" in explicit
     # Unambiguous local operations should not be reinterpreted by a model.
-    if LLM and not scenario and not re.search(r"(?i)(?:[a-f0-9]{32}|sk-[a-z0-9_-]{16,})", req.text):
-        from .providers import parse_intent
-        charge()
+    model_changed = False
+    if not scenario and not re.search(r"(?i)(?:[a-f0-9]{32}|sk-[a-z0-9_-]{16,})", req.text):
         try:
-            patch=await parse_intent(req.text,req.settings)
+            model = resolve_model(request, response)
+            if model.key:
+                charge()
+                patch=await providers.parse_intent(req.text,req.settings,model)
+        except ModelChanged as error:
+            model_changed = True
+            warning = str(error) + "本次使用本地规则。"
         except Exception:
             warning="模型不可用，已改用本地规则。"
     from .providers import TOPICS
@@ -411,7 +696,7 @@ async def chat(req:Chat):
         raise HTTPException(422,"请检查参数。最多开 4 家，绕行上限 0 至 60 分钟，预算不能为负。") from None
     if city and area and (city.removesuffix("市"),area)!=(req.network.city.removesuffix("市"),req.network.area):
         return dict(text=warning+f"当前仍在查看{req.network.city}{req.network.area}。请确认要分析的区域，检索后再按新商圈计算。",
-                    search={"city":city,"area":area},settings=req.settings.model_dump(),
+                    search={"city":city,"area":area},settings=req.settings.model_dump(),modelChanged=model_changed,
                     result=await run_in_threadpool(solve,req.network,req.settings))
     result=await run_in_threadpool(solve,req.network,settings)
     query=req.text+" "+TOPICS.get(topic,"")
@@ -423,7 +708,7 @@ async def chat(req:Chat):
             answer = scenario_answer(req.network, settings, result, before, focus, req.settings)
         else:
             answer += decision_reason(settings, result, previous, focus)
-    return dict(text=warning+answer,
+    return dict(text=warning+answer,modelChanged=model_changed,
                 settings=settings.model_dump(),result=result,focusSite=focus)
 
 

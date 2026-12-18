@@ -380,7 +380,7 @@ def solve(net: Network, settings: Settings) -> dict:
     unknown = int((scores.unknown | scores.missing.any(axis=0)).sum())
     if unknown:
         warnings.append(f"{unknown} 条样本存在未核实路段，按确定新增下界排序。")
-    if not ranked:
+    if s.count and not ranked:
         warnings.append("当前约束下没有可确认新增覆盖的可行组合，建议暂缓开店。")
     if s.price <= s.variable:
         warnings.append("单均贡献不为正，当前经营假设无法通过增加单量保本。")
