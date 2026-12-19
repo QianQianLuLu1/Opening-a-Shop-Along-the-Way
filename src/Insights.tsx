@@ -5,6 +5,7 @@ import type { Data, Point, Route } from './types'
 import {ComparisonTable} from './Decision'
 import { currentPlan, profiles, duration, existingSummary, label, gapSummary } from './types'
 import { api, useApp } from './store'
+import {ChecklistStorageSettings, useChecklistStorage} from './ChecklistStorageSettings'
 import {OfferButton} from './OfferPanel'
 import {FieldLinks} from './RouteWorkbench'
 import {inspectionText} from './agent'
@@ -410,7 +411,7 @@ function useReportAction(data:Data) {
 
 function Report({data,onSite}: Props) {
   const {network:n,settings:s,result:r}=data
-  const [done,setDone]=useState<number[]>([])
+  const {done,mode,availability,error,toggle,switchMode}=useChecklistStorage(checks.length)
   const blocked=useApp(s=>s.pending||s.busy)
   const openReview=useApp(s=>s.openReview)
   const tour=useApp(s=>s.tour)
@@ -489,9 +490,9 @@ function Report({data,onSite}: Props) {
         </div>
         <div className="in-progress"><i style={{transform:'scaleX('+done.length/checks.length+')'}}/></div>
         {checks.map((text,i)=><button key={i} className="in-todo" role="checkbox" aria-checked={done.includes(i)}
-          onClick={()=>setDone(items=>items.includes(i)?items.filter(v=>v!==i):[...items,i])}>
+          onClick={()=>toggle(i)}>
           <span aria-hidden="true"><Check size={13} strokeWidth={3}/></span>{text}</button>)}
-        <p className="in-note">勾选进度仅保留在当前页面。</p>
+        <ChecklistStorageSettings mode={mode} availability={availability} error={error} onSwitch={switchMode}/>
         {!tour&&<div className="field-entries" data-surface="actions">
           {n.candidates.length>0&&<button className="in-btn in-solid" disabled={blocked} onClick={()=>openReview(chosen[0]?.id??n.candidates[0].id)}>填写实勘记录<ArrowUpRight size={15}/></button>}
           {n.stores.length>0&&<button className="in-btn" disabled={blocked} onClick={()=>openReview(n.stores[0].id)}>已有门店实勘<ArrowUpRight size={15}/></button>}
