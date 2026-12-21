@@ -11,6 +11,7 @@ import secrets
 import time
 from typing import Generic, Literal, TypeVar
 
+from . import PUBLIC_MODE
 from .models import OnlineOptions
 
 
@@ -69,7 +70,7 @@ def bind(config: AMapConfig):
 
 def current() -> AMapConfig:
     # Provider functions can also be used independently of the web app.
-    return _active.get() or AMapConfig(os.getenv("AMAP_WEB_KEY", "").strip(), "", "")
+    return _active.get() or AMapConfig("" if PUBLIC_MODE else os.getenv("AMAP_WEB_KEY", "").strip(), "", "")
 
 
 T = TypeVar("T")

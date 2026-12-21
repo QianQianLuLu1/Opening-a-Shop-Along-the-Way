@@ -179,8 +179,10 @@ def make_form(template: Path, output: Path):
     if not template.is_file() or sha256(template.read_bytes()).hexdigest() != TEMPLATE_SHA:
         print("Expected official blank template unavailable or updated. Follow docs/参赛材料说明.md.")
         return
-    summary = ("顺路开店用高德地图核对直达和经店步行时间，扣除旧店覆盖，比较预算内的选址组合。"
-               "拓店人员可试算排队和租金变化，锁定需要实走的路线，带着现场记录重新选址。")
+    summary = ("顺路开店是一款面向连锁拓店负责人的多店选址智能体。它基于高德地图步行导航，先扣除旧店已覆盖的路线，"
+               "再枚举预算内的新店组合，计算经店后的额外用时，并支持对排队时长与租金报价做交叉试算。"
+               "对话即可调整条件，现场实勘记录可回填重算，输出可复查的选址路线清单。"
+               "大模型只负责理解意图，覆盖与组合均由服务端、浏览器双引擎确定性求解，结果逐条可解释、可核验。")
     assert len(summary) <= 200
     with ZipFile(template) as original:
         xml = etree.fromstring(original.read("word/document.xml"))

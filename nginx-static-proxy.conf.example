@@ -1,0 +1,35 @@
+# 已由宝塔提供 dist 静态网页时，复制到对应域名的 server { } 内。
+# 保留现有首页配置。替换这两条路径的旧代理规则，不与整站模板叠加。
+# proxy_pass 末尾不加斜杠，以保留 /api/ 和 /_AMapService/ 路径前缀。
+location ^~ /api/ {
+    proxy_pass http://localhost:8000;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_cache off;
+    proxy_buffering off;
+    proxy_intercept_errors off;
+    proxy_read_timeout 180s;
+    gzip off;
+    access_log off;
+    error_log /dev/null crit;
+}
+
+location ^~ /_AMapService/ {
+    proxy_pass http://localhost:8000;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_cache off;
+    proxy_buffering off;
+    proxy_intercept_errors off;
+    proxy_read_timeout 180s;
+    access_log off;
+    error_log /dev/null crit;
+}

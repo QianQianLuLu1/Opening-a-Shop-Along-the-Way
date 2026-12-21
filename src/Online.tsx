@@ -264,7 +264,7 @@ function MapSettings({state,closing,active}:Props&{active:boolean}){
      <a href="https://console.amap.com/" target="_blank" rel="noopener noreferrer">申请密钥 <ExternalLink size={13}/></a>
     </div>
     {saved&&<div className="online-current">
-     <KeyRound size={16}/><span>{sourceLabel(state,config?.amap?.source,config?.amap?.persisted)}</span>
+     <KeyRound size={16}/><span>{sourceLabel(state,'amap')}</span>
      <button type="button" aria-expanded={edit} onClick={()=>edit?resetKeys():setEdit(true)}>{edit?'取消更换':'更换密钥'}</button>
      {clearable&&<button type="button" onClick={clear}><BusyLabel busy={action==='clear'} label="正在清除">清除配置</BusyLabel></button>}
     </div>}
@@ -318,7 +318,7 @@ function MapSettings({state,closing,active}:Props&{active:boolean}){
     </details>}
     <p>在线检索{profiles[industry].from}、{profiles[industry].to}和竞品。使用 {draft.stores.length} 家已有店和 {own} 个自有候选点{candidateCount>own?'，高德最多补充 '+(candidateCount-own)+' 个候选点':''}。未报价时默认月租 {Number.isFinite(params.rent)?params.rent.toLocaleString('zh-CN'):'—'} 元。新分析会替换原点位。</p>
     <KeyStorageSettings state={state} locked={locked}/>
-    <small className="online-private">测试和分析会消耗高德配额。JS Key 用于浏览器加载地图，Web 服务 Key 和安全密钥不会回显。{storageNote(state,config?.amap?.source)}</small>
+    <small className="online-private">测试和分析会消耗高德配额。JS Key 用于浏览器加载地图，Web 服务 Key 和安全密钥不会回显。{storageNote(state,'amap',edit)}</small>
     {onlineError&&<div className="notice" id="online-failure" role="alert" ref={alert}>{onlineError}</div>}
     <div className="online-actions">
      <button type="button" className="secondary" disabled={!city.trim()||!area.trim()} onClick={()=>void apply(false)}>

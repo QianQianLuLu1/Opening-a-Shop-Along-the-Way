@@ -1,12 +1,9 @@
 import type {OnlineOptions} from './types'
 
-export type StorageMode='local'|'browser'
+export type StorageMode='local'|'session'|'browser'
 export type StoredAmap={webKey:string,jsKey:string,securityCode:string,options?:OnlineOptions}
 export type StoredLlm={apiKey:string,baseUrl:string,model:string}
 
-const MODE_KEY='shunlu.key-storage.v1'
-const AMAP_KEY='shunlu.amap-keys.v1'
-const LLM_KEY='shunlu.llm-keys.v1'
 const AMAP_PATTERN=/^[A-Za-z0-9_-]{1,128}$/
 const API_KEY_PATTERN=/^[\x21-\x7e]{1,512}$/
 type Range=[number,number,boolean]
@@ -26,20 +23,6 @@ export function storageAvailable():boolean{
     if(!slot)return false
     slot.setItem('shunlu.probe.v1','1')
     slot.removeItem('shunlu.probe.v1')
-    return true
-  }catch{return false}
-}
-
-export function getMode():StorageMode{
-  try{return store()?.getItem(MODE_KEY)==='browser'?'browser':'local'}catch{return 'local'}
-}
-
-export function setMode(mode:StorageMode):boolean{
-  try{
-    const slot=store()
-    if(!slot)return false
-    if(mode==='browser')slot.setItem(MODE_KEY,'browser')
-    else slot.removeItem(MODE_KEY)
     return true
   }catch{return false}
 }
@@ -92,7 +75,7 @@ function clearKey(key:string):boolean{
     const slot=store()
     if(!slot)return false
     slot.removeItem(key)
-    return true
+    return slot.getItem(key)===null
   }catch{return false}
 }
 
@@ -114,10 +97,35 @@ function validLlm(value:unknown):StoredLlm|undefined{
   return {apiKey,baseUrl:baseUrl.trim(),model:model.trim()}
 }
 
-export function readAmap():StoredAmap|undefined{return readJSON(AMAP_KEY,validAmap)}
-export function writeAmap(value:StoredAmap):boolean{return writeChecked(AMAP_KEY,value)}
-export function clearAmap():boolean{return clearKey(AMAP_KEY)}
+// A domain can change deployment modes. Never restore a local workstation's
+// browser credentials to the public service, or vice versa.
+function scopedKeys(prefix:string,defaultMode:'local'|'session'){
+  const modeKey=prefix+'key-storage.v1'
+  const amapKey=prefix+'amap-keys.v1'
+  const llmKey=prefix+'llm-keys.v1'
+  return {
+    getMode():StorageMode{
+      try{return store()?.getItem(modeKey)==='browser'?'browser':defaultMode}catch{return defaultMode}
+    },
+    setMode(mode:StorageMode):boolean{
+      if(mode!=='browser')return clearKey(modeKey)
+      try{
+        const slot=store()
+        slot?.setItem(modeKey,'browser')
+        return slot?.getItem(modeKey)==='browser'
+      }catch{return false}
+    },
+    readAmap:()=>readJSON(amapKey,validAmap),
+    writeAmap:(value:StoredAmap)=>writeChecked(amapKey,value),
+    clearAmap:()=>clearKey(amapKey),
+    readLlm:()=>readJSON(llmKey,validLlm),
+    writeLlm:(value:StoredLlm)=>writeChecked(llmKey,value),
+    clearLlm:()=>clearKey(llmKey),
+    has(service:'amap'|'llm'){
+      try{return !!store()?.getItem(service==='amap'?amapKey:llmKey)}catch{return false}
+    }
+  }
+}
 
-export function readLlm():StoredLlm|undefined{return readJSON(LLM_KEY,validLlm)}
-export function writeLlm(value:StoredLlm):boolean{return writeChecked(LLM_KEY,value)}
-export function clearLlm():boolean{return clearKey(LLM_KEY)}
+export const localKeys=scopedKeys('shunlu.','local')
+export const publicKeys=scopedKeys('shunlu.public.','session')

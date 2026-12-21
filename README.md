@@ -16,10 +16,11 @@
 | --- | --- | --- |
 | 参赛候选包 | 完整解压后双击 `开始体验.html` | 选择离线演示、完整应用、操作视频或答辩材料 |
 | Windows 免安装版 | 解压 `顺路开店-V4-Windows.zip`，进入 `Shunlu`，双击 `start.cmd` | Windows 10/11 x64，自带 Python 和依赖。可按需接入高德与大模型 |
+| 宝塔公开版 | 解压 `顺路开店-宝塔部署版-localhost.zip`，按[宝塔部署说明](docs/宝塔部署说明.md)配置 Python 项目 | 访客各自配置高德和模型密钥。内含预构建网页，服务器无需 Node.js |
 | 独立 HTML | 用新版 Edge 或 Chrome 打开 `顺路开店-V4-浏览器演示.html` | 三个合成商圈、示意街区、对话、试算、实勘记录与报告。计算在本机完成，无需联网 |
 | 源码与预构建网页 | 解压后按下文启动，或使用 Docker | 包含前后端、自动化测试、技术文档及构建后的页面。开发使用 Python 3.12 和 Node.js 22 |
 
-启动器默认打开[本机工作台](http://127.0.0.1:8000/)，端口被占用时请以窗口显示为准。保持窗口开启，使用完毕按 Ctrl+C。可在 PowerShell 中执行 `.\start.cmd --check` 自检，详见 [Windows 免安装说明](docs/Windows免安装.md)。
+Windows 启动器默认打开[本机工作台](http://127.0.0.1:8000/)，端口被占用时请以窗口显示为准。保持窗口开启，使用完毕按 Ctrl+C。可在 PowerShell 中执行 `.\start.cmd --check` 自检，详见 [Windows 免安装说明](docs/Windows免安装.md)。
 
 ### 先看一条决定组合的路线
 
@@ -61,7 +62,9 @@
 
 在模型页选择服务商或「自定义」，核对 Base URL 和模型名称后填写 API Key。页面配置仅支持公网 HTTPS 的 OpenAI 兼容接口，模型需支持 JSON 输出。程序会自动追加 `/chat/completions`。点击「保存配置」后下一轮对话即可使用，无需重启。「测试连接」不会保存配置，测试和对话都可能产生费用。详见[选址助手模型接入](docs/高德接入.md#可选大模型)。
 
-保存密钥后可选择全局**密钥保存方式**，高德地图和选址助手共用同一设置：
+高德地图和选址助手共用**密钥保存方式**。宝塔公开版默认「仅本次会话」，也可主动选择「浏览器缓存」。选择前已提交的密钥需要重新填写才能被记住。切回会话时浏览器会清除这两项缓存。
+
+本机版保存密钥后可切换以下两种方式。
 
 - **本机保存（默认）**：密钥写入服务端本机文件 `data/credentials.json`（可用 `SHUNLU_DATA_DIR` 改变目录，POSIX 下权限为 `0600`），关闭浏览器或重启应用后仍保留，下次打开无需重新填写。共用电脑可在页面点击「清除配置」或删除该文件。
 - **浏览器缓存**：密钥以明文保存在当前浏览器的 `localStorage` 中，会话缺失时自动回灌；清除浏览器数据后需重新填写，共享电脑请谨慎使用。
@@ -84,7 +87,7 @@
 - **调参**时修改预算、租金、绕行、评价权重和经营参数会复用现有矩阵。移动或新增候选点、导入门店后只补发生变化或缺失的路段，重查受影响点位的周边。新商圈重置关站、起点权重、排除点和报价。两种策略共用同一组硬约束，综合权衡按每条确定新增路线的最高点位系数计分。
 - **可选模型**只识别意图和提取参数。完整版配置模型后，即使在合成模式下，助手也可能调用外部模型。未配置时使用本地规则，模型解析失败时回退到规则。覆盖、组合和经营数字均由程序计算。
 
-高德和模型配置分别保存在服务进程的会话内存及本机密钥文件中，默认写入本机文件并优先于 `.env` 默认值，当前浏览器会话优先于本机文件。清除其中一项只移除该项的会话与本机配置，恢复该项的服务端默认值，另一项保持不变。选择浏览器缓存时密钥转存 `localStorage`，会话空闲 2 小时或进程重启后由缓存自动回灌；清除浏览器数据后需重新填写。
+本机版高德和模型配置分别保存在服务进程的会话内存及本机密钥文件中，默认写入本机文件并优先于 `.env` 默认值，当前浏览器会话优先于本机文件。清除其中一项只移除该项的会话与本机配置，恢复该项的服务端默认值，另一项保持不变。选择浏览器缓存时密钥转存 `localStorage`，会话空闲 2 小时或进程重启后由缓存自动回灌；清除浏览器数据后需重新填写。
 
 如需设置默认值，可将 `.env.example` 复制为 `.env` 并按需填写。已有进程需重启才能读到修改，进程环境中的同名变量优先。
 
@@ -98,6 +101,26 @@
 
 详见[高德接入、额度和故障处理](docs/高德接入.md)。
 
+## 宝塔公开部署
+
+在宝塔使用 Python 3.12 独立环境安装 `requirements.txt`，项目路径选 `/www/wwwroot/shunlu`，自定义命令填 `python start.py`。以 `www` 用户运行一个进程，默认监听 `localhost:8000`。同机 Nginx 转发至 `http://localhost:8000`，保留原始 Host 和协议。若修改 `PORT`，同步更新面板端口和所用 Nginx 配置中的目标端口。
+
+已用 `dist` 提供静态首页时，将 `nginx-static-proxy.conf.example` 的内容放到该域名的 `server` 内，仅转发 `/api/` 和 `/_AMapService/`。新站点可选用整站反代模板 `nginx.conf.example`。两种方案只选一种，检查配置并重载 Nginx 后生效。
+
+在服务器运行 `curl --noproxy '*' -fsS http://localhost:8000/api/status`。如果本机正常而域名接口返回 404，请按包内 `宝塔部署说明.md` 检查域名绑定和反代规则。确认 HTTPS 证书覆盖当前域名、域名下的 `/api/status` 返回公开模式后再输入密钥。
+
+公开入口只读取端口与调用限制，忽略本机保存的密钥及环境默认凭据。用 `GET /api/status` 确认 `publicMode` 是 `true`。本机版的凭据迁移接口会导出本机文件里的密钥，请勿直接把本机服务开放给匿名访客。
+
+没有 `.env` 文件时直接使用面板环境变量和默认值。使用 `.env` 时需要安装 `python-dotenv`，宝塔包将它固定为 `1.2.4`。旧包报「无法加载 dotenv」时，可在项目虚拟环境运行 `python -m pip install -r requirements.txt`，确认 `python -c "import start; print(start.app.title)"` 输出「顺路开店」再重启。
+
+从源码重新制作部署包时，在构建机上运行以下命令。默认输出到 `deliverables/顺路开店-宝塔部署版-localhost.zip`。已有同名文件时可用 `--output` 另选路径。
+
+```sh
+npm ci
+npm run build
+python -m scripts.package_baota
+```
+
 ## 从源码启动
 
 在项目根目录执行。下面使用 Windows PowerShell，`$py` 指向新建的虚拟环境。另开终端时需重新设置该变量。
@@ -108,7 +131,7 @@ npm.cmd run build
 py -3.12 -m venv .venv
 $py = ".\.venv\Scripts\python.exe"
 & $py -m pip install -r requirements.txt
-& $py -m uvicorn server.main:app --host 127.0.0.1 --port 8000 --no-access-log
+& $py -m uvicorn server.main:app --host localhost --port 8000 --no-access-log
 ```
 
 Linux 和 macOS 可使用以下命令。后续示例中的 `npm.cmd` 换为 `npm`，`& $py` 换为 `.venv/bin/python`。
@@ -118,14 +141,16 @@ npm ci
 npm run build
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python -m uvicorn server.main:app --host 127.0.0.1 --port 8000 --no-access-log
+.venv/bin/python -m uvicorn server.main:app --host localhost --port 8000 --no-access-log
 ```
 
-开发前端时保持后端运行，另开终端执行 `npm.cmd run dev`。Vite 将 `/api` 和 `/_AMapService` 转发到本机 8000 端口。`npm.cmd run check` 仅检查类型，`npm.cmd run build` 同时检查类型并构建 `dist/index.html`、`dist/amap.html` 及静态资源。
+开发前端时保持后端运行，另开终端执行 `npm.cmd run dev`。Vite 将 `/api` 和 `/_AMapService` 转发到 `http://localhost:8000`。浏览器始终使用同域路径。宝塔发布版由 Nginx 转发，服务器无需启动 Vite。`npm.cmd run check` 仅检查类型，`npm.cmd run build` 同时检查类型并构建 `dist/index.html`、`dist/amap.html` 及静态资源。
 
 ### 接口速查
 
-后端启动后可在 [FastAPI 文档](http://127.0.0.1:8000/docs) 查看请求模型。POST 使用 `application/json`，请求需带 `Content-Length` 且不超过 1,000,000 字节。
+后端启动后可在 [FastAPI 文档](http://localhost:8000/docs) 查看请求模型。POST 使用 `application/json`，请求需带 `Content-Length` 且不超过 1,000,000 字节。
+
+下表中的本机文件操作只适用于本机版。宝塔公开版的高德和模型配置请求统一使用 `storage: "session"`，浏览器缓存由前端管理。公开版禁止调用 `/api/storage/export` 和 `/api/storage/mode`，清除有效会话时须携带对应的版本头。
 
 | 请求 | 用途 |
 | --- | --- |
@@ -160,6 +185,7 @@ node scripts/check_agent.mjs
 node --experimental-strip-types scripts/check_scenarios.mjs
 & $py -X utf8 scripts/check_live_v4.py
 & $py -X utf8 scripts/check_online_ui.py
+& $py -X utf8 -m scripts.check_public_ui
 & $py -X utf8 scripts/check_appearance.py
 & $py -X utf8 scripts/check_initial_sites.py
 & $py -X utf8 scripts/check_walk_anchors.py

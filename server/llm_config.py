@@ -6,6 +6,7 @@ from urllib.parse import unquote
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import PUBLIC_MODE
 from .llm_transport import normalize_base_url
 
 COOKIE = "shunlu_llm"
@@ -21,7 +22,11 @@ class ModelConfig:
     origin: str = "env"
 
     @classmethod
-    def defaults(cls, key: str) -> "ModelConfig":
+    def defaults(cls, key: str | None = None) -> "ModelConfig":
+        if PUBLIC_MODE:
+            return cls("", "", "")
+        if key is None:
+            key = os.getenv("LLM_API_KEY", "")
         base_url = os.getenv("LLM_BASE_URL", "").strip() or "https://dashscope.aliyuncs.com/compatible-mode/v1"
         model = os.getenv("LLM_MODEL", "").strip() or "qwen-plus"
         return cls(key.strip(), base_url.rstrip("/"), model)

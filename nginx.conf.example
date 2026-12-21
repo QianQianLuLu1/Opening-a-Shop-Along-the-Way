@@ -1,0 +1,42 @@
+# 顺路开店 · 同机 Nginx 整站反向代理。分两段复制，保留宝塔的域名、证书和验证路径。
+
+# A. 放入 Nginx 主配置的 http { } 内、站点 include 之前。全机只需定义一次。
+# 若调整项目的 PORT，在本模板中只需同步修改此处。
+upstream shunlu_backend {
+    server localhost:8000;
+}
+limit_req_zone $binary_remote_addr zone=shunlu_api:10m rate=5r/s;
+limit_req_zone $binary_remote_addr zone=shunlu_map:10m rate=20r/s;
+
+# B. 放入 server_name shunlu.qianqianlulu.cn 所在的站点 server { } 内。
+# 替换原 location / 和自动代理规则。仅有 HTTP 时先配在 80 站点上验证。
+# 证书生效后，443 站点使用本段，80 站点开启强制 HTTPS。共用一个 server 时只贴一次。
+proxy_http_version 1.1;
+proxy_set_header Connection "";
+proxy_set_header Host $http_host;
+proxy_set_header X-Real-IP $remote_addr;
+proxy_set_header X-Forwarded-For $remote_addr;
+proxy_set_header X-Forwarded-Proto $scheme;
+proxy_cache off;
+proxy_buffering off;
+proxy_read_timeout 180s;
+limit_req_status 429;
+
+location ^~ /api/ {
+    limit_req zone=shunlu_api burst=20 nodelay;
+    access_log off;
+    error_log /dev/null crit;
+    gzip off;
+    proxy_pass http://shunlu_backend;
+}
+
+location ^~ /_AMapService/ {
+    limit_req zone=shunlu_map burst=60 nodelay;
+    access_log off;
+    error_log /dev/null crit;
+    proxy_pass http://shunlu_backend;
+}
+
+location / {
+    proxy_pass http://shunlu_backend;
+}

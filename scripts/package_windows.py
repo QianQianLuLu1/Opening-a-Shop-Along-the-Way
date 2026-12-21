@@ -37,13 +37,16 @@ def staged_output(destination: Path) -> Iterator[Path]:
                 out.write(stage.read_bytes())
 
 
-def write_zip(path: Path, payload: dict[str, bytes]) -> None:
+def write_zip(path: Path, payload: dict[str, bytes], *, folder: str = "Shunlu", unix: bool = False) -> None:
     if len({p.casefold() for p in payload}) != len(payload):
         raise SystemExit("存在 Windows 文件名冲突。")
     with zipfile.ZipFile(path, "x") as archive:
         for name, data in sorted(payload.items()):
             # Stable timestamps keep independently rebuilt releases comparable.
-            entry = zipfile.ZipInfo("Shunlu/" + name)
+            entry = zipfile.ZipInfo(folder + "/" + name)
+            if unix:
+                entry.create_system = 3
+                entry.external_attr = 0o100644 << 16
             archive.writestr(entry, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
     with zipfile.ZipFile(path) as archive:
         invalid = archive.testzip()
@@ -120,6 +123,9 @@ def files(wheels: Path | None, *, dist: Path | None = None) -> dict[str, Path]:
     required = [
         "server/main.py", "requirements.txt", ".env.example", "README.md", "public/mark.svg",
         "start.cmd", "scripts/launch.py", "scripts/package_windows.py", "scripts/portable_windows.py",
+        "start.py", "nginx.conf.example", "nginx-static-proxy.conf.example",
+        "docs/宝塔部署说明.md", "scripts/package_baota.py",
+        "scripts/check_public_ui.py", "tests/conftest.py",
         "scripts/verify_engine.py", "docs/Windows免安装.md", "docs/V4验收与演示.md",
         "docs/高德接入.md", "docs/validation.md", "scripts/online_check.py", "scripts/check_motion.py",
         "scripts/verify_browser_engine.py", "scripts/standalone.py", "scripts/check_ui.py", "scripts/check_online_ui.py",

@@ -124,7 +124,7 @@ export function ModelSettings({state,closing,active,onBusy}:Props){
     <small>{saved?'模型已配置':'当前使用本地分析'}</small>
    </div>
    {saved&&<div className="online-current">
-    <KeyRound size={16}/><span>{config.model}<small className="online-source">{sourceLabel(state,config.source,config.persisted)}</small></span>
+    <KeyRound size={16}/><span>{config.model}<small className="online-source">{sourceLabel(state,'llm')}</small></span>
     <button type="button" aria-expanded={edit} onClick={toggleEdit}>{edit?'取消更换':'更换密钥'}</button>
     {clearable&&<button type="button" onClick={()=>void apply('clear')}>
       <BusyLabel busy={action==='clear'} label="正在清除">清除配置</BusyLabel>
@@ -167,7 +167,7 @@ export function ModelSettings({state,closing,active,onBusy}:Props){
    <KeyStorageSettings state={state} locked={locked}/>
    <p>启用后，助手会把问题和部分选址参数发给模型服务商，合成演示也不例外。测试与对话可能收费。</p>
    <small className="online-private">{!editing&&config.source==='env'?
-    '服务端默认密钥不会在此显示。':storageNote(state,editing?'none':config.source)}</small>
+    '服务端默认密钥不会在此显示。':storageNote(state,'llm',editing)}</small>
    {feedback&&<div className="notice model-result" ref={notice} role={feedback.error?'alert':'status'}>
     {!feedback.error&&<CheckCircle2 size={16} aria-hidden="true"/>}{feedback.text}
    </div>}

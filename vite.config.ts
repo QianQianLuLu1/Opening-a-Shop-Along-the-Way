@@ -1,5 +1,9 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+
+// FastAPI compares the incoming Host with the browser's Origin on POST requests.
+const backend = {target:'http://localhost:8000',changeOrigin:false}
+
 export default defineConfig({
  build:{rollupOptions:{
    input:['index.html','amap.html'],
@@ -11,5 +15,6 @@ export default defineConfig({
      }
    }
  }},
- plugins:[react()],server:{proxy:{'/api':'http://127.0.0.1:8000','/_AMapService':'http://127.0.0.1:8000'}}
+ plugins:[react()],
+ server:{proxy:{'/api':{...backend},'/_AMapService':{...backend}}}
 })

@@ -8,7 +8,7 @@ import {OnlineError,testMap} from './amap'
 import type {HeatScope} from './mapScene'
 import type {AnalysisTarget,InitialSites} from './types'
 import {discardSiteDraft} from './siteDraft'
-import {clearAmap,clearLlm,getMode,readAmap,readLlm,setMode,storageAvailable,writeAmap,writeLlm,type StorageMode,type StoredAmap,type StoredLlm} from './keyStorage'
+import {localKeys,publicKeys,storageAvailable,type StorageMode,type StoredAmap,type StoredLlm} from './keyStorage'
 
 async function responseError(res:Response){
   const failure=await res.json().catch(()=>null)
@@ -32,7 +32,8 @@ function modelHeaders(){
 }
 async function refreshModel(signal?:AbortSignal){
   const previous=useApp.getState().llmConfig
-  const status=await api<Config>('status',undefined,signal).catch(()=>undefined)
+  let status=await api<Config>('status',undefined,signal).catch(()=>undefined)
+  if(status?.publicMode&&useApp.getState().llmConfig===previous)status=await syncCredentials(status,signal,true)
   if(!signal?.aborted&&useApp.getState().llmConfig===previous&&status)ui({llmConfig:modelStatus(status)})
 }
 function headers(config?:Config){
@@ -234,45 +235,63 @@ function backToDemo(message='',keepDialog=false){
   if(!snapshot)void state.init()
 }
 
+// If the first status lookup failed, retry on explicit submission. Never guess
+// a deployment's storage policy or restore old credentials on a failed lookup.
+async function credentialsForSubmit(signal?:AbortSignal){
+  let {config,storageMode}=useApp.getState()
+  if(typeof config?.publicMode!=='boolean'){
+    config=await api<Config>('status',undefined,signal)
+    signal?.throwIfAborted()
+    if(typeof config?.publicMode!=='boolean')throw new Error('未能确认密钥保存方式，请刷新页面后重试。')
+    storageMode=(config.publicMode?publicKeys:localKeys).getMode()
+    ui({config,storageMode,llmConfig:modelStatus(config)})
+  }
+  const keys=config.publicMode?publicKeys:localKeys
+  const storage=config.publicMode?'session':storageMode
+  return {keys,storage,cache:storageMode==='browser'&&keys.getMode()==='browser'}
+}
+
 function refreshConfig(signal:AbortSignal){
   void api<Config>('status',undefined,signal).catch(()=>offlineConfig).then(async config=>{
     const next=await syncCredentials(config,signal).catch(()=>config)
     if(!signal.aborted)ui({config:next,llmConfig:modelStatus(next)})
   })
 }
-async function syncCredentials(status:Config,signal?:AbortSignal):Promise<Config>{
-  if(standAlone)return status
-  const state=useApp.getState()
-  if(status.amap?.persisted||status.llmConfig?.persisted){
-    clearAmap();clearLlm();setMode('local')
-    if(state.storageMode!=='local'||state.storageError)ui({storageMode:'local',storageError:''})
+async function syncCredentials(status:Config,signal?:AbortSignal,modelOnly=false):Promise<Config>{
+  if(standAlone||signal?.aborted||typeof status.publicMode!=='boolean')return status
+  const keys=status.publicMode?publicKeys:localKeys
+  if(!status.publicMode&&(status.amap?.persisted||status.llmConfig?.persisted)){
+    keys.clearAmap();keys.clearLlm();keys.setMode('local')
+    ui({storageMode:'local',storageError:''})
     return status
   }
-  if(state.storageMode!=='browser')return status
+  const storageMode=keys.getMode()
+  ui({storageMode,storageError:''})
+  if(storageMode!=='browser')return status
+  const storage=status.publicMode?'session':'browser'
   let next=status
   let error=''
-  const cachedAmap=readAmap()
+  const cachedAmap=modelOnly?undefined:keys.readAmap()
   if(next.amap?.source!=='session'&&cachedAmap){
     try{
-      const body={webKey:cachedAmap.webKey,jsKey:cachedAmap.jsKey,securityCode:cachedAmap.securityCode,
-        ...(cachedAmap.options?{options:cachedAmap.options}:{}),storage:'browser'}
-      next=await readJSON<Config>('amap/config',{method:'POST',headers:headers(),body:JSON.stringify(body),signal})
+      next=await readJSON<Config>('amap/config',{method:'POST',headers:headers(),body:JSON.stringify({...cachedAmap,storage}),signal})
     }catch(e){
       if(signal?.aborted)return next
-      clearAmap()
-      error='浏览器缓存的密钥已失效，请重新配置。'
+      if(!status.publicMode)keys.clearAmap()
+      error=status.publicMode?'未能恢复高德密钥，请刷新页面重试。':'浏览器缓存的密钥已失效，请重新配置。'
     }
   }
-  const cachedLlm=readLlm()
+  if(signal?.aborted||next.publicMode!==status.publicMode||keys.getMode()!=='browser')return next
+  const cachedLlm=keys.readLlm()
   if(next.llmConfig?.source!=='session'&&cachedLlm){
     try{
       const result=await readJSON<{llm:boolean,model:string,llmConfig:ModelConfig}>('llm/config',{
-        method:'POST',headers:llmHeaders(next),body:JSON.stringify({...cachedLlm,storage:'browser'}),signal})
+        method:'POST',headers:llmHeaders(next),body:JSON.stringify({...cachedLlm,storage}),signal})
       next={...next,llm:result.llm,model:result.model,llmConfig:result.llmConfig}
     }catch(e){
       if(signal?.aborted)return next
-      clearLlm()
-      error='浏览器缓存的密钥已失效，请重新配置。'
+      if(!status.publicMode)keys.clearLlm()
+      error=status.publicMode?error+'未能恢复模型密钥，请刷新页面重试。':'浏览器缓存的密钥已失效，请重新配置。'
     }
   }
   if(error){
@@ -305,7 +324,7 @@ export const useApp=create<State>((set,get)=>({
   ...clearScenario,
   topic:'overview',view:'desk',panel:'map',mode:'pan',messages:[],tip:'',tipId:0,tipKind:'info',
   checking:false,onlineError:'',checks:{},mapEpoch:0,llmConfig:localModel,
-  storageMode:standAlone?'local':getMode(),storageBusy:false,storageError:'',
+  storageMode:standAlone?'local':'session',storageBusy:false,storageError:'',
   progress:'',...activity(),failure:'',routeAttempt:0,
   async init(){
     const {data:previous,messages}=get()
@@ -367,24 +386,30 @@ export const useApp=create<State>((set,get)=>({
     if(standAlone)throw new Error('离线版本仅支持本地分析。')
     // Do not replace the map config or interrupt a pending POI / walking request.
     const isTest=action==='test'
-    const mode=get().storageMode
     try{
+      const {keys,storage,cache}=await credentialsForSubmit(signal)
       const result=await readJSON<{llm?:boolean,model?:string,llmConfig?:ModelConfig}>('llm/'+(isTest?'test':'config'),{
         method:action==='clear'?'DELETE':'POST',headers:modelHeaders(),signal,
-        body:action==='clear'?undefined:JSON.stringify(action==='save'?{...(input??{}),storage:mode}:(input??{}))
+        body:action==='clear'?undefined:JSON.stringify(action==='save'?{...(input??{}),storage}:(input??{}))
       })
       signal?.throwIfAborted()
       if(!isTest){
         if(!result.llmConfig)throw new Error('未能读取模型配置，请刷新页面。')
-        set({llmConfig:result.llmConfig,storageError:''})
-        if(mode==='browser'){
-          if(action==='clear')clearLlm()
+        let storageError=''
+        if(cache&&keys.getMode()==='browser'){
+          if(action==='clear'){
+            if(!keys.clearLlm())storageError='模型会话已清除，浏览器缓存清除失败。请手动清除本站数据。'
+          }
           else if(input){
             const stored={apiKey:input.apiKey.trim(),baseUrl:(result.llmConfig.baseUrl??input.baseUrl).trim(),
               model:(result.model??input.model).trim()}
-            if(!writeLlm(stored))set({storageError:'浏览器无法保存密钥，请检查本地存储权限后重试。'})
+            if(!keys.writeLlm(stored)){
+              if(keys===publicKeys)keys.clearLlm()
+              storageError='浏览器无法保存密钥，请检查本地存储权限后重试。'
+            }
           }
         }
+        set({llmConfig:result.llmConfig,storageError})
       }
     }catch(e){
       if(e instanceof OnlineError&&e.code==='model_changed')await refreshModel(signal)
@@ -393,13 +418,29 @@ export const useApp=create<State>((set,get)=>({
   },
   async migrateStorage(mode){
     const state=get()
-    if(standAlone||state.storageBusy||state.busy||state.pending||state.checking)return false
+    if(standAlone||typeof state.config?.publicMode!=='boolean'||state.storageBusy||state.busy||state.pending||state.checking)return false
     if(mode===state.storageMode){set({storageError:''});return true}
+    if(state.config.publicMode){
+      if(mode==='local')return false
+      // Never export existing session credentials. Only newly entered keys can
+      // be cached after consent. Leaving browser mode keeps both sessions.
+      const amapCleared=publicKeys.clearAmap()
+      const llmCleared=publicKeys.clearLlm()
+      if(!amapCleared||!llmCleared||!publicKeys.setMode(mode)){
+        set({storageError:'无法更新浏览器缓存，请检查本地存储权限或手动清除本站数据。'})
+        return false
+      }
+      set({storageMode:mode,storageError:''})
+      get().toast(mode==='browser'?'已启用浏览器缓存，已有密钥需重新填写后才能缓存。':'已清除浏览器缓存，保留本次会话。','success')
+      return true
+    }
+    if(mode==='session')return false
     if(mode==='browser'&&!storageAvailable()){
       set({storageError:'当前浏览器禁用了本地存储，仅可使用本机保存。'})
       return false
     }
     const signal=begin()
+    const {clearAmap,clearLlm,readAmap,readLlm,setMode,writeAmap,writeLlm}=localKeys
     set({storageBusy:true,storageError:''})
     let wroteAmap=false,wroteLlm=false
     try{
@@ -452,14 +493,14 @@ export const useApp=create<State>((set,get)=>({
   },
   async clearOnline(){
     if(standAlone||get().checking||get().busy||get().pending)return
-    const mode=get().storageMode
     const signal=begin()
     set({checking:true,onlineError:'',storageError:''})
     try{
+      const {keys,cache}=await credentialsForSubmit(signal)
       const config=await readJSON<Config>('amap/config',{method:'DELETE',headers:headers(get().config),signal})
       if(signal.aborted)return
-      if(mode==='browser')clearAmap()
-      set({config,checks:{},onlineTarget:undefined})
+      const storageError=cache&&!keys.clearAmap()?'高德会话已清除，浏览器缓存清除失败。请手动清除本站数据。':''
+      set({config,checks:{},onlineTarget:undefined,storageError})
       backToDemo('',true)
       get().toast(config.live?'配置已清除，可使用服务端默认配置':'配置已清除','success')
     }catch(e){
@@ -473,26 +514,28 @@ export const useApp=create<State>((set,get)=>({
     if(standAlone||get().checking||get().busy||get().pending)return false
     const {city,area,centerPoiId,options,webKey,jsKey,securityCode}=input
     const oldKey=get().config?.jsKey
-    const mode=get().storageMode
     const signal=begin()
     set({checking:true,onlineError:'',onlineField:undefined,storageError:'',tip:''})
     try{
+      const {keys,storage,cache}=await credentialsForSubmit(signal)
       let config=get().config
       if(webKey||jsKey||securityCode||!config?.live||!config.amap||
           Object.entries(options).some(([k,v])=>config?.amap?.options[k as keyof typeof options]!==v)){
         config=await readJSON<Config>('amap/config',{method:'POST',headers:headers(config),
-          body:JSON.stringify({webKey,jsKey,securityCode,options,storage:mode}),signal})
+          body:JSON.stringify({webKey,jsKey,securityCode,options,storage}),signal})
         signal.throwIfAborted()
-        set({config,checks:{}})
-        if(mode==='browser'){
+        let storageError=''
+        if(cache&&keys.getMode()==='browser'){
           const submitted=Boolean(webKey||jsKey||securityCode)
           const cached=submitted
             ? {webKey:(webKey??'').trim(),jsKey:(jsKey??'').trim(),securityCode:(securityCode??'').trim(),options}
-            : readAmap()
-          if(cached&&!writeAmap(submitted?cached:{...cached,options})){
-            set({storageError:'浏览器无法保存密钥，请检查本地存储权限后重试。'})
+            : keys.readAmap()
+          if(cached&&!keys.writeAmap({...cached,options})){
+            if(keys===publicKeys)keys.clearAmap()
+            storageError='浏览器无法保存密钥，请检查本地存储权限后重试。'
           }
         }
+        set({config,checks:{},storageError})
       }
       if(!config.live||!config.jsKey)throw new OnlineError('请补全高德 Web 服务 Key、JS API Key 和安全密钥。','config')
       if(start){

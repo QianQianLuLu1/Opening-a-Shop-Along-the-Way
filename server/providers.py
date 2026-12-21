@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 import json
 import math
-import os
 import re
 from collections.abc import Awaitable, Callable, Iterable
 from itertools import zip_longest
@@ -1000,7 +999,7 @@ _SCALARS = {"budget", "count", "limit", "price", "variable", "fixed", "days", "o
 
 async def parse_intent(text: str, settings: Settings, config: ModelConfig | None = None) -> dict:
     """Strict scalar patch only. The model never receives a network or tools."""
-    config = config or ModelConfig.defaults(os.getenv("LLM_API_KEY", ""))
+    config = config or ModelConfig.defaults()
     if not config.key:
         raise ProviderError("尚未配置 LLM_API_KEY。")
     model = config.model

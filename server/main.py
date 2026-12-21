@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Literal
 
 import httpx
-from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -19,10 +18,16 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-ROOT = Path(__file__).resolve().parents[1]
-load_dotenv(ROOT / ".env")
+from . import PUBLIC_MODE
 
-from . import amap_config, key_store, llm_config, providers
+ROOT = Path(__file__).resolve().parents[1]
+if not PUBLIC_MODE:
+    from dotenv import load_dotenv
+    from . import key_store
+
+    load_dotenv(ROOT / ".env")
+
+from . import amap_config, llm_config, providers
 from .llm_config import CurrentModel, ModelConfig, ModelInput
 from .amap import AuthError, ConfigError, NetworkError, ProviderError, Throttled
 from .amap_config import AMapConfig, COOKIE, KEY_LABELS
@@ -37,10 +42,13 @@ providers_lock = asyncio.Semaphore(2)
 ledger = deque()
 sessions = amap_config.Sessions[AMapConfig]()
 model_sessions = amap_config.Sessions[ModelConfig]()
-WEB = os.getenv("AMAP_WEB_KEY", "")
-JS = os.getenv("AMAP_JS_KEY", "")
-SECRET = os.getenv("AMAP_JS_SECURITY_CODE", "")
-LLM = os.getenv("LLM_API_KEY", "")
+if PUBLIC_MODE:
+    WEB = JS = SECRET = LLM = ""
+else:
+    WEB = os.getenv("AMAP_WEB_KEY", "")
+    JS = os.getenv("AMAP_JS_KEY", "")
+    SECRET = os.getenv("AMAP_JS_SECURITY_CODE", "")
+    LLM = os.getenv("LLM_API_KEY", "")
 log = logging.getLogger(__name__)
 AMAP_KEY_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _local_amap: AMapConfig | None = None
@@ -99,16 +107,18 @@ def _parse_local_sections(sections: dict) -> tuple[AMapConfig | None, ModelConfi
     return amap, llm
 
 
-def _load_local():
+def _load_local() -> tuple[AMapConfig | None, ModelConfig | None]:
     global _local_amap, _local_llm, _local_loaded
-    if _local_loaded:
-        return
-    try:
-        sections = key_store.load_sections()
-    except Exception:
-        sections = {}
-    _local_amap, _local_llm = _parse_local_sections(sections)
-    _local_loaded = True
+    if PUBLIC_MODE:
+        return None, None
+    if not _local_loaded:
+        try:
+            sections = key_store.load_sections()
+        except Exception:
+            sections = {}
+        _local_amap, _local_llm = _parse_local_sections(sections)
+        _local_loaded = True
+    return _local_amap, _local_llm
 
 
 @app.middleware("http")
@@ -168,9 +178,10 @@ async def upstream_error(request, exc: ProviderError):
     return JSONResponse(exc.payload(), exc.status)
 
 
-@app.exception_handler(key_store.StorageError)
-async def storage_error(request, exc: key_store.StorageError):
-    return JSONResponse({"code": "storage", "detail": str(exc)[:200]}, 503)
+if not PUBLIC_MODE:
+    @app.exception_handler(key_store.StorageError)
+    async def storage_error(request, exc: key_store.StorageError):
+        return JSONResponse({"code": "storage", "detail": str(exc)[:200]}, 503)
 
 
 @app.exception_handler(ValueError)
@@ -189,14 +200,16 @@ def charge():
 
 
 def defaults() -> AMapConfig:
+    if PUBLIC_MODE:
+        return AMapConfig("", "", "")
     web, js, secret = WEB.strip(), JS.strip(), SECRET.strip()
     # Guard against an accidentally duplicated server key in the public field.
     return AMapConfig(web, js if js not in (web, secret) else "", secret)
 
 
 def fallback_amap() -> AMapConfig:
-    _load_local()
-    return _local_amap or defaults()
+    local_amap, _ = _load_local()
+    return local_amap or defaults()
 
 
 def current_model(request: Request, response: Response) -> ModelConfig:
@@ -206,8 +219,8 @@ def current_model(request: Request, response: Response) -> ModelConfig:
         response.delete_cookie(llm_config.COOKIE, httponly=True, secure=request.url.scheme == "https", samesite="strict")
     if config:
         return config
-    _load_local()
-    return _local_llm or ModelConfig.defaults(LLM)
+    _, local_llm = _load_local()
+    return local_llm or ModelConfig.defaults(LLM)
 
 
 class ModelChanged(ProviderError):
@@ -233,10 +246,10 @@ def resolve_model(request: Request, response: Response) -> ModelConfig:
 
 def public_status(config: AMapConfig, request: Request, response: Response,
                   model: ModelConfig | None = None) -> dict:
-    _load_local()
-    result = {**config.status(), **(model or current_model(request, response)).status()}
-    result["amap"]["persisted"] = _local_amap is not None
-    result["llmConfig"]["persisted"] = _local_llm is not None
+    local_amap, local_llm = _load_local()
+    result = {"publicMode": PUBLIC_MODE, **config.status(), **(model or current_model(request, response)).status()}
+    result["amap"]["persisted"] = local_amap is not None
+    result["llmConfig"]["persisted"] = local_llm is not None
     return result
 
 
@@ -278,19 +291,35 @@ def _amap_section(config: AMapConfig) -> dict:
             "options": config.options.model_dump(), "revision": config.revision}
 
 
+Storage = Literal["local", "browser", "session"]
+
+
+def _default_storage() -> Storage:
+    return "session" if PUBLIC_MODE else "local"
+
+
+def _check_storage(storage: Storage):
+    if PUBLIC_MODE and storage != "session":
+        raise HTTPException(403, "公开部署仅支持当前会话，禁止访问服务器密钥文件。")
+    if not PUBLIC_MODE and storage == "session":
+        raise HTTPException(422, "请选择本机保存或浏览器缓存。")
+
+
 class ModelConfigInput(ModelInput):
-    storage: Literal["local", "browser"] = "local"
+    storage: Storage = Field(default_factory=_default_storage)
 
 
 @app.post("/api/llm/config")
 async def configure_model(req: ModelConfigInput, request: Request, response: Response):
+    _check_storage(req.storage)
     resolve_model(request, response)
     config = req.config()
-    if req.storage == "local":
-        key_store.save_llm(_llm_section(config))
-    else:
-        key_store.clear_llm()
-    reset_local()
+    if not PUBLIC_MODE:
+        if req.storage == "local":
+            key_store.save_llm(_llm_section(config))
+        else:
+            key_store.clear_llm()
+        reset_local()
     token = model_sessions.replace(request.cookies.get(llm_config.COOKIE, ""), config)
     response.set_cookie(llm_config.COOKIE, token, httponly=True, secure=request.url.scheme == "https", samesite="strict")
     result = config.status()
@@ -300,10 +329,17 @@ async def configure_model(req: ModelConfigInput, request: Request, response: Res
 
 @app.delete("/api/llm/config")
 async def clear_model(request: Request, response: Response):
-    resolve_model(request, response)
-    key_store.clear_llm()
-    reset_local()
-    model_sessions.clear(request.cookies.get(llm_config.COOKIE, ""))
+    token = request.cookies.get(llm_config.COOKIE, "")
+    if PUBLIC_MODE:
+        # A tab may keep an old revision past expiry. Only a live session needs protection.
+        current = model_sessions.get(token)
+        if current and request.headers.get("X-LLM-Revision") != current.revision:
+            raise ModelChanged("模型配置已在其他页面更改，请刷新后重试。")
+    else:
+        resolve_model(request, response)
+        key_store.clear_llm()
+        reset_local()
+    model_sessions.clear(token)
     response.delete_cookie(llm_config.COOKIE, httponly=True, secure=request.url.scheme == "https", samesite="strict")
     result = ModelConfig.defaults(LLM).status()
     result["llmConfig"]["persisted"] = False
@@ -330,11 +366,12 @@ class OnlineConfig(BaseModel):
     jsKey: str = Field("", pattern=r"^[A-Za-z0-9_-]{0,128}$")
     securityCode: str = Field("", pattern=r"^[A-Za-z0-9_-]{0,128}$", repr=False)
     options: OnlineOptions = Field(default_factory=OnlineOptions)
-    storage: Literal["local", "browser"] = "local"
+    storage: Storage = Field(default_factory=_default_storage)
 
 
 @app.post("/api/amap/config")
 async def configure(req: OnlineConfig, request: Request, response: Response):
+    _check_storage(req.storage)
     token = request.cookies.get(COOKIE, "")
     credentials = (req.webKey, req.jsKey, req.securityCode)
     if any(credentials):
@@ -352,11 +389,12 @@ async def configure(req: OnlineConfig, request: Request, response: Response):
         credentials = (previous.web, previous.js, previous.secret)
     options = previous.options.model_copy(update=req.options.model_dump(exclude_unset=True))
     config = AMapConfig(*credentials, options, secrets.token_urlsafe(12), "session")
-    if req.storage == "local":
-        key_store.save_amap(_amap_section(config))
-    else:
-        key_store.clear_amap()
-    reset_local()
+    if not PUBLIC_MODE:
+        if req.storage == "local":
+            key_store.save_amap(_amap_section(config))
+        else:
+            key_store.clear_amap()
+        reset_local()
     session = sessions.replace(token, config)
     response.set_cookie(COOKIE, session, httponly=True, secure=request.url.scheme == "https", samesite="strict")
     return public_status(config, request, response)
@@ -364,11 +402,17 @@ async def configure(req: OnlineConfig, request: Request, response: Response):
 
 @app.delete("/api/amap/config")
 async def clear_config(request: Request, response: Response):
-    if request.headers.get("X-AMap-Revision"):
-        resolve(request)
-    key_store.clear_amap()
-    reset_local()
-    sessions.clear(request.cookies.get(COOKIE, ""))
+    token = request.cookies.get(COOKIE, "")
+    if PUBLIC_MODE:
+        current = sessions.get(token)
+        if current and request.headers.get("X-AMap-Revision") != current.revision:
+            raise ConfigError("高德配置已在其他页面更改，请刷新后重试。")
+    else:
+        if request.headers.get("X-AMap-Revision"):
+            resolve(request)
+        key_store.clear_amap()
+        reset_local()
+    sessions.clear(token)
     response.delete_cookie(COOKIE, httponly=True, secure=request.url.scheme == "https", samesite="strict")
     return public_status(defaults(), request, response)
 
@@ -394,18 +438,20 @@ class StorageModeInput(BaseModel):
 
 @app.post("/api/storage/export")
 async def export_storage(req: EmptyPayload):
-    _load_local()
+    _check_storage("local")
+    local_amap, local_llm = _load_local()
     return {
-        "amap": {"webKey": _local_amap.web, "jsKey": _local_amap.js,
-                 "securityCode": _local_amap.secret, "options": _local_amap.options.model_dump()}
-                if _local_amap else None,
-        "llm": {"apiKey": _local_llm.key, "baseUrl": _local_llm.base_url, "model": _local_llm.model}
-               if _local_llm else None,
+        "amap": {"webKey": local_amap.web, "jsKey": local_amap.js,
+                 "securityCode": local_amap.secret, "options": local_amap.options.model_dump()}
+                if local_amap else None,
+        "llm": {"apiKey": local_llm.key, "baseUrl": local_llm.base_url, "model": local_llm.model}
+               if local_llm else None,
     }
 
 
 @app.post("/api/storage/mode")
 async def storage_mode(req: StorageModeInput, request: Request, response: Response):
+    _check_storage(req.mode)
     if req.mode == "browser":
         if "amap" in req.model_fields_set or "llm" in req.model_fields_set:
             raise MigrationError("浏览器缓存模式不接受密钥数据。")

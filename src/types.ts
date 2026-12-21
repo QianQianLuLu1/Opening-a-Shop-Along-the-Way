@@ -35,7 +35,7 @@ export type Result={best:Plan,balanced:Plan,context:Context,gap:Gap,inspections:
 export type Data={network:Network,settings:Settings,result:Result}
 export type ModelInput={apiKey:string,baseUrl:string,model:string}
 export type ModelConfig={source:'env'|'session'|'local'|'none',model:string,baseUrl?:string,revision?:string,persisted?:boolean}
-export type Config={web:boolean,live:boolean,jsKey:string,llm:boolean,model:string,llmConfig?:ModelConfig,
+export type Config={web:boolean,live:boolean,jsKey:string,llm:boolean,model:string,llmConfig?:ModelConfig,publicMode?:boolean,
   amap?:{source:'env'|'session'|'local'|'none',missing:string[],options:OnlineOptions,revision:string,persisted?:boolean}}
 export type View='desk'|'lab'|'report'
 export type Module='offers'|'city'|'cost'|'help'|'trace'|'import'|'site'|'options'|'comparison'|'point'|'route'|'add'|'footfall'
