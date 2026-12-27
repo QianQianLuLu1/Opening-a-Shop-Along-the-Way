@@ -41,9 +41,20 @@ function parse(text:string, settings:Settings, n:Network){
  return s
 }
 
+function invested(f:Data['result']['finance'][number]){
+ if(f.investment==null)return f.id+' 店待补充装修、设备、加盟与转让费用。'
+ const months=f.payback?.[1],roi=f.annualRoi?.[1]
+ return f.id+' 店启动资金 '+(f.capital==null?'待补充押金':f.capital.toLocaleString('zh-CN')+' 元')+
+   '，基准月结余 '+f.base+' 元，回本期 '+(months==null?'无法回本':months+' 个月')+
+   '，静态年回报率 '+(roi==null?'不适用':roi+'%')+'。'+(f.conservative<0?'订单减少 20% 后亏损。':'')
+}
 function explanation(q:string,data:Data,focusSite?:string){
  const {settings:s,result:r,network:n}=data
  const b=currentPlan(data),alt=r.alternatives?r.alternatives.runnerUp:label(b)===label(r.best)?r.second:r.best
+ if(/回本|投资回报|启动资金|经营风险|对比铺位|比较铺位/.test(q)){
+   const ids=q.toUpperCase().match(/(?<![A-Z0-9])[A-T](?![A-Z0-9]|口)/g)??b.ids
+   return r.finance.filter(f=>!ids.length||ids.includes(f.id)).map(invested).join('')||'请先在铺位对比中补充经营资料。'
+ }
  if(/为什么|为何|没选|同价|没入选|排序依据|推荐理由/.test(q)&&!/最近|离地铁近|离站近/.test(q))
    return '当前建议 '+label(b)+'。'+decisionReason(data,data,focusSite)
  if(/复核|先查|实勘|现场|风险|临界|核查|推翻|为什么选|排队/.test(q)){
@@ -92,6 +103,7 @@ function printout(data:Data){
  '## 单店经营门槛','单均贡献 '+(s.price-s.variable).toFixed(2)+' 元，月固定支出（除租金）'+s.fixed+' 元，营业 '+s.days+' 天，日均 '+s.orders+' 单。',
  '|点位|月租|保本单量/日|保守结余|基准结余|乐观结余|','|---|---:|---:|---:|---:|---:|',
  ...r.finance.map(f=>'|'+[f.id,f.rent,f.breakEven??'无法保本',f.conservative,f.base,f.optimistic].join('|')+'|'),
+ ...r.finance.filter(f=>s.business?.[f.id]).map(invested),
  ...fieldReport(data),'## 实勘核查','- 复走目标时段动线，核实门禁、过街与步行时间。','- 分时段记录客流和转化，取得真实报价，回填复算。'].join('\n')
 }
 

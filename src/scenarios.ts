@@ -44,7 +44,7 @@ export function pruneEvidence({settings:s,network:old}:Data,network:Network):Set
   return {...s,
     reviews:(s.reviews??[]).filter(r=>[r.exit,r.site,r.office].every(id=>sameLocation.has(id))),
     waitSeconds:filter(s.waitSeconds),fieldNotes:filter(s.fieldNotes),observedSites:(s.observedSites??[]).filter(id=>keep.has(id)),
-    rents:filter(s.rents),exclude:s.exclude.filter(id=>keep.has(id))}
+    ...(s.business?{business:filter(s.business)}:{}),rents:filter(s.rents),exclude:s.exclude.filter(id=>keep.has(id))}
 }
 
 export function scenarioSummary(old:Plan,next:Plan){

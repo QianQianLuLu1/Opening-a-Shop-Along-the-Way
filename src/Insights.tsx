@@ -1,3 +1,6 @@
+import {ReportSupplement} from './ProjectPages'
+import {printText,projectReport} from './projectReport'
+import {useProject} from './projectStore'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronDown, ChevronRight,
   Download, FlaskConical, Printer, Search, ShieldCheck } from 'lucide-react'
@@ -341,48 +344,6 @@ function Lab({data,onRoute}:Props) {
   </>
 }
 
-// Printing the server's export text, not the viewport, keeps live geodata out of the PDF.
-function printText(text:string) {
-  const frame = document.createElement('iframe')
-  frame.title='打印选址决策书'
-  frame.style.cssText='position:fixed;width:1px;height:1px;bottom:0;right:0;border:0;'
-  document.body.appendChild(frame)
-  const doc = frame.contentDocument!
-  doc.title='顺路开店 · 扩店决策书'
-  const style = doc.createElement('style')
-  style.textContent='@page{size:A4;margin:15mm}body{font:11pt/1.65 "Microsoft YaHei",sans-serif;color:#20342d}h1,h2{color:#087f63;break-after:avoid}h1{font-size:22pt;border-bottom:2px solid;padding-bottom:6mm}h2{font-size:15pt;margin:6mm 0 2mm}p{margin:2mm 0;break-inside:avoid}ul{columns:2;padding-left:16pt;font-size:10pt;column-gap:10mm}li,tr{break-inside:avoid}table{border-collapse:collapse;font-size:10pt;text-align:right;width:100%;margin:3mm 0}th,td{padding:4pt;border-bottom:1px solid #c9d9d1}th:first-child,td:first-child{text-align:left}th{color:#087f63}thead{display:table-header-group}'
-  doc.head.appendChild(style)
-  let table: HTMLTableElement|null=null, list: HTMLUListElement|null=null
-  for (const line of text.split('\n')) {
-    if (line.startsWith('|')) {
-      const cells = line.slice(1,-1).split('|').map(c=>c.trim())
-      if (cells.every(c=>/^:?-+:?$/.test(c))) continue
-      const heading = !table
-      if (!table) table=doc.body.appendChild(doc.createElement('table'))
-      const row = heading ? table.createTHead().insertRow() : (table.tBodies[0] || table.createTBody()).insertRow()
-      for (const cell of cells) row.appendChild(doc.createElement(heading?'th':'td')).textContent=cell
-      continue
-    }
-    table=null
-    if (line.startsWith('- ')) {
-      if (!list) list=doc.body.appendChild(doc.createElement('ul'))
-      list.appendChild(doc.createElement('li')).textContent=line.slice(2)
-      continue
-    }
-    list=null
-    if (!line) continue
-    const el=doc.createElement(line.startsWith('## ')?'h2':line.startsWith('# ')?'h1':'p')
-    el.textContent=line.replace(/^#+ /,'')
-    if (el.textContent==='单店经营门槛' && text.includes('## 情境变化')) el.style.breakBefore='page'
-    doc.body.appendChild(el)
-  }
-  const view=frame.contentWindow!
-  view.onafterprint=()=>setTimeout(()=>frame.remove(),100)
-  setTimeout(()=>frame.remove(),180000)
-  view.focus()
-  view.print()
-}
-
 const checks = [
   '目标营业时段各走一次直达和绕店路线，核实过街等待与门禁。',
   '按 15 分钟分段记录经过人数、进店人数和排队长度。',
@@ -433,6 +394,7 @@ function useReportAction(data:Data) {
 
 function Report({data,onSite}: Props) {
   const {network:n,settings:s,result:r}=data
+  const project=useProject(data)
   const {done,mode,availability,error,toggle,switchMode}=useChecklistStorage(checks.length)
   const blocked=useApp(s=>s.pending||s.busy)
   const openReview=useApp(s=>s.openReview)
@@ -476,6 +438,7 @@ function Report({data,onSite}: Props) {
         </tbody></table></div>
       {!r.finance.length&&<p className="in-empty">当前没有参与比较的位置</p>}
       <p className="in-note">金额单位为元 / 月。三档结余分别按假设订单的 80%、100%、120% 计算，未计入一次性投入。保本日单量按月固定支出含租金除以营业天数和单均贡献后向上取整。</p>
+      <ReportSupplement p={project}/>
       <h2>03　{s.count===0?'门店实勘':'谈租与替换条件'}</h2>
       {r.finance.filter(f=>best.ids.includes(f.id)).map(f=><p key={f.id}>
         <b>{f.id} 点</b>　{f.maxRent<0?'按当前订单假设，免租仍有亏损。':'按当前订单假设，保本月租上限 '+fmt(f.maxRent)+' 元。'}
@@ -536,13 +499,15 @@ function Report({data,onSite}: Props) {
 
 export default function Insights(props: Props) {
   const {page,data:{network,settings},onBack} = props
+  const project=useProject(props.data)
   const {start,status,disabled}=useReportAction(props.data)
   const waiting = useApp(state=>state.busy||state.pending)
   const lab = page==='lab'
   const save = (mode:'print'|'download')=>{
     start(mode,async signal=>{
-      const {markdown}=await api<{markdown:string}>('report',{network,settings},signal)
-      if(typeof markdown!=='string' || !markdown.trim()) throw Error('报告内容为空')
+      const {markdown:base}=await api<{markdown:string}>('report',{network,settings},signal)
+      if(typeof base!=='string' || !base.trim()) throw Error('报告内容为空')
+      const markdown=base+'\n\n'+projectReport(project,true)
       const previous=useApp.getState().history.at(-1)?.data
       if(!previous)return markdown
       const delta=changeTrace(previous,props.data)

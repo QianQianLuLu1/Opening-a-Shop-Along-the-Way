@@ -100,7 +100,7 @@ function localPage(n:Network,q:Query):Results{
    if(n.exits.includes(p))return ['150000',profile.from]
    if(n.offices.includes(p))return [n.industry==='tea'?p.name.includes('影')?'080000':'060000':'120000',profile.to]
    if(n.amenities.includes(p))return [({'公交站':'150000','商务园区':'120000','餐厅':'050000','休闲娱乐':'080000'} as Record<string,string>)[p.group!]||'070000',p.group!]
-   return [n.industry==='convenience'?'060000':'050000',profile.store+(n.stores.includes(p)?' 已有门店':' 竞品')+(n.industry==='tea'?' 奶茶':'')]
+   return [n.industry==='pharmacy'?'090000':['convenience','fruit'].includes(n.industry)?'060000':'050000',profile.store+(n.stores.includes(p)?' 已有门店':' 竞品')+(n.industry==='tea'?' 奶茶':'')]
  }
  const rows=allPoints(n).filter(p=>{
    if(p.observed)return false

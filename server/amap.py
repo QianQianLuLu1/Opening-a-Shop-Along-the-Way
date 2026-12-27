@@ -351,7 +351,7 @@ class AMap:
         init = await self._rpc("initialize", {
             "protocolVersion": self._version,
             "capabilities": {},
-            "clientInfo": {"name": "shunlu-store", "version": "4.0.0"},
+            "clientInfo": {"name": "shunlu-store", "version": "5.0.0"},
         })
         version = init.get("protocolVersion")
         if version not in {"2025-03-26", "2025-06-18", "2025-11-25"}:

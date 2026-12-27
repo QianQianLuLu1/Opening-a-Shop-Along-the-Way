@@ -506,6 +506,17 @@ def _existing_summary(result):
             "新增覆盖 0 条，新增月租 0 元。")
 
 
+def _investment_line(f):
+    if f.get("investment") is None:
+        return f"{f['id']} 店待补充装修、设备、加盟与转让费用。"
+    cash = "待补充押金" if f["capital"] is None else _money(f["capital"]) + " 元"
+    period = f"{f['payback'][1]:g} 个月" if f["payback"][1] is not None else "无法回本"
+    roi = f"{f['annualRoi'][1]:g}%" if f["annualRoi"][1] is not None else "不适用"
+    risk = "订单减少 20% 后亏损。" if f["conservative"] < 0 else ""
+    return (f"{f['id']} 店启动资金 {cash}，基准月结余 {_money(f['base'])} 元，"
+            f"回本期 {period}，静态年回报率 {roi}。{risk}")
+
+
 def respond(text, net, s, r, patch, focus=None):
     b=r["balanced"] if s.strategy=="balanced" else r["best"]
     second=r.get("alternatives",{}).get("runnerUp", r["second"] if b==r["best"] else r["best"])
@@ -516,6 +527,10 @@ def respond(text, net, s, r, patch, focus=None):
         first = "暂不新增门店。" + _existing_summary(r)
     elif patch:
         first=f"按最多 {s.count} 家、月租预算 {_money(s.budget)} 元、绕行 {s.limit} 秒重新测算。"+first
+    if re.search("回本|投资回报|启动资金|经营风险|对比铺位|比较铺位", text):
+        ids = re.findall(r"(?<![A-Z0-9])([A-T])(?![A-Z0-9]|口)", _normalize(text)) or b["ids"]
+        rows = [f for f in r["finance"] if not ids or f["id"] in ids]
+        return "".join(map(_investment_line, rows)) or "请先在铺位对比中补充经营资料。"
     if not patch and re.search("为什么|为何|没选|同价|没入选|排序依据|推荐理由", text) and not re.search("最近|离地铁近|离站近", text):
         target = _candidate(_normalize(text), net)
         return first + decision_reason(s, r, site_id=target.id if target else focus)
@@ -609,6 +624,9 @@ def report(net, s, r):
             "", "| 点位 | 月租 | 保本单量/日 | 保守月结余 | 基准月结余 | 乐观月结余 |", "|---|---:|---:|---:|---:|---:|"]
     for f in r["finance"]:
         lines.append(f"| {f['id']} | {_money(f['rent'])} | {f['breakEven'] if f['breakEven'] is not None else '无法保本'} | {_money(f['conservative'])} | {_money(f['base'])} | {_money(f['optimistic'])} |")
+    if s.business:
+        lines += ["", "## 单店投入与静态回本", "分店经营参数优先。押金计入启动资金，不计入一次性投入。"]
+        lines += ["- " + _investment_line(f) for f in r["finance"] if f["id"] in s.business]
     lines += _field_lines(net,s,r)
     lines+=["","## 现场核验","- 走一遍直达和经过铺位的目标路线，计时并检查门禁、过街和垂直交通。",
             "- 记录分时段人流、排队长度及门头能见度，核验订单假设。","- 确认房源、租约、转让费、装修成本及物业费后复算。",

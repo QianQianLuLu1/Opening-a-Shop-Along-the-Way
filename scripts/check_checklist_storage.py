@@ -23,7 +23,7 @@ def keys(page):
 
 def to_report(page):
     expect(page.locator(".workspace .stats")).to_be_visible()
-    page.locator(".top nav button:nth-child(3)").click()
+    page.locator(".top nav button[data-view=report]").click()
     expect(page.locator(".in-doc")).to_be_visible()
     expect(page.locator(".in-todo")).to_have_count(4)
     expect(page.locator(".in-storage")).to_be_visible()

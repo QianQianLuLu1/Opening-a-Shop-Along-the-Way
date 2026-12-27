@@ -32,7 +32,7 @@ class OnlineOptions(_FiniteModel):
 
 
 POI_ID_PATTERN = r"^[A-Za-z0-9_-]{1,128}$"
-Industry = Literal["coffee", "tea", "convenience"]
+Industry = Literal["coffee", "tea", "convenience", "restaurant", "fastfood", "bakery", "pharmacy", "fruit"]
 
 
 class Indoor(_FiniteModel):
@@ -119,7 +119,42 @@ class RouteReview(_FiniteModel):
     coords: str = Field(min_length=1, max_length=96)
 
 
+class ShopBudget(_FiniteModel):
+    """Only assumptions adopted for a calculation. Personal field data stays local."""
+    model_config = ConfigDict(extra="forbid")
+    availability: Literal["available", "unknown", "unavailable"] = "unknown"
+    price: float | None = Field(default=None, ge=0, le=1e6)
+    variable: float | None = Field(default=None, ge=0, le=1e6)
+    fixed: float | None = Field(default=None, ge=0, le=1e9)
+    orders: int | None = Field(default=None, ge=0, le=1e6)
+    days: int | None = Field(default=None, ge=1, le=31)
+    renovation: float | None = Field(default=None, ge=0, le=1e9)
+    equipment: float | None = Field(default=None, ge=0, le=1e9)
+    franchise: float | None = Field(default=None, ge=0, le=1e9)
+    transfer: float | None = Field(default=None, ge=0, le=1e9)
+    deposit: float | None = Field(default=None, ge=0, le=1e9)
+
+    @field_validator("price", "variable", "fixed", "renovation", "equipment", "franchise", "transfer", "deposit")
+    @classmethod
+    def amount(cls, value):
+        return None if value is None else _currency(value)
+
+
+class InvestmentLimits(_FiniteModel):
+    model_config = ConfigDict(extra="forbid")
+    availableOnly: bool = False
+    maxPayback: int | None = Field(default=None, ge=1, le=1200)
+    maxCapital: float | None = Field(default=None, ge=0, le=2e10)
+
+    @field_validator("maxCapital")
+    @classmethod
+    def amount(cls, value):
+        return None if value is None else _currency(value)
+
+
 class Settings(_FiniteModel):
+    business: dict[str, ShopBudget] = Field(default_factory=dict, max_length=20, exclude_if=lambda v: not v)
+    limits: InvestmentLimits | None = Field(default=None, exclude_if=lambda v: v is None)
     priorities: Priorities = Field(default_factory=Priorities)
     strategy: Literal["coverage", "balanced"] = "coverage"
     budget: float = Field(default=60000, ge=0, le=1e9)

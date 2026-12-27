@@ -249,9 +249,9 @@ def verify(browser, origin, flat=False, graphics_failure=False):
     assert not audit("a.animated")
     page.emulate_media(reduced_motion="no-preference")
     wait("a.animated")
-    click("nav button:nth-child(2)")
+    click("nav button[data-view=lab]")
     wait("!a.animated")
-    click("nav button:nth-child(1)")
+    click("nav button[data-view=desk]")
     wait("a.animated")
     click(".scene-legend .legend-title button")
     with page.expect_request(origin+"/api/route") as route:

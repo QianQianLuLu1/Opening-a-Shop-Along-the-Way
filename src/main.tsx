@@ -20,17 +20,26 @@ import './pivot.css'
 import './materials.css'
 // The standalone build embeds the document icon as a data URL.
 const brandMark=document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.href
-const tabs=[['desk','选址工作台',Map],['lab','验证实验室',FlaskConical],['report','决策报告',FileText]] as const
+import {financialAnswer} from './project'
+import {ProjectPages,ProjectEntry,StartActions} from './ProjectPages'
+const ProjectDialogs=React.lazy(()=>import('./ProjectDialogs').then(x=>({default:x.ProjectDialogs})))
+import {useBound,useProject,useProjects,startLibrary,openDialog,useDemo} from './projectStore'
+import {Columns3,Wallet} from 'lucide-react'
+import './projects.css'
+
+const tabs=[['desk','选址工作台',Map],['properties','铺位对比',Columns3],['analysis','经营分析',Wallet],['lab','验证实验室',FlaskConical],['report','决策报告',FileText]] as const
 function Top(){
  const {data,view,goto,show,opening,onlineError,taskSource,tour}=useApp()
+ const active=useProjects(s=>s.projects[s.active??""]?.value)
+ const real=!!active&&!active.demo&&!tour
  const nav=useIndicator<HTMLElement>(view)
  return <header className="top" data-surface="bar">
   <a className="skip" href="#main-panel">跳至内容</a>
   <h1><button className="brand" onClick={()=>goto('desk')}><img src={brandMark} alt=""/>顺路开店</button></h1>
-  <nav ref={nav} aria-label="主导航">{tabs.map(([id,name,Icon])=><button key={id} disabled={!!opening||taskSource==='city'} aria-current={view===id?'page':undefined} className={view===id?'current':''} onClick={()=>goto(id)}><Icon size={17}/>{name}</button>)}</nav>
-  <div className="right"><SessionTools/>{!tour&&<IndustrySwitch/>}<button title={standAlone?'演示模式与外观':'切换演示模式与配置高德地图'} disabled={!!tour} aria-haspopup="dialog" className={'sample '+(data!.network.source==='live'?'connected':'')+(onlineError?' has-warning':'')} onClick={()=>show('city')}><i/>{data!.network.source==='demo'?'合成演示':'在线演示'}<ChevronDown size={13}/></button>
-  <button className="help" aria-label="使用帮助" onClick={()=>show('help')}><CircleHelp size={20}/></button>
-  <button className="head-user" aria-label="经营参数" disabled={!!tour} onClick={()=>show('cost')}><Coffee size={18}/></button></div>
+  <nav ref={nav} aria-label="主导航">{tabs.map(([id,name,Icon])=><button key={id} data-view={id} disabled={!!opening||taskSource==='city'||!!tour&&['properties','analysis'].includes(id)} aria-current={view===id?'page':undefined} className={view===id?'current':''} onClick={()=>goto(id)}><Icon size={17}/><span>{name}</span></button>)}</nav>
+  <div className="right"><ProjectEntry/>{(!real||data!.network.source==='live')&&<SessionTools/>}{!tour&&!real&&<IndustrySwitch/>}<button title={standAlone?'演示模式与外观':'切换演示模式与配置高德地图'} disabled={!!tour} aria-haspopup="dialog" className={'sample '+(data!.network.source==='live'?'connected':'')+(onlineError?' has-warning':'')} onClick={()=>real&&data!.network.source==='demo'?openDialog('library'):show('city')}><i/>{real&&data!.network.source==='demo'?'实勘项目':data!.network.source==='demo'?'合成演示':'在线演示'}<ChevronDown size={13}/></button>
+  <button className="help" aria-label="使用帮助" onClick={()=>real?openDialog('guide'):show('help')}><CircleHelp size={20}/></button>
+  <button className="head-user" aria-label="经营参数" disabled={!!tour} onClick={()=>real?openDialog('rules'):show('cost')}><Coffee size={18}/></button></div>
  </header>
 }
 function Badge(){return <div className="agentbadge"><Sparkles size={17} fill="currentColor"/></div>}
@@ -43,6 +52,8 @@ function Reply({text}:{text:string}){
 }
 function Chat(){
  const {data,ask,show,busy,pending,llmConfig,messages,goto,init,task,panel,view}=useApp()
+ const project=useProject(data!)
+ const links=useBound(project,data!)
  const modelLabel=llmConfig.source==='none'?'本地分析':llmConfig.model
  const {network:n,result:r,settings:s}=data!,b=currentPlan(data!),diff=b.gain-r.baseline.gain
  const [q,setQ]=useState('')
@@ -101,15 +112,19 @@ function Chat(){
    if(!question.trim()){setEmpty(true);composer.current?.focus();return}
    setEmpty(false)
    followEnd.current=true
-   void ask(question)
+   if(/回本|投资回报|回报率|启动资金|经营风险|比较铺位|对比铺位|门前客流|ROI/i.test(question)&&!/改为|改成|设为|调整|降到|上调|下调|再多|切换|撤销|排除/.test(question)){
+     const a=(project.demo?'合成演示':'本机项目')+' · '+financialAnswer(project,question,links)
+     ui({messages:[...state.messages,{q:question.trim(),a}]})
+   }else void ask(question)
    if(clear)setQ('')
  }
  const follow=s.count===0?['哪里有覆盖缺口？','把绕行上限改为 2 分钟','最多开 1 家']:
    ['先复核哪一条？','两套方案怎么选？',b.ids.length>1?'比较 '+b.ids.slice(0,2).join(' 和 ')+' 的竞品':'周边有什么配套？','哪里有覆盖缺口？','把绕行上限改为 2 分钟']
  return <aside className="chat side">
-  <div className="side-title"><Badge/><h2><label htmlFor="site-question">选址助手</label></h2><button title="恢复杭州示例" aria-label="恢复杭州示例" disabled={task==='restore'} aria-busy={task==='restore'} onClick={init}>
+  <div className="side-title"><Badge/><h2><label htmlFor="site-question">选址助手</label></h2><button title="恢复杭州示例" aria-label="恢复杭州示例" disabled={task==='restore'} aria-busy={task==='restore'} onClick={project.demo?init:()=>void useDemo()}>
     {task==='restore'?<Spinner/>:<RotateCcw size={16}/>}
   </button></div>
+  <StartActions/>
   <div className="messages" ref={thread} onWheel={interrupt} onPointerDown={interrupt} onKeyDown={interrupt} onScroll={e=>{
     const box=e.currentTarget
     if(scrolling.current||!box.clientHeight)return
@@ -247,7 +262,13 @@ function WorkspacePanels(){
  const tour=useApp(state=>state.tour)
  return <>{tour?<DecisionTour/>:<Chat/>}<div className="middle"><MapView key={mapEpoch}/><MobilePivot/><Controls/></div><Results/></>
 }
-function App(){
+function LoadedApp({entry}:{entry:NonNullable<ReturnType<typeof useApp.getState>['data']>}){
+ const p=useProject(entry)
+ const links=useBound(p,entry)
+ const opening=useApp(s=>s.opening)
+ const projectDialog=useProjects(s=>s.dialog)
+ const detached=!p.demo&&!Object.keys(links).length&&!opening
+
  const {view,panel,data,init,failure,traceRoute,goto,show,modal,tipKind,reviewSite,tour}=useApp()
  function selectPanel(next:typeof panel){
    if(next!==panel)ui({panel:next,...(tipKind==='success'?{tip:''}:{})})
@@ -255,7 +276,7 @@ function App(){
  const review=useExit(reviewSite)
  useNavigationMotion(view,panel)
  if(!data)return failure?<WorkspaceFailure message={failure} retry={init}/>:null
- const desk=view==='desk'
+ const desk=view==='desk'&&!detached
  return <>
  <Top/>
  {/* Retain the map projection, scroll positions and unfinished question across
@@ -264,12 +285,19 @@ function App(){
   <WorkspacePanels/>
   <div className="mobile-nav" data-surface="bar" role="group" aria-label="工作台面板">{([['chat',MessageCircle,'助手'],['map',Map,'地图'],['result',ChartNoAxesCombined,'方案']] as const).map(([p,I,l])=><button key={p} aria-pressed={p===panel} data-nav={p} className={p===panel?'selected':''} onClick={()=>selectPanel(p)}><I size={18}/>{l}</button>)}</div>
  </main>
- {!desk&&<main id="main-panel" tabIndex={-1} className="insight-body"><AnalysisView key={view} page={view} data={data} onBack={()=>goto('desk')} onSite={id=>{goto('desk');show('site',id)}} onRoute={traceRoute}/></main>}
+ {view==='properties'||view==='analysis'||detached?<ProjectPages data={entry} p={p} key={p.id+'-'+view}/>:view!=='desk'&&<main id="main-panel"  tabIndex={-1} className="insight-body"><AnalysisView key={view} page={view} data={data} onBack={()=>goto('desk')} onSite={id=>{goto('desk');show('site',id)}} onRoute={traceRoute}/></main>}
  <Modals/>
+ {projectDialog&&<React.Suspense fallback={<div className="v5-wait" role="status">载入项目…</div>}><ProjectDialogs data={entry}/></React.Suspense>}
  {review.item&&!modal&&<FieldDialog key={review.item} id={review.item} closing={review.closing}/>}
  <Notice/>
  <TaskProgress/>
  </>
+}
+function App(){
+  const {data,init,failure}=useApp()
+  useLayoutEffect(()=>{if(data)void startLibrary()},[!!data])
+  if(!data)return failure?<WorkspaceFailure message={failure} retry={init}/>:null
+  return <LoadedApp entry={data}/>
 }
 void useApp.getState().init()
 createRoot(document.getElementById('root')!).render(

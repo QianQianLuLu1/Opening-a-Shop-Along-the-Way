@@ -37,7 +37,7 @@ from .sample import demo_network, refresh_demo
 from .engine import solve
 from .advisor import scenario_intent, scenario_answer, respond, report
 
-app = FastAPI(title="顺路开店", version="4.0")
+app = FastAPI(title="顺路开店", version="5.0")
 providers_lock = asyncio.Semaphore(2)
 ledger = deque()
 sessions = amap_config.Sessions[AMapConfig]()

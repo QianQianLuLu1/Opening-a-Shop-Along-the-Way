@@ -1,4 +1,4 @@
-"""Build an offline V4 judging page from the same React application and synthetic cases."""
+"""Build an offline V5 judging page from the same React application and synthetic cases."""
 from __future__ import annotations
 
 import argparse
@@ -41,17 +41,17 @@ def render() -> bytes:
     styles = re.sub(r"</style", r"<\\/style", assets["bundle.css"], flags=re.I)
     cases = {kind: {"network": demo_network(kind).model_dump(), "settings": defaults(kind).model_dump()}
              for kind in PROFILES}
-    if set(cases) != {"coffee", "tea", "convenience"} or any(
+    if len(cases) != 8 or any(
             item["network"]["source"] != "demo" for item in cases.values()):
-        raise SystemExit("离线页面只能使用三种业态的合成样板。")
+        raise SystemExit("离线页面只能使用八种业态的合成样板。")
     data = json.dumps(cases, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("<", r"\u003c")
     icon = "data:image/svg+xml;base64," + b64encode((ROOT / "public/mark.svg").read_bytes()).decode()
     page = (ROOT / "index.html").read_text("utf-8")
     entry = '<script type="module" src="/src/main.tsx"></script>'
     if (page.count(entry) != 1 or page.count("/mark.svg") != 1 or page.count("</head>") != 1
             or f'<meta name="application-version" content="{VERSION}">' not in page
-            or "waitSeconds" not in script or "inspections" not in script):
-        raise SystemExit("网页入口或版本与 V4 离线演示不符。")
+            or "waitSeconds" not in script or "inspections" not in script or "shunlu-projects-v1" not in script):
+        raise SystemExit("网页入口或版本与 V5 离线演示不符。")
     policy = ('<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
               "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; "
               "font-src data:; frame-src 'self' blob:; connect-src 'none'; base-uri 'none'; "
@@ -69,24 +69,25 @@ def render() -> bytes:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="构建顺路开店 V4 单文件离线演示。")
-    parser.add_argument("--output", type=Path, default=OUTPUT / "顺路开店-V4-浏览器演示.html")
+    parser = argparse.ArgumentParser(description="构建顺路开店 V5 单文件离线演示。")
+    parser.add_argument("--output", type=Path, default=OUTPUT / "顺路开店-V5-浏览器演示.html")
     checks = parser.add_mutually_exclusive_group()
     checks.add_argument("--check", action="store_true", help="仅在内存中构建和检查，不写文件")
-    checks.add_argument("--smoke", action="store_true", help="用 Edge 断网打开生成的 HTML，验证 V4 演示流程")
+    checks.add_argument("--smoke", action="store_true", help="用 Edge 断网打开生成的 HTML，验证 V5 演示流程")
     args = parser.parse_args()
     dest = args.output
     if not args.check and (dest.suffix.lower() != ".html" or dest.exists()):
         parser.error("请用 --output 指定尚未存在的 HTML 文件。")
     page = render()
-    print("V4 单文件演示", len(page), "字节  SHA256", sha256(page).hexdigest())
+    print("V5 单文件演示", len(page), "字节  SHA256", sha256(page).hexdigest())
     if args.check:
         return
     with staged_output(dest) as stage:
         stage.write_bytes(page)
         if args.smoke:
-            subprocess.run([sys.executable, "-B", "-X", "utf8", str(ROOT / "scripts/check_v4.py"),
-                            stage.resolve().as_uri()], check=True, cwd=ROOT, timeout=180)
+            for script in ("check_v4.py", "check_v5.py"):
+                subprocess.run([sys.executable, "-B", "-X", "utf8", str(ROOT / "scripts" / script),
+                                stage.resolve().as_uri()], check=True, cwd=ROOT, timeout=180)
     print(dest)
 
 

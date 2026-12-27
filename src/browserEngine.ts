@@ -1,4 +1,5 @@
 /** Browser-only counterpart of server/engine.py. No network requests or storage. */
+import {shopFinance,investmentWindow} from './businessMath.ts'
 import type { Network, Plan, Point, Result, Route, Settings, Context, Inspection } from './types'
 
 // Python round(x) and NumPy's decimal rounding use ties-to-even.
@@ -98,7 +99,12 @@ function inspections(routes:Route[],plan:Plan,other:Plan|null,singles:Plan[],sto
 }
 
 function evidence(n:Network,s:Settings,eligible:Point[]):Context {
-  const groups={coffee:['商务园区','公交站'],tea:['餐厅','休闲娱乐'],convenience:['社区服务','快递站']}[n.industry]
+  const groups={coffee:['商务园区','公交站'],tea:['餐厅','休闲娱乐'],convenience:['社区服务','快递站'],
+   restaurant:['休闲娱乐','公交站'],
+   fastfood:['便利店','公交站'],
+   bakery:['咖啡','购物中心'],
+   pharmacy:['社区服务','诊所'],
+   fruit:['快递站','社区服务']}[n.industry]
   const known=(p:Point,k:string)=>n.source==='demo'||n.sampled[p.id]?.includes(k)
   const hasAmenities=eligible.every(p=>groups.every(k=>known(p,k)))
   const hasRivals=eligible.every(p=>known(p,'competition'))
@@ -175,6 +181,19 @@ export function solve(n:Network,s:Settings):Result {
   }))
   const rents=candidates.map(p=>cents(s.rents[p.id]??p.rent))
   const budget=cents(s.budget), size=candidates.length
+  const rawFinance=candidates.map((p,j)=>shopFinance(p.id,rents[j]/100,s,s.business?.[p.id]))
+  const windows=rawFinance.map(f=>investmentWindow(f,s.business?.[f.id],s.limits))
+  const cashCap=s.limits?.maxCapital==null?Infinity:cents(s.limits.maxCapital)
+  function accepts(group:number[],ignore=-1,raised=-1){
+    if(!s.limits)return true
+    let cash=0
+    for(const j of group){
+      const w=windows[j]
+      if(w.reasons.length||(j!==ignore&&(j===raised?even(rents[j]*1.2):rents[j])>w.ceiling))return false
+      cash+=w.cash
+    }
+    return cash<=cashCap
+  }
   const groups=combinations(size,s.count)
   const ids=(ix:number)=>groups[ix].map(j=>candidates[j].id)
   const routes:Route[]=[]
@@ -238,7 +257,7 @@ export function solve(n:Network,s:Settings):Result {
   const table=scores(detours,s.limit)
   const empty=table[table.length-1]
   const order=[...table].sort(compare)
-  const feasible=order.filter(t=>t.group.length<=s.count && t.rent<=budget)
+  const feasible=order.filter(t=>t.group.length<=s.count && t.rent<=budget && accepts(t.group))
   const ranked=feasible.filter(t=>t.weight>0)
   const first=ranked[0]??empty
   function plan(t:Score,matrix=detours):Plan {
@@ -258,36 +277,29 @@ export function solve(n:Network,s:Settings):Result {
   let cost=0
   for(const t of singleRows) {
     if(picks.length>=s.count)break
-    if(t.weight>0 && cost+t.rent<=budget) {picks.push(t.group[0]);cost+=t.rent}
+    if(t.weight>0 && cost+t.rent<=budget && accepts([...picks,...t.group])) {picks.push(t.group[0]);cost+=t.rent}
   }
   const baseline=table.find(t=>t.group.length===picks.length && t.group.every(j=>picks.includes(j)))!
   function threshold(j:number) {
     const rival=feasible.find(t=>!t.group.includes(j))!
     let max=-1
     for(const t of table) {
-      if(t.group.length>s.count || !t.group.includes(j) || t.weight<=0 || t.weight<rival.weight)continue
+      if(t.group.length>s.count || !t.group.includes(j) || t.weight<=0 || t.weight<rival.weight || !accepts(t.group,j))continue
       const loses=t.avg>rival.avg || (t.avg===rival.avg && t.ix>rival.ix)
       const cap=t.weight===rival.weight?Math.min(budget,rival.rent-Number(loses)):budget
       max=Math.max(max,cap-t.rent+rents[j])
     }
+    max=Math.min(max,windows[j].ceiling)
     return max<0?null:Math.floor(max/100)
   }
-  const perDay=(cents(s.price)-cents(s.variable))*s.days
-  const fixed=cents(s.fixed), contribution=s.orders*perDay
-  const finance=candidates.map((p,j)=>{
-    const overhead=fixed+rents[j]
-    return {id:p.id,rent:rents[j]/100,threshold:threshold(j),
-      breakEven:perDay>0?Math.ceil(overhead/perDay):null,
-      maxRent:(contribution-fixed)/100,conservative:(even(contribution*4/5)-overhead)/100,
-      base:(contribution-overhead)/100,optimistic:(even(contribution*6/5)-overhead)/100}
-  })
+  const finance=rawFinance.map((f,j)=>({...f,threshold:threshold(j)}))
   // Re-evaluate costs or weights without recomputing a walking matrix.
   function select(rows:Score[], cap=budget, raise=-1, exit='', close=false):Selection {
     let winner:Selection={ix:empty.ix,weight:0,avg:0,rent:0,gain:0}
     for(const t of rows){
       if(t.group.length>s.count || !t.added.length)continue
       const rent=t.rent+(raise>=0 && t.group.includes(raise)?even(rents[raise]*1.2)-rents[raise]:0)
-      if(rent>cap)continue
+      if(rent>cap || !accepts(t.group,-1,raise))continue
       let weight=t.weight,avg=t.avg,gain=t.added.length
       if(exit){
         let w=0,time=0
@@ -330,7 +342,7 @@ export function solve(n:Network,s:Settings):Result {
   if(outside) warnings.push(outside+' 条详细复核的直达用时超过 15 分钟，相关经店路径按未知处理。')
   if(unknown) warnings.push(unknown+' 条样本存在未核实路段，按确定新增下界排序。')
   if(s.count>0&&!ranked.length) warnings.push('当前约束下没有可确认新增覆盖的可行组合，建议暂缓开店。')
-  if(perDay<=0) warnings.push('单均贡献不为正，当前经营假设无法通过增加单量保本。')
+  if(s.price<=s.variable) warnings.push('单均贡献不为正，当前经营假设无法通过增加单量保本。')
   const plans=ranked.slice(0,10).map(t=>plan(t))
   const context=evidence(n,s,candidates),factors=candidates.map(p=>context.sites[p.id].factor)
   function adjusted(row:Score,matrix:number[][]){
@@ -351,7 +363,10 @@ export function solve(n:Network,s:Settings):Result {
   context.balancedValue=weighted.values.get(balanced)??0
   const best=plan(first),other=plan(balanced),singles=singleRows.map(t=>plan(t))
   const active=s.strategy==='balanced'?other:best,second=plans[1]??null
-  const gap=coverageGap(routes,active,singles,s)
+  const eligible=singles.filter((_,i)=>accepts(singleRows[i].group))
+  const activeIndices=(s.strategy==='balanced'?balanced:first).group
+  const extras=eligible.filter(p=>accepts([...activeIndices,candidates.findIndex(c=>c.id===p.ids[0])]))
+  const gap=coverageGap(routes,active,extras,s)
   // An increased queue can only worsen portfolios containing that site.
   // Stop at the first unaffected alternative and keep the original tie order.
   const trialOrder=s.strategy==='balanced'?weighted.order:ranked
@@ -434,7 +449,7 @@ export function solve(n:Network,s:Settings):Result {
     trials.set(id,result)
     return result
   }
-  const checks=inspections(routes,active,rival,singles,n.stores,s,trial)
+  const checks=inspections(routes,active,rival,eligible,n.stores,s,trial)
   return {best,balanced:other,context,gap,inspections:checks,alternatives:{runnerUp:rival,bySite},second,baseline:plan(baseline),singles,
     plans,total:routes.length,existing:routes.filter(r=>r.old).length,checked:feasible.length-1,
     uncertain:unknown,routes,finance,stability,methods,warnings}

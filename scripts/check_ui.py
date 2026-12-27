@@ -62,7 +62,7 @@ def verify(browser,url):
     wait_stats("+14")
     click(".reset")
     wait_stats("+17")
-    click('nav button:nth-child(2)')
+    click('nav button[data-view=lab]')
     wait_ready()
     click('button[aria-label="M3-O8 经 C 的绕行证据"]')
     expect(p.locator('.route-workbench[open] .route-summary')).to_contain_text('165 秒')
@@ -110,7 +110,7 @@ def verify(browser,url):
         click('dialog[open] .primary')
     wait_ready()
     expect(p.locator('.pin.stores')).to_have_count(1)
-    click('nav button:nth-child(3)')
+    click('nav button[data-view=report]')
     wait_ready()
     click('.in-todo')
     with p.expect_download() as d:
@@ -124,7 +124,7 @@ def verify(browser,url):
     for w,h in [(1440,900),(1024,768),(820,1180),(768,1024),(390,844),(320,680)]:
         p.set_viewport_size(dict(width=w,height=h))
         for i in (1,2,3):
-            click('nav button:nth-child('+str(i)+')')
+            click('nav button[data-view='+('desk','lab','report')[i-1]+']')
             assert p.evaluate("document.documentElement.scrollWidth<=window.innerWidth"),(w,i,'transition')
             wait_ready()
             expect(p.locator(['.workspace .mapview','.in-chart','.in-buttons'][i-1])).to_have_count(1)
@@ -146,7 +146,7 @@ if __name__=="__main__":
     with sync_playwright() as pw:
         b=pw.chromium.launch(channel="msedge",headless=True)
         if opts.standalone:
-            verify(b,(Path(__file__).resolve().parents[1]/'deliverables/V4/顺路开店-V4-浏览器演示.html').as_uri())
+            verify(b,(Path(__file__).resolve().parents[1]/'deliverables/V5/顺路开店-V5-浏览器演示.html').as_uri())
         else:
             verify(b,opts.url)
         b.close()

@@ -29,6 +29,16 @@ process.stdout.write(JSON.stringify(output))
 
 
 def examples():
+    cost = dict(renovation=60000, equipment=30000, franchise=10000,
+                transfer=20000, deposit=30000, availability="available")
+    for cap in (None, 300000, 299999.99, 0):
+        for months in (None, 10, 11, 12):
+            for strategy in ("coverage", "balanced"):
+                budget = {"B": cost, "C": cost, "H": {**cost, "orders": 0},
+                          "A": {"renovation": 0}, "E": {**cost, "availability": "unavailable"}}
+                settings = Settings(business=budget, strategy=strategy,
+                                    limits=dict(maxCapital=cap, maxPayback=months, availableOnly=True))
+                yield f"invest-{cap}-{months}-{strategy}", demo_network(), settings, False
     for industry in PROFILES:
         for weights in [(60,20,20),(0,0,1),(0,1,0),(100,0,0),(25,25,50)]:
             network = demo_network(industry)

@@ -79,7 +79,8 @@ async def check(app) -> int:
                 raise RuntimeError("未找到预构建的前端资源，请重新解压。")
             for asset in assets:
                 (await client.get(asset)).raise_for_status()
-        for industry in ("coffee", "tea", "convenience"):
+        from server.profiles import PROFILES
+        for industry in PROFILES:
             demo = await client.get("/api/demo", params={"industry": industry})
             demo.raise_for_status()
             data = demo.json()
@@ -95,7 +96,7 @@ async def check(app) -> int:
                 trial.raise_for_status()
                 if not probe["after"] or trial.json()["best"] != probe["after"]:
                     raise RuntimeError("等待时间临界点复算不一致。")
-    print("自检通过。网页资源、API、三种业态、两套方案与等待时间复算均正常。")
+    print("自检通过。网页资源、API、八种业态、两套方案与等待时间复算均正常。")
     return 0
 
 
@@ -127,7 +128,7 @@ def check_web_files() -> None:
     try:
         check_web_build({"dist/index.html": ROOT / "dist/index.html", **assets})
     except SystemExit as error:
-        raise RuntimeError("网页与 V4 不匹配。请完整解压新包，源码版请运行 npm run build。") from error
+        raise RuntimeError("网页与 V5 不匹配。请完整解压新包，源码版请运行 npm run build。") from error
 
 
 def serve() -> int:

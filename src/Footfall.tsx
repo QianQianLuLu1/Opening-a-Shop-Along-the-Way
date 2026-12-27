@@ -3,6 +3,8 @@ import {ArrowRight} from 'lucide-react'
 import {useApp,ui} from './store'
 import type {Footfall, Network} from './types'
 import './footfall.css'
+import {activeProject,saveProject,useProject} from './projectStore'
+import {insertRow,today} from './project'
 
 const defaults=['08:00','12:00','18:00']
 const validTime=/^(?:[01]\d|2[0-3]):[0-5]\d$/
@@ -10,7 +12,9 @@ const minutes=(value:string)=>Number(value.slice(0,2))*60+Number(value.slice(3))
 const hasSlot=(t:Footfall,i:number)=>Object.values(t.counts).some(v=>v[i]!=null)
 
 export function FootfallEditor({network,disabled}:{network:Network,disabled:boolean}){
- const {show,tally}=useApp()
+ const {show,tally,data}=useApp()
+ const p=useProject(data!)
+ const [store,archive]=useState(!!activeProject())
  const [error,setError]=useState('')
  const [confirm,setConfirm]=useState(false)
  const slots=tally?.times??defaults
@@ -40,12 +44,25 @@ export function FootfallEditor({network,disabled}:{network:Network,disabled:bool
    const next={day:get('day'),times,counts,slot:tally?.slot??0}
    if(!hasSlot(next,next.slot))next.slot=times.findIndex((_,i)=>hasSlot(next,i))
    if(next.slot<0){setError('请至少录入一处人次。未采集的格子可以留空。');return}
+   if(store){
+     if(!next.day){setError('请填写采样日期后再保存至项目。');return}
+     try{
+       let draft=p
+       for(const [id,row] of Object.entries(counts))for(const [slot,people] of row.entries()){
+         if(people==null)continue
+         const time=times[slot]
+         draft={...draft,flow:draft.flow.filter(x=>x.kind!=='origin'||x.id!==id||x.date!==next.day||x.time!==time)}
+         draft=insertRow(draft,'flow',{kind:'origin',id,date:next.day,time,people,source:p.demo?'合成演练':'地图实勘'})
+       }
+       saveProject(draft)
+     }catch(e){setError((e as Error).message);return}
+   }
    ui({tally:next,heatScope:'field',topic:'heat',focus:undefined})
    show()
  }
  return <form className="foot-editor" autoComplete="off" onSubmit={commit} onInput={()=>{setError('');setConfirm(false)}} noValidate>
    <p>以同一天、同一方向为准。每个起点从表头时间开始数 15 分钟，填经过人次。未采集留空，确认无人经过填 0。</p>
-   <label className="foot-date">采样日期（选填）<input type="date" name="day" defaultValue={tally?.day}/></label>
+   <label className="foot-date">采样日期（选填）<input type="date" name="day" defaultValue={tally?.day??today()}/></label>
    <table><thead><tr><th scope="col">起点</th>{slots.map((t,i)=>
       <th key={i} scope="col"><input aria-label={'第 '+(i+1)+' 段开始时间'} name={'time'+i} defaultValue={t} maxLength={5}/></th>)}</tr></thead>
    <tbody>{network.exits.map(p=><tr key={p.id}>
@@ -53,7 +70,8 @@ export function FootfallEditor({network,disabled}:{network:Network,disabled:bool
      {slots.map((_,i)=><td key={i}><input aria-label={p.id+' 第 '+(i+1)+' 段人次'} type="text" inputMode="numeric"
         name={p.id+'-'+i} placeholder="—" defaultValue={tally?.counts[p.id]?.[i]??''}/></td>)}
    </tr>)}</tbody></table>
-   <p className="notice">{network.source==='demo'?'当前为合成起点，仅供演练。':''}只在本页展示，不上传、不参与评分。刷新、恢复示例、重载在线地图或切换业态后清空。</p>
+   <label className="v5-archive"><input type="checkbox" checked={store} onChange={e=>archive(e.target.checked)}/>同时保存到本机项目</label>
+   <p className="notice">{network.source==='demo'?'当前为合成起点，仅供演练。':''}{store?'按日期、起点、时段更新已有记录，空白不覆盖。可在铺位对比查看多日记录，预览后采用客流加权。':'只在本页显示，不上传。刷新或重载地图会清空。'}</p>
    {error&&<p role="alert">{error}</p>}
    <button type="submit" disabled={disabled} className="primary">查看分时热力 <ArrowRight size={15}/></button>
    {!!tally&&<button type="button" className="secondary" disabled={disabled} onClick={()=>{

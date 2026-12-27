@@ -107,7 +107,7 @@ type TaskSource='city'|'import'|'add'|'move'|'reset'|'edit'|'slider'|'scenario'
 // Only a new online analysis can carry a point draft. Refreshes use the
 // existing network, with a distinct action for a confirmed anchor change.
 type AnalysisJob=
-  | {source:'city',target:AnalysisTarget,sites?:InitialSites,network?:never}
+  | {source:'city',target:AnalysisTarget,sites?:InitialSites,projectDefaults?:OnlineInput['projectDefaults'],network?:never}
   | {source:'import'|'add'|'move'|'anchor',network:Network}
 // One active writer. Keep the locks used by the controls derived from its identity.
 function activity(task?:Task,taskSource?:TaskSource){
@@ -318,7 +318,7 @@ function verified(current:State['checks'],network:Network){
 }
 
 function defaultsFor(kind:Industry,base?:Settings){
-  return base?{...base,...profiles[kind].finance,days:30,closed:[],exclude:[],rents:{},weights:{},waitSeconds:{},reviews:[],fieldNotes:{},observedSites:[],strategy:'coverage' as const,priorities:{coverage:60,amenities:20,competition:20}}:base
+  return base?{...base,...profiles[kind].finance,days:30,closed:[],exclude:[],rents:{},weights:{},business:undefined,limits:undefined,waitSeconds:{},reviews:[],fieldNotes:{},observedSites:[],strategy:'coverage' as const,priorities:{coverage:60,amenities:20,competition:20}}:base
 }
 export const useApp=create<State>((set,get)=>({
   ...clearScenario,
@@ -540,7 +540,7 @@ export const useApp=create<State>((set,get)=>({
       if(!config.live||!config.jsKey)throw new OnlineError('请补全高德 Web 服务 Key、JS API Key 和安全密钥。','config')
       if(start){
         set({checking:false})
-        return get().run({source:'city',target:{city,area,centerPoiId,industry:input.industry},sites:input.sites})
+        return get().run({source:'city',target:{city,area,centerPoiId,industry:input.industry},sites:input.sites,projectDefaults:input.projectDefaults})
       }
       await onlineApi('amap/test',{city,area},signal)
       signal.throwIfAborted()
@@ -616,7 +616,7 @@ export const useApp=create<State>((set,get)=>({
     if(live&&data.network.source==='demo')lastDemo=saveDemo(data,get())
     const signal=begin()
     const kind=job.source==='city'?job.target.industry:job.network.industry
-    const settings=network?pruneEvidence(data,network):{...data.settings,...(kind!==data.network.industry?{...profiles[kind].finance,days:30}:{}),closed:[],exclude:[],rents:{},weights:{},waitSeconds:{},reviews:[],fieldNotes:{},observedSites:[]}
+    const settings=network?pruneEvidence(data,network):{...data.settings,...(kind!==data.network.industry?{...profiles[kind].finance,days:30}:{}),...(job.source==='city'?job.projectDefaults:{}),closed:[],exclude:[],rents:{},weights:{},business:undefined,limits:undefined,waitSeconds:{},reviews:[],fieldNotes:{},observedSites:[]}
     const source=job.source==='anchor'?'move':job.source
     const reveal=presentation(source==='city'?320:220,signal)
     const progress={city:'正在准备商圈分析',import:'正在导入门店并重算',add:'正在计算新候选点的覆盖范围',move:'正在更新点位和步行路径'}[source]
@@ -764,7 +764,7 @@ export const useApp=create<State>((set,get)=>({
   change(patch,successMessage,scenario=false,commit){
     const {data,draft,busy,defaults,taskSource,tour,reviewSite}=get()
     if(!data||busy||tour&&!commit?.tour)return
-    const settings={...(draft??data.settings),...patch}
+    const settings=defaults&&patch===defaults?{...defaults}:{...(draft??data.settings),...patch}
     if(patch.rents&&!scenario&&patch!==defaults){
       settings.observedSites=(settings.observedSites??[]).filter(id=>settings.rents[id]===data.settings.rents[id])
     }
@@ -817,9 +817,9 @@ export const useApp=create<State>((set,get)=>({
       set({messages:[...messages,{q,a:prior?'已恢复到 '+label(currentPlan(prior))+'，新增覆盖 '+currentPlan(prior).gain+' 条。':'当前已经是最初的方案。'}]})
       return true
     }
-    const profile=q.match(/(?:切换|改成|换成|改为|换到|想开|切到)(?:到|为)?\s*(咖啡|茶饮|奶茶|便利店)/)
+    const profile=q.match(/(?:切换|改成|换成|改为|换到|想开|切到)(?:到|为)?\s*(咖啡|茶饮|奶茶|便利店|正餐|快餐|烘焙|药店|水果店)/)
     if(profile){
-      const id:Industry=profile[1]==='便利店'?'convenience':profile[1]==='咖啡'?'coffee':'tea'
+      const id=(Object.keys(profiles) as Industry[]).find(k=>profiles[k].name===profile[1])??'tea'
       if(id!==data.network.industry)return get().switchIndustry(id)
     }
     const signal=begin()
@@ -849,4 +849,29 @@ export const useApp=create<State>((set,get)=>({
   }
 }))
 export const ui=useApp.setState
+
+/** A preview is already a complete calculation. Only commit against the original data revision. */
+export function adoptCalculation(before:Data,next:Data) {
+  const state=useApp.getState()
+  if(state.data!==before||state.busy||state.pending||state.tour||state.checking)throw Error('方案已变化，请重新预览')
+  const history=remember(state,before,next.settings)
+  ui({...clearSelection,data:next,history,draft:undefined,probe:undefined,focus:undefined,topic:'overview'})
+}
+export async function restoreDemo(industry:Industry,patch?:Partial<Settings>){
+  const state=useApp.getState()
+  if(state.busy||state.pending||state.checking||state.tour)throw Error('请先结束演示或等待当前计算完成')
+  const signal=begin()
+  ui({...activity('restore'),progress:'正在载入项目'})
+  try{
+    const seed=await api<Data>('demo?industry='+industry,undefined,signal)
+    const settings={...seed.settings,...patch}
+    const data={...seed,settings,result:await api<Data['result']>('simulate',{network:seed.network,settings},signal)}
+    signal.throwIfAborted()
+    lastDemo={data,messages:[],history:[]}
+    ui({...clearSelection,...clearScenario,...activity(),...freshMap(state.mapEpoch),defaults:seed.settings,
+      data,draft:undefined,topic:'overview',panel:'map',focus:undefined,progress:'',onlineTarget:undefined,messages:[],view:'desk'})
+  }finally{
+    if(!signal.aborted)ui({...activity(),progress:''})
+  }
+}
 

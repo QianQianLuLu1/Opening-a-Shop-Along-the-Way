@@ -189,10 +189,11 @@ def local_switch(p, trigger, target, label):
 
 
 def navigate(p, tab):
-    p.locator(f'.top nav button:nth-child({tab})').click()
+    position = {1: 1, 2: 4, 3: 5}[tab]
+    p.locator(f'.top nav button:nth-child({position})').click()
     check_width(p, tab)
     expect(p.locator('.top nav [aria-current=page]')).to_have_count(1)
-    expect(p.locator(f'.top nav button:nth-child({tab})')).to_have_attribute('aria-current', 'page')
+    expect(p.locator(f'.top nav button:nth-child({position})')).to_have_attribute('aria-current', 'page')
 
 
 def dismiss(p):
@@ -295,7 +296,7 @@ def fast_actions(p, offline):
     p.get_by_role('button',name='展开路线复核').click()
     expect(p.locator('.review-leg.first .review-focus')).to_have_attribute('aria-pressed','true')
     dismiss(p)
-    local_switch(p, p.locator('.top nav button').nth(2), '.in-buttons', '决策报告')
+    local_switch(p, p.locator('.top nav button').nth(4), '.in-buttons', '决策报告')
     for key, selector in [('导出', '.in-solid'), ('打印', 'button:first-child')]:
         button = '.in-buttons ' + selector
         if not offline:
@@ -403,7 +404,8 @@ def transitions(p):
     p.wait_for_timeout(240)  # outlive the old exit deadline
     expect(dialog).to_have_count(1)
     if p.url.startswith('file:'):
-        expect(dialog).to_contain_text('仅运行合成案例')
+        expect(dialog).to_contain_text('地图采用合成案例')
+        expect(dialog).to_contain_text('本机比铺和测算')
         expect(dialog.locator('input[type=password]')).to_have_count(0)
         expect(dialog.locator('.primary')).to_be_disabled()
     else:

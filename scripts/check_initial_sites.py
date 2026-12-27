@@ -100,9 +100,9 @@ def verify(page, origin):
     for width in (390,320,1440):
         page.set_viewport_size(dict(width=width,height=850))
         assert form.evaluate("(f)=>f.scrollWidth<=f.clientWidth+1"),width
-    button("茶饮").click()
+    cell("分析业态").select_option("tea")
     expect(form.locator(".own-row")).to_have_count(0)
-    button("咖啡").click()
+    cell("分析业态").select_option("coffee")
     expect(cell("A 名称")).to_have_value("新店甲")
     cell("城市").fill("上海")
     expect(form.locator(".own-row")).to_have_count(0)

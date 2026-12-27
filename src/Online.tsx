@@ -8,6 +8,7 @@ import {play} from './motion'
 import {InitialSites} from './InitialSites'
 import {initialSites,siteErrors,siteKey,useSiteDraft} from './siteDraft'
 import {onlineApi,standAlone,ui,useApp} from './store'
+import {useProjects} from './projectStore'
 import {inspectIndoor} from './amapLayers'
 import {defaultOnlineOptions,distance,profiles,type Industry,type OnlineOptions,type PlaceItem,type PlaceDetail,type Point} from './types'
 import {anchorLabels,placeInfo,walkAnchors,xy,type Item,type WalkAnchor} from './poi'
@@ -141,7 +142,7 @@ export function Online(props:Props){
       <MapPin size={19}/>杭州 · 钱江新城 <small>恢复合成案例</small><ChevronRight size={16}/>
     </button>
     <div>
-      <p>浏览器版仅运行合成案例，数据在本机计算。联网分析需使用完整版并授权高德地图。</p>
+      <p>浏览器版可录入真实铺位并在本机比铺和测算。地图采用合成案例，真实路线请在完整版授权高德后复核。</p>
       <button className="primary" disabled>联网分析</button>
     </div>
   </section>
@@ -192,6 +193,8 @@ function MapSettings({state,closing,active}:Props&{active:boolean}){
  const [params,setParams]=useState(config?.amap?.options??defaultOnlineOptions)
  const scope=siteKey({city,area,centerPoiId:selected?.poiId,industry})
  const draft=useSiteDraft(scope)
+ const sourceProject=useProjects(s=>s.readyForMap&&s.readyForMap===s.active?s.projects[s.readyForMap]?.value:undefined)
+ const project=sourceProject&&siteKey(sourceProject)===scope&&draft.candidates.length?sourceProject:undefined
  const errors=siteErrors(draft)
  const invalidRows=errors.stores.some(Boolean)||errors.candidates.some(Boolean)
  const own=draft.candidates.length
@@ -231,6 +234,7 @@ function MapSettings({state,closing,active}:Props&{active:boolean}){
    const ok=await state.connect({
      industry,city:city.trim(),area:area.trim(),centerPoiId:selected?.poiId,options:params,
      sites:start?initialSites(draft,params.rent):undefined,
+     projectDefaults:project?{...project.ops,count:project.count,budget:project.budget,limit:project.limit}:undefined,
      ...(dirty?{webKey:keys.webKey.trim(),jsKey:keys.jsKey.trim(),securityCode:keys.securityCode.trim()}:{}),
    },start)
    if(ok)resetKeys()
@@ -290,7 +294,8 @@ function MapSettings({state,closing,active}:Props&{active:boolean}){
     </div>
     <div className="quick">{[['上海','陆家嘴'],['深圳','科技园'],['北京','国贸']].map(([c,a])=><button key={c} type="button"
      aria-pressed={city.trim()===c&&area.trim()===a} onClick={()=>{setCity(c);setLocation(a)}}>{c} · {a}</button>)}</div>
-    <Segments className="industry-select" selection={industry} aria-label="分析业态">{(Object.keys(profiles) as Industry[]).map(k=><button type="button" aria-pressed={industry===k} key={k} onClick={()=>setIndustry(k)}>{profiles[k].name}</button>)}</Segments>
+    <label>分析业态<select value={industry} aria-label="分析业态" onChange={e=>setIndustry(e.target.value as Industry)}>{Object.entries(profiles).map(([k,p])=><option key={k} value={k}>{p.name}</option>)}</select></label>
+    {project&&<p>已带入「{project.name}」的 {own} 处铺位，最多 {project.count} 家，月租合计不超过 {project.budget.toLocaleString('zh-CN')} 元，绕行上限 {project.limit} 秒。客流和回本限制需另行预览。</p>}
     <InitialSites key={scope} scope={scope} draft={draft} errors={errors} target={candidateCount}
       rent={params.rent} invalid={invalidRows} reading={reading} onReading={setReading}/>
     <div className="online-settings">

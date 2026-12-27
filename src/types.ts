@@ -1,4 +1,4 @@
-export type Industry='coffee'|'tea'|'convenience'
+export type Industry='coffee'|'tea'|'convenience'|'restaurant'|'fastfood'|'bakery'|'pharmacy'|'fruit'
 export type Strategy='coverage'|'balanced'
 export type Indoor={cpid:string,floor?:number,truefloor?:string}
 export type Point={id:string,name:string,lng:number,lat:number,rent:number,poiId?:string|null,address?:string|null,category?:string|null,group?:string,brand?:string,rating?:number,hours?:string,observed?:boolean,sampledBy?:string[],indoor?:Indoor,anchor?:'entrance'|'exit'|'poi'|'stop'}
@@ -6,13 +6,22 @@ export type OnlineOptions={radius:number,exits:number,offices:number,candidates:
 export const defaultOnlineOptions:OnlineOptions={radius:1500,exits:4,offices:12,candidates:8,competitors:25,rent:25000,qps:3,maxRequests:60}
 export type InitialSites={stores:Point[],candidates:Point[],supplementCandidates:boolean}
 export type AnalysisTarget={city:string,area:string,centerPoiId?:string,industry:Industry}
-export type OnlineInput=AnalysisTarget&{webKey?:string,jsKey?:string,securityCode?:string,options:OnlineOptions,sites?:InitialSites}
+export type ProjectDefaults=Pick<Settings,'count'|'budget'|'limit'|'price'|'variable'|'fixed'|'days'|'orders'>
+export type OnlineInput=AnalysisTarget&{projectDefaults?:ProjectDefaults,webKey?:string,jsKey?:string,securityCode?:string,options:OnlineOptions,sites?:InitialSites}
 export type PlaceItem={poiId:string,name:string,city:string,address:string,category:string,lng:number,lat:number}
 export type PlaceDetail={name:string,address:string,city:string,category:string,district:string,
  poiLocation?:string,entrance?:string,exit?:string,indoor?:Indoor,brand?:string,rating?:number,hours?:string}
 export type Priorities={coverage:number,amenities:number,competition:number}
 export type RouteReview={exit:string,site:string,office:string,direct:number,first:number,second:number,coords:string}
+export type ShopBudget={
+ availability?:'available'|'unavailable'|'unknown',price?:number|null,variable?:number|null,fixed?:number|null,
+ orders?:number|null,days?:number|null,renovation?:number|null,equipment?:number|null,franchise?:number|null,
+ transfer?:number|null,deposit?:number|null
+}
+export type InvestmentLimits={availableOnly?:boolean,maxPayback?:number|null,maxCapital?:number|null}
+export type Investment={investment:number|null,capital:number|null,payback:(number|null)[],annualRoi:(number|null)[]}
 export type Settings={
+ business?:Record<string,ShopBudget>, limits?:InvestmentLimits,
  strategy:Strategy,priorities:Priorities,budget:number,count:number,limit:number,closed:string[],exclude:string[],
  rents:Record<string,number>,weights:Record<string,number>,price:number,variable:number,fixed:number,days:number,orders:number,
  waitSeconds?:Record<string,number>,reviews?:RouteReview[],fieldNotes?:Record<string,string>,observedSites?:string[]
@@ -29,7 +38,7 @@ export type Gap = {
  missed:string[],unknown:number,origins:{id:string,count:number,weight:number}[],
  options:{id:string,covered:string[],weight:number,rent:number,extraBudget:number,extraSlots:number}[]
 }
-export type Finance={id:string,rent:number,threshold:number|null,breakEven:number|null,maxRent:number,conservative:number,base:number,optimistic:number}
+export type Finance=Partial<Investment>&{id:string,rent:number,threshold:number|null,breakEven:number|null,maxRent:number,conservative:number,base:number,optimistic:number}
 export type Result={best:Plan,balanced:Plan,context:Context,gap:Gap,inspections:Inspection[],second:Plan|null,baseline:Plan,singles:Plan[],plans:Plan[],total:number,existing:number,checked:number,uncertain:number,routes:Route[],finance:Finance[],stability:{label:string,ids:string[],gain:number,weight:number}[],methods:{label:string,ids:string[],gain:number,rent:number}[],warnings:string[],
   alternatives?:{runnerUp:Plan|null,bySite:Record<string,string[]>}}
 export type Data={network:Network,settings:Settings,result:Result}
@@ -37,7 +46,7 @@ export type ModelInput={apiKey:string,baseUrl:string,model:string}
 export type ModelConfig={source:'env'|'session'|'local'|'none',model:string,baseUrl?:string,revision?:string,persisted?:boolean}
 export type Config={web:boolean,live:boolean,jsKey:string,llm:boolean,model:string,llmConfig?:ModelConfig,publicMode?:boolean,
   amap?:{source:'env'|'session'|'local'|'none',missing:string[],options:OnlineOptions,revision:string,persisted?:boolean}}
-export type View='desk'|'lab'|'report'
+export type View='desk'|'lab'|'report'|'properties'|'analysis'
 export type Module='offers'|'city'|'cost'|'help'|'trace'|'import'|'site'|'options'|'comparison'|'point'|'route'|'add'|'footfall'
 // Private, temporary observations. Deliberately outside Network and Settings.
 export type Footfall={day:string,times:string[],counts:Record<string,(number|null)[]>,slot:number}
@@ -68,7 +77,12 @@ export function gapSummary({network:n,result:{gap}}:Data){
 export const profiles={
  coffee:{name:'咖啡',store:'咖啡店',scene:'早高峰通勤',from:'地铁出口',to:'办公楼',rival:'咖啡',icon:'杯',finance:{price:22,variable:8,fixed:24000,orders:150}},
  tea:{name:'茶饮',store:'茶饮店',scene:'商圈休闲',from:'交通站点',to:'商场与影院',rival:'奶茶',icon:'茶',finance:{price:18,variable:7,fixed:22000,orders:165}},
- convenience:{name:'便利店',store:'便利店',scene:'社区归家',from:'交通站点',to:'住宅小区',rival:'便利店',icon:'店',finance:{price:25,variable:18,fixed:18000,orders:230}}
+ convenience:{name:'便利店',store:'便利店',scene:'社区归家',from:'交通站点',to:'住宅小区',rival:'便利店',icon:'店',finance:{price:25,variable:18,fixed:18000,orders:230}},
+ restaurant:{name:'正餐',store:'餐厅',scene:'下班聚餐',from:'交通站点',to:'写字楼与商场',rival:'中餐厅',icon:'餐',finance:{price:78,variable:33,fixed:52000,orders:86}},
+ fastfood:{name:'快餐',store:'快餐店',scene:'工作日午餐',from:'交通站点',to:'办公楼与园区',rival:'快餐',icon:'饭',finance:{price:26,variable:12,fixed:30000,orders:175}},
+ bakery:{name:'烘焙',store:'烘焙店',scene:'早餐与下午茶',from:'交通站点',to:'写字楼与社区',rival:'面包店',icon:'麦',finance:{price:32,variable:13,fixed:29000,orders:125}},
+ pharmacy:{name:'药店',store:'药店',scene:'就医与社区购药',from:'交通站点',to:'医院与社区',rival:'药房',icon:'药',finance:{price:56,variable:36,fixed:26000,orders:115}},
+ fruit:{name:'水果店',store:'水果店',scene:'下班采购',from:'交通站点',to:'小区与菜市场',rival:'水果店',icon:'果',finance:{price:38,variable:24,fixed:19000,orders:140}},
 }
 export const distance=(a:Pick<Point,'lng'|'lat'>,b:Pick<Point,'lng'|'lat'>)=>Math.round(111195*Math.hypot(a.lat-b.lat,(a.lng-b.lng)*Math.cos((a.lat+b.lat)*Math.PI/360)))
 export const samePlace=(a:Point,b:Point)=>!!a.poiId&&a.poiId===b.poiId||a.name===b.name&&distance(a,b)<15

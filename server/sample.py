@@ -78,28 +78,48 @@ _AMENITY_XY = {
 }
 
 
+# Each pair alternates two destination types. All names/locations are illustrative.
+_PARKS = [(f"科创园 {i} 号楼", x + 12, y - 21) for i, (_, x, y) in enumerate(_OFFICES, 1)]
+_CLINICS = [(f"社区医院 {i} 号门", x - 18, y + 35) for i, (_, x, y) in enumerate(_HOMES, 1)]
+_MARKETS = [(f"邻里菜场 {i} 号门", x - 13, y + 10) for i, (_, x, y) in enumerate(_MALLS, 1)]
+_EXTRA = {
+    "restaurant": (_OFFICES, _MALLS, ("江畔小馆", "味庭", "里巷食堂")),
+    "fastfood": (_OFFICES, _PARKS, ("小碗集", "午间简餐", "快食坊")),
+    "bakery": (_HOMES, _OFFICES, ("晨麦", "小满烘焙", "暖炉面包")),
+    "pharmacy": (_CLINICS, _HOMES, ("安心药房", "邻里药店", "惠康药房")),
+    "fruit": (_HOMES, _MARKETS, ("果篮子", "四季鲜果", "甜橙铺")),
+}
+
+
 def demo_network(industry: Industry = "coffee") -> Network:
     profile = PROFILES[industry]
-    destinations = {"coffee": _OFFICES, "tea": _MALLS, "convenience": _HOMES}[industry]
+    destinations = {"coffee": _OFFICES, "tea": _MALLS, "convenience": _HOMES}.get(industry)
+    if industry in _EXTRA:
+        a, b, _ = _EXTRA[industry]
+        destinations = [(a if i % 2 else b)[i] for i in range(12)]
     origins = list(_EXITS)
     if industry != "coffee":
         origins[0] = ("庆春公交站", 248, 385)
         origins[-1] = ("江锦路公交站", 733, 445)
     brands = {"coffee": ("晨屿咖啡", "岸边咖啡", "浅焙社"),
               "tea": ("青沫茶饮", "果园日记", "柚子茶铺"),
-              "convenience": ("邻家便利", "街口小站", "早安便利")}[industry]
+              "convenience": ("邻家便利", "街口小站", "早安便利")}.get(industry) or _EXTRA[industry][2]
     rivals = []
     for i, (_, x, y) in enumerate(_COMPETITORS, 1):
         if industry == "tea":
             x, y = [(405,305),(678,364),(620,295),(268,597),(529,369),(580,520)][i-1]
         if industry == "convenience":
             x, y = [(260,564),(540,440),(364,490),(257,345),(463,650),(711,385)][i-1]
+        if industry in _EXTRA:
+            shift = (list(_EXTRA).index(industry) + 1) * 13
+            x += shift if i % 2 else -shift
+            y += shift // 2
         brand = brands[(i-1) % 3]
         shop = _point(f"K{i}", f"{brand} {i} 店", x, y)
         rivals.append(shop.model_copy(update=dict(brand=brand, category=profile["rival"],
                            rating=round(3.6+i*.2, 1), hours="07:00-22:00" if i % 2 else "08:30-21:00")))
     amenities = []
-    for kind, locations in zip(profile["amenities"], _AMENITY_XY[industry]):
+    for kind, locations in zip(profile["amenities"], _AMENITY_XY.get(industry, _AMENITY_XY["convenience"])):
         for i, (x, y) in enumerate(locations, 1):
             item = _point(f"P{len(amenities)+1}", f"{kind} · {i}", x, y)
             amenities.append(item.model_copy(update=dict(group=kind, category=kind)))

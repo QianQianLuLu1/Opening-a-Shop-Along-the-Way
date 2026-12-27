@@ -190,7 +190,7 @@ export function FieldDialog({id,closing}:{id:string,closing:boolean}){
         {candidate&&<label className="gate-check"><input type="checkbox" checked={closed} onChange={e=>setClosed(e.target.checked)}/>入口受限或铺位不可租，排除这个点</label>}
         <label>现场备注<textarea rows={3} maxLength={160} placeholder={candidate?'记录时段、出入口、过街或报价依据':'记录时段、出入口或排队情况'} value={note} onChange={e=>setNote(e.target.value)}/></label>
       </fieldset>
-      <p>记录仅在本页会话中保留，可随报告导出。请勿填写个人信息或密钥。</p>
+      <p>已建项目的铺位记录会在本机保存，未建项目可随报告导出。请勿填写个人信息或密钥。</p>
       {reviewError&&<p role="alert">{reviewError}</p>}
       <div className="field-actions"><button type="button" onClick={cancelReview}>取消</button><button className="primary" type="submit" aria-busy={pending} disabled={locked}><BusyLabel busy={pending} label="正在重算…"><Check size={17}/>应用记录并重算</BusyLabel></button></div>
     </form>

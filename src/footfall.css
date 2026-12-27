@@ -17,3 +17,5 @@
  .dialog-body .foot-editor table input{font-size:14px}
  .foot-editor th:first-child{width:31%;font-size:11px}
 }
+.dialog-body .foot-editor .v5-archive{display:flex;flex-direction:row;align-items:center;gap:8px;font-size:13px}
+.dialog-body .foot-editor .v5-archive input{margin:0;width:16px;height:16px;accent-color:var(--green)}

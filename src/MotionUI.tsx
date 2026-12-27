@@ -266,7 +266,7 @@ export function useNavigationMotion(view:string,panel:string){
     const mobile=compactLayout.matches
     const page=prev.view!==view
     if(!page&&(!mobile||panel===prev.panel||view!=='desk'))return
-    const order=page?['desk','lab','report']:['chat','map','result']
+    const order=page?['desk','properties','analysis','lab','report']:['chat','map','result']
     const forward=order.indexOf(page?view:panel)>order.indexOf(page?prev.view:prev.panel)
     const target=page?document.querySelector('#main-panel'):document.querySelector('.workspace > .'+({map:'middle',chat:'chat',result:'results'}[panel]))
     // Revealing a display:none pane restarts CSS animations. The panel should

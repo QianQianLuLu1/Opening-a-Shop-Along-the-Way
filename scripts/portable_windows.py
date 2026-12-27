@@ -138,7 +138,7 @@ def portable_payload(app: dict[str, bytes], cache: Path, wheels: Path, *, fetch:
              "下列 Python 依赖完整保留于 runtime/Lib/site-packages，各包许可见对应的 .dist-info/licenses 目录。",
              *(f"{name}  SHA-256 {value}" for name, value in WHEELS.items()), "",
              app["THIRD_PARTY_NOTICES.txt"].decode("utf-8-sig")]
-    payload["PORTABLE.txt"] = ("顺路开店 V4 · Windows x64 免安装版\r\n\r\n"
+    payload["PORTABLE.txt"] = ("顺路开店 V5 · Windows x64 免安装版\r\n\r\n"
         "请完整解压，双击 start.cmd，保持启动窗口开启。无须管理员、Python、Node.js 或联网安装。\r\n"
         "浏览器未自动打开时，请访问窗口显示的本机网址。按 Ctrl+C 停止服务。\r\n"
         "初次使用为合成演示。高德在线分析需网络与自己的授权，勿向他人发送凭据。\r\n"
@@ -221,8 +221,9 @@ def smoke(output: Path) -> None:
                 raise SystemExit("独立启动检查失败。")
             # Run the browser from the maintainer's host. The application
             # process still has no PATH entry for Python or Node.
-            subprocess.run([sys.executable, "-B", "-X", "utf8", str(home / "scripts/check_v4.py"),
-                            f"http://127.0.0.1:{port}/"], cwd=home, check=True, timeout=180)
+            for script in ("check_v4.py", "check_v5.py"):
+                subprocess.run([sys.executable, "-B", "-X", "utf8", str(home / "scripts" / script),
+                                f"http://127.0.0.1:{port}/"], cwd=home, check=True, timeout=180)
         finally:
             if proc.poll() is None:
                 proc.terminate()
@@ -233,14 +234,14 @@ def smoke(output: Path) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="生成或检查顺路开店 V4 Windows x64 免安装包。")
+    parser = argparse.ArgumentParser(description="生成或检查顺路开店 V5 Windows x64 免安装包。")
     parser.add_argument("--cache", type=Path, default=CACHE, help="CPython 嵌入包和补充许可文件目录")
     parser.add_argument("--wheels", type=Path, default=ROOT / ".artifacts/wheels", help="固定版本 wheel 目录")
     parser.add_argument("--dist", type=Path, help="指定当前源码的前端构建目录，默认为 dist")
     parser.add_argument("--fetch", action="store_true", help="缺少构建依赖时从官方源下载并校验 SHA-256")
     parser.add_argument("--check", action="store_true", help="检查构建输入，不写入 ZIP")
     parser.add_argument("--smoke", action="store_true", help="完整解压刚构建的包，检查入口及独立启动")
-    parser.add_argument("--output", type=Path, default=OUTPUT / "顺路开店-V4-Windows.zip")
+    parser.add_argument("--output", type=Path, default=OUTPUT / "顺路开店-V5-Windows.zip")
     args = parser.parse_args()
     if args.check and args.smoke:
         parser.error("仅检查输入时没有新包可执行，请去掉 --smoke。")

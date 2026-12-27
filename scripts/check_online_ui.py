@@ -298,8 +298,8 @@ def verify(page, url):
     assert check_status()["amap"]["options"]["radius"] == 800
     assert not page.evaluate("document.cookie.includes('shunlu_amap') || Object.keys(localStorage).length || Object.keys(sessionStorage).length")
     expect(web).to_have_count(0)
-    form.get_by_role("combobox").fill("联调")
-    form.get_by_role("option").click()
+    form.get_by_role("combobox",name="商圈或地标").fill("联调")
+    form.get_by_role("listbox", name="高德地点联想").get_by_role("option").click()
     with page.expect_request(url + "/api/analyze") as request:
         start.click()
     assert request.value.post_data_json["centerPoiId"] == "CENTER"
@@ -327,10 +327,10 @@ def verify(page, url):
     expect(page.locator(".online-detail")).to_contain_text("联调路 42 号")
     page.keyboard.press("Escape")
     mode.click()
-    form.get_by_role("combobox").fill("配额演练")
+    form.get_by_role("combobox",name="商圈或地标").fill("配额演练")
     expect(form.locator(".online-area")).to_contain_text("配额已用尽")
     expect(mode).to_have_text("在线演示")
-    form.get_by_role("combobox").blur()
+    form.get_by_role("combobox",name="商圈或地标").blur()
     page.locator(".online-modes button").first.click()
     page.locator(".online-demo .primary").click()
     expect(mode).to_have_text("合成演示")

@@ -145,14 +145,30 @@ class _Scores:
         # Stable sort leaves size then lexicographic candidate ID as final tie-breakers.
         return np.lexsort((avg, rent, -weight))
 
+    def investment_ok(self, s, rents=None, *, ignore_rent_for=None):
+        """Keep every feasible portfolio, including the empty portfolio, in every comparison."""
+        if not s.limits:
+            return np.ones(len(self.options), dtype=bool)
+        current = self.data.rents if rents is None else rents.round(2)
+        entries = [investment_window(p.id, s) for p in self.data.candidates]
+        valid = [cash is not None and (j == ignore_rent_for or ceiling is None or
+                 round(float(current[j]) * 100) <= ceiling) for j, (cash, ceiling) in enumerate(entries)]
+        result = ~(self.mask & ~np.array(valid, dtype=bool)).any(axis=1)
+        if s.limits.maxCapital is not None:
+            cash = np.array([v or 0 for v, _ in entries], dtype=np.int64)
+            result &= self.mask @ cash <= round(s.limits.maxCapital * 100)
+        return result
+
     def feasible(self, s):
-        return (self.sizes <= s.count) & (self.rent <= s.budget)
+        return (self.sizes <= s.count) & (self.rent <= s.budget) & self.investment_ok(s)
 
     def best(self, s, *, budget=None, weights=None, rents=None):
         w, avg = (self.weight, self.avg) if weights is None else self.metrics(weights)
         rent = self.rent if rents is None else (self.mask * rents.round(2)).sum(axis=1).round(2)
         order = self.order if weights is None and rents is None else self.rank(w, rent, avg)
         eligible = (self.sizes <= s.count) & (rent <= (s.budget if budget is None else round(budget, 2))) & (w > 0)
+        if s.limits:
+            eligible &= self.investment_ok(s, rents)
         return next((int(i) for i in order if eligible[i]), self.index[()]), w
 
     def ids(self, i):
@@ -172,11 +188,14 @@ class _Scores:
 
     def baseline(self, s):
         selected, cost = [], 0.
+        accepted = self.investment_ok(s)
         for i in self.order:
             if len(selected) >= s.count:
                 break
             next_cost = round(cost + float(self.rent[i]), 2)
             if self.sizes[i] == 1 and self.weight[i] > 0 and next_cost <= s.budget:
+                if not accepted[self.index[tuple(sorted([*selected, int(i)]))]]:
+                    continue
                 selected.append(int(i))  # first n combinations are singletons
                 cost = next_cost
         return self.index[tuple(sorted(selected))]
@@ -187,6 +206,8 @@ class _Scores:
         rival = next(int(i) for i in self.order if not included[i] and feasible[i])
         potential = included & (self.sizes <= s.count) & (self.weight > 0)
         potential &= self.weight >= self.weight[rival]
+        if s.limits:
+            potential &= self.investment_ok(s, ignore_rent_for=j)
         ix = np.flatnonzero(potential)
         if not ix.size:
             return None
@@ -196,6 +217,10 @@ class _Scores:
         loses = (self.avg[ix] > self.avg[rival]) | ((self.avg[ix] == self.avg[rival]) & (ix > rival))
         cap[same] = np.minimum(cap[same], self.rent[rival] - loses[same] * .01)
         result = int((np.rint(cap * 100).astype(np.int64) - other_cost).max()) // 100
+        if s.limits:
+            ceiling = investment_window(self.data.candidates[j].id, s)[1]
+            if ceiling is not None:
+                result = min(result, ceiling // 100)
         return result if result >= 0 else None
 
     def routes(self):
@@ -213,26 +238,68 @@ class _Scores:
         ]
 
 
+def _ratio(numerator, denominator):
+    """Two decimals, half away from zero. Both operands are integer cents."""
+    amount = (abs(numerator) * 200 + denominator) // (2 * denominator)
+    return (-amount if numerator < 0 else amount) / 100
+
+
+def shop_finance(site, rent, s):
+    own = s.business.get(site)
+
+    def value(key):
+        custom = getattr(own, key, None)
+        return getattr(s, key) if custom is None else custom
+
+    daily = (round(value("price") * 100) - round(value("variable") * 100)) * value("days")
+    fixed = round(value("fixed") * 100)
+    overhead = fixed + round(rent * 100)
+    contribution = daily * value("orders")
+    # Denominator five never produces a half-cent tie.
+    profits = [(contribution * k + 2) // 5 - overhead for k in (4, 5, 6)]
+    out = dict(id=site, rent=rent, breakEven=(overhead + daily - 1) // daily if daily > 0 else None,
+               maxRent=(contribution - fixed) / 100, conservative=profits[0] / 100,
+               base=profits[1] / 100, optimistic=profits[2] / 100)
+    if own is not None:
+        items = [own.renovation, own.equipment, own.franchise, own.transfer]
+        cost = None if None in items else sum(round(v * 100) for v in items)
+        cash = None if cost is None or own.deposit is None else cost + round(own.deposit * 100)
+        out.update(investment=cost / 100 if cost is not None else None,
+                   capital=cash / 100 if cash is not None else None,
+                   payback=[_ratio(cost, p) if cost is not None and p > 0 else None for p in profits],
+                   annualRoi=[_ratio(p * 1200, cost) if cost else None for p in profits])
+    return out
+
+
+def investment_window(site, s):
+    """Minimum cash tied up and maximum rent in cents. Missing capital disqualifies a strict limit."""
+    own = s.business.get(site)
+    limits = s.limits
+    if not limits:
+        return 0, None
+    if limits.availableOnly and (own is None or own.availability != "available"):
+        return None, None
+    f = shop_finance(site, 0, s)
+    cash, ceiling = 0, None
+    if limits.maxCapital is not None:
+        if f.get("capital") is None:
+            return None, None
+        cash = round(f["capital"] * 100)
+    if limits.maxPayback is not None:
+        if f.get("investment") is None:
+            return None, None
+        amount = round(f["investment"] * 100)
+        required = max(1, (amount + limits.maxPayback - 1) // limits.maxPayback)
+        ceiling = round(f["base"] * 100) - required
+    return cash, ceiling
+
+
 def _finance(scores, s, feasible):
-    # Count in fen so that 10.20 minus 10.00 cannot turn an exact 10-order
-    # break-even point into 10.000000000000036 (rounded up to 11).
-    per_day = (round(s.price * 100) - round(s.variable * 100)) * s.days
-    fixed = round(s.fixed * 100)
-    rows = []
+    results = []
     for i, candidate in enumerate(scores.data.candidates):
-        rent = float(scores.data.rents[i])
-        overhead = fixed + round(rent * 100)
-        contribution = s.orders * per_day
-        rows.append({
-            "id": candidate.id, "rent": rent,
-            "breakEven": (overhead + per_day - 1) // per_day if per_day > 0 else None,
-            "maxRent": (contribution - fixed) / 100,
-            "conservative": (round(contribution * 4 / 5) - overhead) / 100,
-            "base": (contribution - overhead) / 100,
-            "optimistic": (round(contribution * 6 / 5) - overhead) / 100,
-            "threshold": scores.threshold(i, s, feasible),
-        })
-    return rows
+        values = shop_finance(candidate.id, float(scores.data.rents[i]), s)
+        results.append({**values, "threshold": scores.threshold(i, s, feasible)})
+    return results
 
 
 def _stability(scores, s, net, best):
@@ -409,8 +476,15 @@ def solve(net: Network, settings: Settings) -> dict:
     for j, p in enumerate(data.candidates):
         selected = p.id in active["ids"]
         challengers[p.id] = next((scores.ids(i) for i in order if (j in scores.options[i]) != selected), [])
-    gap = coverage_gap(routes, active, singles, s)
-    checks = inspections(routes, active, runner_up, singles, net.stores, s,
+    allowed = scores.investment_ok(s)
+    eligible = [p for p in singles if allowed[next(i for i, c in enumerate(data.candidates) if c.id == p["ids"][0])]]
+    extras = eligible
+    if s.limits and s.limits.maxCapital is not None:
+        cash = {p.id: investment_window(p.id, s)[0] or 0 for p in data.candidates}
+        remaining = round(s.limits.maxCapital * 100) - sum(cash[k] for k in active["ids"])
+        extras = [p for p in eligible if cash[p["ids"][0]] <= remaining]
+    gap = coverage_gap(routes, active, extras, s)
+    checks = inspections(routes, active, runner_up, eligible, net.stores, s,
                          _wait_trials(scores, order, totals, quality, s))
     return {
         "alternatives": {"runnerUp": runner_up, "bySite": challengers},

@@ -1,4 +1,5 @@
 import {create} from 'zustand'
+import Papa from 'papaparse'
 import type {AnalysisTarget,InitialSites,Point} from './types'
 
 export type SiteKind='stores'|'candidates'
@@ -64,7 +65,6 @@ export function initialSites(draft:SiteDraft,defaultRent:number):InitialSites{
 }
 
 export async function parseSiteCSV(text:string,kind:SiteKind):Promise<SiteRow[]>{
-  const {default:Papa}=await import('papaparse')
   const result=Papa.parse<string[]>(text,{delimiter:',',skipEmptyLines:'greedy'})
   const [raw,...rows]=result.data
   const fields=raw?.map(s=>s.trim())??[]

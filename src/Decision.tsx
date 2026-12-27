@@ -1,17 +1,16 @@
-import {ArrowRight, Coffee, CupSoda, Store, Check, Target, SlidersHorizontal, Navigation, ChartNoAxesCombined, MapPin, ChevronRight} from 'lucide-react'
+import {ArrowRight, Check, Target, SlidersHorizontal, Navigation, ChartNoAxesCombined, MapPin, ChevronRight} from 'lucide-react'
 import {ui,useApp} from './store'
 import {Segments} from './Feedback'
 import {currentPlan, distance, duration, existingSummary, label, money, profiles} from './types'
 import type {Data,Industry,Point,Strategy} from './types'
 import './decision.css'
 
-const kinds={coffee:Coffee,tea:CupSoda,convenience:Store}
 export function IndustrySwitch(){
  const {data,busy,pending,checking,switchIndustry}=useApp()
- return <Segments selection={data!.network.industry} aria-label="开店业态" className="industry-select">{(Object.keys(profiles) as Industry[]).map(k=>{
-   const Icon=kinds[k]
-   return <button type="button" key={k} aria-pressed={data!.network.industry===k} disabled={busy||pending||checking} onClick={()=>switchIndustry(k)}><Icon size={15}/>{profiles[k].name}</button>
- })}</Segments>
+ return <select aria-label="开店业态" className="v5-industry" value={data!.network.industry} disabled={busy||pending||checking}
+    onChange={e=>switchIndustry(e.target.value as Industry)}>
+   {Object.entries(profiles).map(([k,p])=><option key={k} value={k}>{p.name}</option>)}
+ </select>
 }
 export function StrategySwitch(){
  const {data,draft,show,busy:working,pending,change,tour}=useApp()

@@ -131,7 +131,7 @@ def verify(browser, origin):
 
     page.route("**/*", intercept)
     page.goto(origin)
-    page.locator("nav button:nth-child(2)").first.click()
+    page.locator("nav button[data-view=lab]").first.click()
     click("M3-O8 经 C 的绕行证据")
     review = page.locator(".route-workbench")
     expect(review).to_be_visible()
@@ -276,11 +276,11 @@ def verify(browser, origin):
     expect(review).to_have_count(0)
     expect(page.locator(".field-qr")).to_have_count(0)
     page.set_viewport_size({"width": 1440, "height": 900})
-    page.locator("nav button:nth-child(3)").first.click()
+    page.locator("nav button[data-view=report]").first.click()
     expect(page.locator(".field-links")).to_be_visible()
     expect(page.locator(".field-qr")).to_have_count(0)
     assert len(trips) == 2
-    page.locator("nav button:nth-child(1)").first.click()
+    page.locator("nav button[data-view=desk]").first.click()
     page.locator(".trace-button").first.click()
     expect(review).to_contain_text("200 秒")
     expect(page.locator(".stats")).to_contain_text("+1")

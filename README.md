@@ -1,6 +1,8 @@
-# 顺路开店 V4 · 高德多店选址智能体
+# 顺路开店 V5 · 高德多店选址智能体
 
-**多等一秒，为什么要换一家店？再少一元，还会换回来吗？**
+**比较铺位、核对通勤路线，算清每家店的资金和回本期。**
+
+第一次使用可以先看 [V5 使用指南](docs/V5使用指南.md)。选择「开始选址」新建实勘项目，或在合成演示里体验八种业态的选址、比铺、经营测算和报告。实勘数据由使用者录入或导入，项目自动保存在当前浏览器。
 
 给连锁拓店负责人一张可复查的路线清单。先扣掉旧店已经服务的路径，枚举预算内的新店组合。再挑出最值得走一遍的路线，把导航时间、现场排队和租金报价放回同一套计算中，逐条解释推荐变化。
 
@@ -9,18 +11,29 @@
 | 咖啡 | 上班通勤 | 地铁出口 → 写字楼 | 商务园区、公交站 |
 | 茶饮 | 逛街休闲 | 地铁或公交站 → 商场、影院 | 餐厅、休闲娱乐 |
 | 便利店 | 回家途中 | 地铁或公交站 → 住宅小区 | 社区服务、快递站 |
+| 正餐 | 下班聚餐 | 交通站点 → 写字楼、商场 | 休闲娱乐、公交站 |
+| 快餐 | 工作日午餐 | 交通站点 → 办公楼、园区 | 便利店、公交站 |
+| 烘焙 | 早餐与下午茶 | 交通站点 → 写字楼、社区 | 咖啡、购物中心 |
+| 药店 | 就医与社区购药 | 交通站点 → 医院、社区 | 社区服务、诊所 |
+| 水果店 | 下班采购 | 交通站点 → 小区、菜市场 | 快递站、社区服务 |
 
 ## 快速开始
 
 | 使用方式 | 打开方法 | 能力 |
 | --- | --- | --- |
-| 参赛候选包 | 完整解压后双击 `开始体验.html` | 选择离线演示、完整应用、操作视频或答辩材料 |
-| Windows 免安装版 | 解压 `顺路开店-V4-Windows.zip`，进入 `Shunlu`，双击 `start.cmd` | Windows 10/11 x64，自带 Python 和依赖。可按需接入高德与大模型 |
-| 宝塔公开版 | 解压 `顺路开店-宝塔部署版-localhost.zip`，按[宝塔部署说明](docs/宝塔部署说明.md)配置 Python 项目 | 访客各自配置高德和模型密钥。内含预构建网页，服务器无需 Node.js |
-| 独立 HTML | 用新版 Edge 或 Chrome 打开 `顺路开店-V4-浏览器演示.html` | 三个合成商圈、示意街区、对话、试算、实勘记录与报告。计算在本机完成，无需联网 |
+| Windows 免安装版 | 解压 `顺路开店-V5-Windows.zip`，进入 `Shunlu`，双击 `start.cmd` | Windows 10/11 x64，自带 Python 和依赖。可按需接入高德与大模型 |
+| 宝塔公开版 | 解压 `顺路开店-V5-宝塔部署版.zip`，按[宝塔部署说明](docs/宝塔部署说明.md)配置 Python 项目 | 访客各自配置高德和模型密钥。内含预构建网页，服务器无需 Node.js |
+| 独立 HTML | 用新版 Edge 或 Chrome 打开 `顺路开店-V5-浏览器演示.html` | 八种业态的合成示例、项目管理、实勘比铺、经营分析和报告。计算在本机完成，无需联网 |
 | 源码与预构建网页 | 解压后按下文启动，或使用 Docker | 包含前后端、自动化测试、技术文档及构建后的页面。开发使用 Python 3.12 和 Node.js 22 |
 
 Windows 启动器默认打开[本机工作台](http://127.0.0.1:8000/)，端口被占用时请以窗口显示为准。保持窗口开启，使用完毕按 Ctrl+C。可在 PowerShell 中执行 `.\start.cmd --check` 自检，详见 [Windows 免安装说明](docs/Windows免安装.md)。
+
+### 用自己的铺位试算
+
+1. 新建实勘项目，在「铺位对比」分别导入[铺位](docs/templates/铺位导入模板.csv)、[客流](docs/templates/客流导入模板.csv)和[客群](docs/templates/客群导入模板.csv)三张 UTF-8 表格。可分次导入，也可直接填写。
+2. 在「经营分析」调整单店的预计日订单、成本、投资、月租与押金。三档结果分别按 80%、100%、120% 订单量估算。回本期不含可退押金，启动资金含押金。
+3. 完整版可以从「铺位对比 → 带入高德核对」提交有报价和坐标的候选点。确认采用实测起点客流或资金限制前，先查看推荐预览。独立比铺只筛选铺位并试算合计金额。
+4. 在「决策报告」下载 Markdown 或打印为 PDF。在「项目管理」导出 JSON 备份，切换浏览器、域名或端口后可作为新项目导入。
 
 ### 先看一条决定组合的路线
 
@@ -34,7 +47,7 @@ Windows 启动器默认打开[本机工作台](http://127.0.0.1:8000/)，端口�
 | 租金谈到 23,000 元 | B + H，16 条 | 两组总租都为 51,000 元。B + H 平均用时更短，36.3 秒对 54.8 秒 |
 | C 店月租降到 22999 元 | B + C，16 条 | 总租 50,999 元，便宜 1 元。丢失的临界路线仍然超时，比较两组路线明细可看到覆盖对象变化 |
 
-「等待与报价试算表」将三档等待和三档报价交叉复算。可以只预览，或应用某格条件再撤销。入选格数只描述这些假设。按分报价时，22,999.99 元也能打破平局。**一秒与一元展示的是算法边界，签约前需多次实测。** 更多操作及验证范围见[演示与验收指南](docs/V4验收与演示.md)。
+「等待与报价试算表」将三档等待和三档报价交叉复算。可以只预览，或应用某格条件再撤销。入选格数只描述这些假设。按分报价时，22,999.99 元也能打破平局。**一秒与一元展示的是算法边界，签约前需多次实测。** V5 项目与经营指标见[使用指南](docs/V5使用指南.md)，原有临界路线的详细演练见[V4 演示与验收指南](docs/V4验收与演示.md)。
 
 ### 怎样读结果
 
@@ -43,7 +56,7 @@ Windows 启动器默认打开[本机工作台](http://127.0.0.1:8000/)，端口�
 - 点击地图上的已有门店，选择「记录等待与备注」，也可从报告的「已有门店实勘」进入。保存后重算已有覆盖、新增覆盖及合计覆盖。等待支持 0 至 3600 整秒，备注最多 160 字。候选点可另填月租和排除状态。
 - 每条路径的额外用时 = 起点到店 + 店到终点 − 直达 + 该店等待。直达缺失时排除样本，经店缺段或比直达快超过 1 秒时该经店路径按未知处理。旧店覆盖不明时不计入确定新增。遇到重叠只计一次。详见[算法验证](docs/validation.md)。
 - 「覆盖优先」依次比较新增覆盖权重、总月租、平均额外用时。「综合权衡」还考虑竞品与配套。两者共用硬约束。地图的「总览、热力、价值、竞品、配套、流向、差异」共用当前方案。
-- 「热力 → 实勘」记录三个时段各 15 分钟的人次，空白表示未采集，0 表示确实观察到零人次。此项仅本页展示。店铺实勘中的报价和排队秒数会参与重算。刷新、恢复示例或切换业态前先导出需要的报告。
+- 「热力 → 实勘」记录三个时段各 15 分钟的人次，空白表示未采集，0 表示确实观察到零人次。可勾选「同时保存到本机项目」，在项目里预览并采用起点权重。店铺实勘中的报价和排队秒数会参与重算。刷新、恢复示例或切换业态前先导出需要的报告。
 
 ### 调整材质和点触光感
 
@@ -113,7 +126,7 @@ Windows 启动器默认打开[本机工作台](http://127.0.0.1:8000/)，端口�
 
 没有 `.env` 文件时直接使用面板环境变量和默认值。使用 `.env` 时需要安装 `python-dotenv`，宝塔包将它固定为 `1.2.4`。旧包报「无法加载 dotenv」时，可在项目虚拟环境运行 `python -m pip install -r requirements.txt`，确认 `python -c "import start; print(start.app.title)"` 输出「顺路开店」再重启。
 
-从源码重新制作部署包时，在构建机上运行以下命令。默认输出到 `deliverables/顺路开店-宝塔部署版-localhost.zip`。已有同名文件时可用 `--output` 另选路径。
+从源码重新制作部署包时，在构建机上运行以下命令。默认输出到 `deliverables/V5/顺路开店-V5-宝塔部署版.zip`。已有同名文件时可用 `--output` 另选路径。
 
 ```sh
 npm ci
@@ -154,7 +167,7 @@ python3.12 -m venv .venv
 
 | 请求 | 用途 |
 | --- | --- |
-| `GET /api/status`、`GET /api/demo?industry=coffee` | 读取配置状态、加载独立合成样板。业态取 `coffee`、`tea` 或 `convenience`。`live` 表示已配置高德，`llm` 表示已配置模型。`amap.source` 与 `llmConfig.source` 为 `session`、`local`、`env` 或 `none`，`persisted` 表示本机文件是否含对应配置。实际授权另行核验 |
+| `GET /api/status`、`GET /api/demo?industry=coffee` | 读取配置状态、加载独立合成样板。业态取 `coffee`、`tea`、`convenience`、`restaurant`、`fastfood`、`bakery`、`pharmacy` 或 `fruit`。`live` 表示已配置高德，`llm` 表示已配置模型。`amap.source` 与 `llmConfig.source` 为 `session`、`local`、`env` 或 `none`，`persisted` 表示本机文件是否含对应配置。实际授权另行核验 |
 | `POST /api/amap/config`、`DELETE /api/amap/config` | 保存或清除高德配置。可传 `storage: "local" \| "browser"`（默认 `local`）选择写入本机文件或仅保留浏览器会话；清除会同时删除本机对应配置 |
 | `POST /api/amap/test` | 核验 Web 地点检索，浏览器另行测试地图 |
 | `POST /api/amap/search`、`POST /api/amap/detail` | 按城市、关键词或类型、圆形或多边形范围分页检索，查询 POI 详情或按坐标反查地址 |
@@ -173,7 +186,7 @@ python3.12 -m venv .venv
 
 ## 测试与复核
 
-安装前述依赖及 Microsoft Edge。以下检查默认使用合成样本和模拟接口，不需要高德或模型密钥。双引擎对照使用支持 `--experimental-strip-types` 的 Node.js 22。
+安装前述依赖及 Microsoft Edge。源码交付包含应用测试。仓库中的大赛文档生成、材料归档测试依赖独立的参赛材料工具，仅在完整开发仓库中运行。以下检查默认使用合成样本和模拟接口，不需要高德或模型密钥。双引擎对照使用支持 `--experimental-strip-types` 的 Node.js 22。
 
 ```powershell
 $py = ".\.venv\Scripts\python.exe"
@@ -182,6 +195,8 @@ $py = ".\.venv\Scripts\python.exe"
 & $py -X utf8 -m scripts.verify_browser_engine
 & $py -X utf8 -m scripts.verify_engine
 node scripts/check_agent.mjs
+node scripts/check_projects.mjs
+& $py -B -X utf8 -m scripts.check_project_online
 node --experimental-strip-types scripts/check_scenarios.mjs
 & $py -X utf8 scripts/check_live_v4.py
 & $py -X utf8 scripts/check_online_ui.py
@@ -196,6 +211,7 @@ node --experimental-strip-types scripts/check_scenarios.mjs
 `check_appearance.py` 使用 `npm run build` 生成的页面并自启临时服务，也可传入 `--standalone "文件路径.html"` 断网验证独立版。`verify_engine` 会重新生成 `docs/validation.md`，用时随本机环境变化。另启动无凭据的应用，再执行以下交互回归。脚本默认访问本机 8000 端口，也可在文件名后附本机 URL 或独立 HTML 的文件 URI。
 
 ```powershell
+& $py -X utf8 scripts/check_v5.py http://127.0.0.1:8000/
 & $py -X utf8 scripts/check_v4.py
 & $py -X utf8 scripts/check_store_review.py
 & $py -X utf8 scripts/check_v3.py
@@ -215,9 +231,10 @@ npm.cmd run build
 & $py -X utf8 scripts/portable_windows.py --smoke
 & $py -X utf8 scripts/standalone.py --smoke
 & $py -X utf8 scripts/package_windows.py
+& $py -B -X utf8 -m scripts.package_baota
 ```
 
-三项输出默认写入 `deliverables/V4/`。已有文件不会被覆盖，重复构建请传 `--output` 指向新文件。源码包可另传 `--wheels .artifacts/wheels` 加入已校验的离线依赖。
+四项输出默认写入 `deliverables/V5/`。已有文件不会被覆盖，重复构建请传 `--output` 指向新文件。源码包可另传 `--wheels .artifacts/wheels` 加入已校验的离线依赖。
 
 ## Docker 单服务部署
 
