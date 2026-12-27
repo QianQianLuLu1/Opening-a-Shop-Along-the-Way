@@ -1,4 +1,5 @@
 /* The camera owns positions. Only marker contents and decorations scale. */
+.mapview>canvas {transform-origin:top left}
 .mapview.ready>canvas,.mapview.ready>.live-base {
   animation:map-base-in 320ms var(--ease-out) backwards;
 }
@@ -12,14 +13,13 @@
 }
 .mapview .map-scan.map-out {animation:map-fade-out 150ms ease-out both}
 @media(prefers-reduced-motion:no-preference){
-  .mapview .map-scan::before {
+  .mapview .map-scan:is([data-operation=city],[data-operation=import],[data-operation=basemap])::before {
     content:"";position:absolute;inset:0 auto 0 0;width:36%;
     background:linear-gradient(90deg,transparent,#19be8921 75%,#39e2ad42 96%,#afffe8a6 99%,#0287649e);
     mask-image:linear-gradient(0deg,transparent 2%,black 22%,black 80%,transparent);
-    animation:map-sweep 1.55s linear -.33s infinite;
+    animation:map-sweep 1.8s ease-in-out -.33s 2;
   }
-  .mapview .map-scan[data-operation=slider]::before {animation-duration:1.05s;animation-delay:-.24s}
-  .mapview :is(.pin.candidates,.drop-preview):is(.map-wait,.map-pulse)::after {
+  .mapview :is(.pin.candidates,.drop-preview).map-wait::after {
     content:"";position:absolute;left:50%;top:50%;pointer-events:none;z-index:-1;
     width:46px;height:46px;border:2px solid #00845f;border-radius:50%;
     box-shadow:0 0 0 5px #13b88226;
@@ -128,9 +128,14 @@
   background:#135acc;box-shadow:0 2px 6px #1d3b6445;color:#fff;
   font:600 11px/1 "Microsoft YaHei",sans-serif;pointer-events:none;
 }
-.mapview .step-经 {--moment:320ms}
-.mapview .step-终 {--moment:635ms}
+.mapview .step-经 {--moment:var(--via-time)}
+.mapview .step-终 {--moment:var(--trace-time)}
 .mapview .trip-step.drawing {animation:map-waypoint 245ms var(--spring) var(--moment) backwards}
+.mapview .review-lines {transition:opacity var(--fast) var(--ease-out)}
+.mapview .leg-focus {
+  stroke-dasharray:1;stroke-dashoffset:0;
+  animation:map-trace var(--travel) var(--ease-out)
+}
 .mapview .route-line polyline {
   fill:none;stroke-linejoin:round;stroke-linecap:round;
   animation:map-trace var(--line-time) linear var(--line-delay) backwards;
@@ -208,18 +213,21 @@
 /* Only the geometry's paint changes. The root transform always belongs to
    the geographic projection, even if the user pans during a topic change. */
 .mapview .scene-drawing{animation:soft-in var(--travel) var(--ease-out)}
+.mapview .scene-drawing.map-out{animation:map-fade-out var(--fast) ease-out forwards}
+.mapview .value-pillar text{animation:soft-in var(--normal) ease-out 90ms backwards}
 .mapview .value-pillar>g{
   transform-origin:bottom;transform-box:fill-box;
   animation:rise-pillar var(--data-time) var(--ease-out)
 }
 @keyframes rise-pillar{from{transform:scaleY(.1)}}
-.mapview .scene-legend,.mapview .legend,.mapview .scene-list,.mapview .route-key,
+.mapview .scene-list{transform-origin:bottom left}
+.mapview .legend-title button[aria-expanded=true] svg{rotate:180deg}
+.mapview .scene-legend,.mapview .legend,.mapview .route-key,
 .mapview .poi-panel,.mapview .poi-draw-controls,.mapview .indoor-card{
   animation:panel-enter var(--travel) var(--ease-out)
 }
-.mapview .poi-panel:not(.poi-detail),.mapview .topic-bar{animation:map-hint-in var(--normal) var(--ease-out)}
-.mapview .poi-panel .poi-scroll,.mapview .poi-advanced,.mapview .poi-results,
-.mapview .poi-tips,.mapview .poi-place,.mapview .legend-buttons,.mapview .gap-list section{
+.mapview .topic-bar{animation:map-hint-in var(--normal) var(--ease-out)}
+.mapview .poi-advanced,.mapview .poi-tips,.mapview .legend-buttons,.mapview .gap-list section{
   animation:small-rise var(--normal) var(--ease-out)
 }
 .mapview .topic-bar button[aria-pressed=true] svg,

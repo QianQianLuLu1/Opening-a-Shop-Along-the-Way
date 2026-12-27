@@ -7,6 +7,7 @@ import {compactLayout,onlineApi,standAlone,ui,useApp,type Leg} from './store'
 import {currentPlan,duration,label as planName,type Data,type Point,type Route,type RouteReview} from './types'
 import {scenarioSummary,yuan} from './scenarios'
 import {presentation} from './timing'
+import {ms,play} from './motion'
 import type {Pair} from './mapScene'
 import './routeWorkbench.css'
 
@@ -212,6 +213,7 @@ function ReferenceTimes({title,times,active}:{title:string,times:Times,active:bo
 
 type ReviewProps=Selection&{
   anchor:RefObject<HTMLElement>,data:Data,route:Route,points:Trip,demoPaths?:TrackPaths
+  beforeResize:()=>void|(()=>void)
   saved?:RouteReview,requested:boolean,onRefresh:()=>void
 }
 function closeReview(){
@@ -219,7 +221,7 @@ function closeReview(){
   show()
   if(tour&&compactLayout.matches)ui({panel:'chat'})
 }
-export function RouteWorkbench({anchor,data,route,points,demoPaths,highlight,onHighlight,saved,requested,onRefresh}:ReviewProps){
+export function RouteWorkbench({anchor,beforeResize,data,route,points,demoPaths,highlight,onHighlight,saved,requested,onRefresh}:ReviewProps){
   const {evidence,routeError,retryRoute,show,goto,openReview,applyReview,previewScenario,pending,busy,tour,panel}=useApp()
   const {network:n,settings:s}=data
   const [start,site,end]=points
@@ -229,10 +231,38 @@ export function RouteWorkbench({anchor,data,route,points,demoPaths,highlight,onH
   const body=useRef<HTMLDivElement>(null)
   const error=useRef<HTMLDivElement>(null)
   const [collapsed,setCollapsed]=useState(false)
+  const mark=useRef<HTMLSpanElement>(null)
+  const last=useRef<DOMRect>()
+  const align=useRef<void|(()=>void)>()
+  function toggle(){
+    last.current=mark.current?.getBoundingClientRect()
+    align.current=beforeResize()
+    setCollapsed(!collapsed)
+  }
+  useLayoutEffect(()=>{
+    if(!container)return
+    align.current?.()
+    align.current=undefined
+    const from=last.current
+    last.current=undefined
+    const icon=mark.current
+    if(!icon)return
+    // Keep the surface flush with the resizing map, especially above the
+    // mobile navigation. Only the shared icon and panel contents travel.
+    const to=icon.getBoundingClientRect()
+    const dx=from?from.x-to.x:0
+    const dy=from?Math.max(-22,Math.min(22,from.y-to.y)):6
+    const move=play(icon,[
+      {transform:'translate('+dx+'px,'+dy+'px) scale(.9)',opacity:.65},
+      {transform:'none',opacity:1}
+    ],ms.travel)
+    return ()=>move?.cancel()
+  },[collapsed,container])
   const [drawing,setDrawing]=useState(demo)
   const loading=demo?drawing:requested&&!routeError&&!evidence
   useActivity(loading)
   useLayoutEffect(()=>{
+    align.current=beforeResize()
     setContainer(anchor.current?.closest('.workspace')??null)
   },[anchor])
   useLayoutEffect(()=>{
@@ -301,11 +331,11 @@ export function RouteWorkbench({anchor,data,route,points,demoPaths,highlight,onH
   return createPortal(<dialog open data-surface="review" className={'route-workbench'+(collapsed?' collapsed':'')} aria-labelledby="route-title"
     aria-modal="false" aria-busy={loading}>
     <header>
-      <span><Footprints size={18}/></span>
-      <h2 id="route-title">{collapsed?site.id+' 点 · '+label:'步行路线核对'}</h2>
+      <span ref={mark}><Footprints size={18}/></span>
+      <h2 id="route-title" key={String(collapsed)}>{collapsed?site.id+' 点 · '+label:'步行路线核对'}</h2>
       {!collapsed&&<small>{demo?'合成':'高德'}</small>}
       <button type="button" aria-label={collapsed?'展开路线复核':'收起路线复核'} aria-expanded={!collapsed}
-        aria-controls="route-body" onClick={()=>setCollapsed(!collapsed)}>{collapsed?<ChevronUp size={18}/>:<ChevronDown size={18}/>}</button>
+        aria-controls="route-body" onClick={toggle}>{collapsed?<ChevronUp size={18}/>:<ChevronDown size={18}/>}</button>
       <button type="button" ref={closeButton} onClick={closeReview} aria-label="关闭" title="关闭路线复核"><X size={18}/></button>
     </header>
     <div id="route-body" ref={body} className="review-scroll" hidden={collapsed}>

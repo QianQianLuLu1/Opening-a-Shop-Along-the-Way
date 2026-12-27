@@ -1,5 +1,5 @@
 import {useId,useRef,useLayoutEffect,useState,ReactNode,type InputHTMLAttributes} from 'react'
-import {AnimatedNumber,Notice,useExit} from './MotionUI'
+import {AnimatedNumber,Notice,useExit,useDialog} from './MotionUI'
 import {BusyLabel,Spinner,useActivity} from './Feedback'
 import {play} from './motion'
 import {presentation} from './timing'
@@ -60,7 +60,7 @@ function ModalBody({state,closing}:{state:ReturnType<typeof useApp.getState>,clo
  const {network:n,result:r,settings:s}=data!
  const [form,set]=useState(s)
  const [error,fail]=useState(''),[stores,load]=useState<Point[]>([])
- const dia=useRef<HTMLDialogElement>(null)
+ const dia=useDialog(closing)
  const csvRequest=useRef<AbortController>()
  const [reading,setReading]=useState(false)
  useActivity(!closing&&reading)
@@ -70,32 +70,10 @@ function ModalBody({state,closing}:{state:ReturnType<typeof useApp.getState>,clo
  const [newPoint,edit]=useState(temp)
  const calc=r.finance.find(f=>f.id===active),single=r.singles.find(p=>p.ids[0]===active)
  useLayoutEffect(()=>{
-   const dialog=dia.current!
-   if(closing){
-     dialog.inert=true
-     setReading(false)
-     return
-   }
-   dialog.inert=false
-   const opener=document.activeElement as HTMLElement|null
-   dialog.showModal()
-   const resize=()=>{
-    const v=window.visualViewport
-    dialog.style.setProperty('--available-h',(v?.height??window.innerHeight)+'px')
-    dialog.style.setProperty('--keyboard',Math.max(0,window.innerHeight-(v?.height??window.innerHeight)-(v?.offsetTop??0))+'px')
-   }
-   resize()
-   window.visualViewport?.addEventListener('resize',resize)
+   if(closing)setReading(false)
    return ()=>{
      csvRequest.current?.abort()
      csvRequest.current=undefined
-     window.visualViewport?.removeEventListener('resize',resize)
-     dialog.close()
-     queueMicrotask(()=>{
-       if(useApp.getState().modal)return
-       const target=opener?.isConnected&&opener!==document.body&&!opener.matches(':disabled')&&opener.getClientRects().length?opener:document.querySelector<HTMLElement>('#main-panel')
-       target?.focus({preventScroll:true})
-     })
    }
  },[closing])
  function readCSV(input:HTMLInputElement){

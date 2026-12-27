@@ -86,34 +86,44 @@ function makeDistricts(){
 let tiles:ReturnType<typeof makeDistricts>|undefined
 const roadsCache=new Map<string,Path2D>()
 
-// During a pan the streets are stationary in world space. Keep one slightly
-// larger raster, then blit it at device-pixel boundaries. Markers, heat and
-// routes are separate and continue to use the exact current projection.
-type StreetRaster={image:HTMLCanvasElement,x:number,y:number,k:number,relief:boolean}
+// Reuse the painted canvas as a single moving layer. Keep a margin for pans
+// and zoom-outs. A centred zoom-in can reuse the last exact frame directly.
+// The live projection for markers, routes and hit testing never changes.
+type Projection={x:number,y:number,k:number}
+type StreetRaster=Projection&{w:number,h:number,relief:boolean,d:number}
 const rasters=new WeakMap<HTMLCanvasElement,StreetRaster>()
-export function drawStreets(canvas:HTMLCanvasElement,w:number,h:number,k:number,dx:number,dy:number,relief:boolean,panning:boolean){
+export function drawStreets(canvas:HTMLCanvasElement,w:number,h:number,k:number,dx:number,dy:number,relief:boolean,moving:boolean,goal?:Projection){
+ const cached=rasters.get(canvas)
  const d=Math.min(devicePixelRatio,2.5)
- const pad=112, width=w+pad*2,height=h+pad*2
- if(!panning||width*height*d*d>5_000_000||canvas.width!==Math.round(w*d)||canvas.height!==Math.round(h*d)){
-   rasters.delete(canvas)
-   background(canvas,w,h,k,dx,dy,relief)
+ function paint(width:number,height:number,view:Projection,density=d){
+   background(canvas,width,height,view.k,view.x,view.y,relief,density)
+   rasters.set(canvas,{...view,w:width,h:height,relief,d:density})
+ }
+ if(!moving){
+   canvas.style.transform=''
+   if(!cached||cached.d!==d||cached.w!==w||cached.h!==h||cached.k!==k||
+     cached.x!==dx||cached.y!==dy||cached.relief!==relief)paint(w,h,{x:dx,y:dy,k})
    return
  }
- let cached=rasters.get(canvas)
- if(!cached||cached.k!==k||cached.relief!==relief||Math.abs(dx-cached.x)>=pad-1||Math.abs(dy-cached.y)>=pad-1){
-   const image=cached?.image??document.createElement('canvas')
-   background(image,width,height,k,dx+pad,dy+pad,relief)
-   cached={image,x:dx,y:dy,k,relief}
-   rasters.set(canvas,cached)
+ function project(view:Projection,width:number,height:number){
+   const ratio=k/view.k
+   const x=dx-view.x*ratio,y=dy-view.y*ratio
+   if(ratio>1.65||x>.01||y>.01||x+width*ratio<w-.01||y+height*ratio<h-.01)return false
+   canvas.style.transform='matrix('+[width*ratio/w,0,0,height*ratio/h,x,y].join(',')+')'
+   return true
  }
- const ctx=canvas.getContext('2d')!
- ctx.resetTransform()
- ctx.drawImage(cached.image,Math.round((dx-cached.x-pad)*d),Math.round((dy-cached.y-pad)*d))
+ if(cached&&cached.relief===relief&&project(cached,cached.w,cached.h))return
+ // For a zoom-out, the final view usually contains every intermediate view.
+ // Draw it once, then the last frame needs only to clear the transform.
+ if(goal&&goal.k<k&&project(goal,w,h)){paint(w,h,goal);return}
+ const pad=112,width=w+pad*2,height=h+pad*2
+ const region={x:dx+pad,y:dy+pad,k}
+ paint(width,height,region,Math.min(d,1.5,Math.sqrt(5_000_000/(width*height))))
+ project(region,width,height)
 }
 
-export function background(canvas:HTMLCanvasElement,w:number,h:number,k:number,dx:number,dy:number,relief:boolean){
+export function background(canvas:HTMLCanvasElement,w:number,h:number,k:number,dx:number,dy:number,relief:boolean,d=Math.min(devicePixelRatio,2.5)){
  if(!w||!h||!k)return
- const d=Math.min(devicePixelRatio,2.5)
  if(canvas.width!==Math.round(w*d))canvas.width=Math.round(w*d)
  if(canvas.height!==Math.round(h*d))canvas.height=Math.round(h*d)
  const c=canvas.getContext('2d')!

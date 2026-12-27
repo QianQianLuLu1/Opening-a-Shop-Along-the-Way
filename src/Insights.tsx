@@ -10,7 +10,7 @@ import {OfferButton} from './OfferPanel'
 import {FieldLinks} from './RouteWorkbench'
 import {inspectionText} from './agent'
 import {changeTrace} from './changeTrace'
-import { useReducedMotion } from './motion'
+import { ms, play, useReducedMotion } from './motion'
 import { AnimatedNumber } from './MotionUI'
 import { BusyLabel, Segments, Spinner, StateSwap, useActivity } from './Feedback'
 import { presentation } from './timing'
@@ -75,8 +75,8 @@ function EvidenceChart({methods, active, choose}: {
       if (stop) chart.getZr().animation.clear()
       chart.setOption({
         animation: !reduced,
-        animationDuration:400, animationDelay:(i:number)=>i*32, animationEasing:'cubicOut',
-        animationDurationUpdate:300, animationEasingUpdate:'cubicOut',
+        animationDuration:ms.data, animationDelay:(i:number)=>i*25, animationEasing:'cubicOut',
+        animationDurationUpdate:ms.travel, animationEasingUpdate:'cubicOut',
         grid: {top: 0, left: 0, right: 32, bottom: 0},
         xAxis: {type:'value', show:false, max: Math.max(1, ...methods.map(m=>m.gain))},
         yAxis: {type:'category', show:false, inverse:true, data: methods.map(m=>m.label)},
@@ -126,23 +126,56 @@ function useExpansion() {
   type Phase = 'closed'|'opening'|'open'|'closing'
   const [motion,set] = useState<{phase:Phase,from?:number}>({phase:'closed'})
   const expanded = motion.phase==='opening'||motion.phase==='open'
+  const anchor=useRef<{scroll:HTMLElement,top:number,height:number}>()
   function transition(phase:Phase) {
-    set({phase,from:box.current?.getBoundingClientRect().height})
+    const el=box.current,from=el?.getBoundingClientRect().height
+    const scroll=el?.closest<HTMLElement>('.sl-insights')
+    // A collapse button may be dozens of rows below the first sample.
+    // Keep that control in place, including an immediate reduced-motion fold.
+    anchor.current=phase==='closing'&&scroll&&from?{scroll,top:scroll.scrollTop,height:from}:undefined
+    set({phase,from})
   }
   useLayoutEffect(()=>{
     const {from,phase} = motion
-    if(from===undefined) return
-    const end = () => set({phase:expanded?'open':'closed'})
     const el = box.current
+    const pin=(height:number)=>{
+      const saved=anchor.current
+      if(saved)saved.scroll.scrollTop=saved.top+height-saved.height
+    }
+    if(from===undefined){
+      if(el&&anchor.current)pin(el.getBoundingClientRect().height)
+      anchor.current=undefined
+      return
+    }
+    const end = () => set({phase:expanded?'open':'closed'})
     if(!el || reduced || !el.animate) return end()
     const bounds = el.getBoundingClientRect()
     const sixth = phase==='closing' && el.querySelectorAll('tbody tr, :scope > .in-event')[5]
     const to = sixth ? sixth.getBoundingClientRect().bottom-bounds.top+el.offsetHeight-el.clientHeight : bounds.height
     if(Math.abs(to-from)<1) return end()
-    const move = el.animate([{height:from+'px'},{height:to+'px'}],
-      {duration:phase==='closed'?180:expanded?300:240, easing:'cubic-bezier(.22,.75,.24,1)', fill:'both'})
-    move.onfinish = end
-    return ()=>{move.onfinish=null;move.cancel()}
+    // Skip hundreds of offscreen pixels. Only the nearby rows should move.
+    const start=anchor.current?Math.min(from,to+Math.min(180,anchor.current.top)):from
+    const move=play(el,[{height:start+'px'},{height:to+'px'}],
+      phase==='closed'?ms.fast:expanded?ms.travel:ms.normal)
+    if(!move)return end()
+    move.effect?.updateTiming({fill:'both'})
+    move.onfinish=end
+    const scroll=anchor.current?.scroll
+    const stop=()=>{anchor.current=undefined}
+    const observer=scroll?new ResizeObserver(()=>{if(anchor.current)pin(el.getBoundingClientRect().height)}):null
+    if(scroll){
+      observer?.observe(el)
+      pin(start)
+      scroll.addEventListener('wheel',stop,{passive:true})
+      scroll.addEventListener('pointerdown',stop)
+    }
+    return ()=>{
+      observer?.disconnect()
+      scroll?.removeEventListener('wheel',stop)
+      scroll?.removeEventListener('pointerdown',stop)
+      move.onfinish=null
+      move.cancel()
+    }
   },[motion, expanded, reduced])
   return {box,expanded,limit:motion.phase==='closed'?6:undefined,closing:motion.phase==='closing',
     toggle:()=>transition(expanded?'closing':'opening'),collapse:()=>transition('closed')}
@@ -160,37 +193,30 @@ function Lab({data,onRoute}:Props) {
   const balanced=s.strategy==='balanced'
   const waiting = useApp(state=>state.busy||state.pending)
   const [selection, setSelection] = useState({active:2,filter:0,search:''})
-  const [display, setDisplay] = useState(selection)
-  const {active,filter,search} = display
-  const comparing = active!==selection.active
-  const updating = comparing || filter!==selection.filter
-  useActivity(updating)
-  const pending = useRef<AbortController>()
+  const {active,filter,search} = selection
   const searchInput = useRef<HTMLInputElement>(null)
   const samples = useExpansion(), scenarios = useExpansion()
   const evidence = useRef<HTMLElement>(null)
   const reduced = useReducedMotion()
   const highlight = useRef<Animation>()
-  useLayoutEffect(()=>()=>pending.current?.abort(),[])
-  // Move the pressed state immediately, but publish the comparison, counts
-  // and rows together. Typing always supersedes any outstanding selection.
-  function select(next:typeof selection, immediate=false) {
-    pending.current?.abort()
-    pending.current=undefined
+  const lastFilter=useRef({active,filter})
+  useLayoutEffect(()=>{
+    const prior=lastFilter.current
+    lastFilter.current={active,filter}
+    if(prior.active===active&&prior.filter===filter)return
+    const list=samples.box.current?.querySelector('tbody')
+    if(!list)return
+    const dir=filter===prior.filter?active-prior.active:filter-prior.filter
+    const reveal=play(list,[
+      {opacity:.6,transform:'translateY('+Math.sign(dir)*4+'px)'},
+      {opacity:1,transform:'none'}
+    ],ms.normal)
+    return ()=>reveal?.cancel()
+  },[active,filter])
+  function select(next:typeof selection) {
+    // Counts, chart cursor and matching routes switch in the same commit.
+    samples.collapse()
     setSelection(next)
-    const commit=()=>{
-      samples.collapse()
-      setDisplay(next)
-    }
-    if(immediate || reduced || (next.active===active && next.filter===filter)) return commit()
-    const controller=new AbortController()
-    pending.current=controller
-    const reveal=presentation(160,controller.signal)
-    void reveal().then(()=>{
-      if(controller.signal.aborted || pending.current!==controller) return
-      pending.current=undefined
-      commit()
-    })
   }
   function selectFilter(index:number, active=selection.active, search=selection.search) {
     select({active,filter:index,search})
@@ -210,10 +236,10 @@ function Lab({data,onRoute}:Props) {
     panel.querySelectorAll<HTMLButtonElement>('.in-filters button')[index]?.focus({preventScroll:true})
     panel.scrollIntoView({block:'start',behavior:reduced?'instant':'smooth'})
     highlight.current?.cancel()
-    if(!reduced) highlight.current = panel.animate?.([
+    if(!reduced) highlight.current = play(panel,[
       {boxShadow:'0 0 0 3px #0b9c7140',borderColor:'#35a989',offset:.35},
       {boxShadow:'0 0 0 7px #0b9c7100',borderColor:'#e2eae6'}
-    ],{duration:780})
+    ],ms.data*2)
   }
   useEffect(()=>()=>highlight.current?.cancel(),[reduced])
   const points = routeNames([...n.exits, ...n.offices])
@@ -239,7 +265,7 @@ function Lab({data,onRoute}:Props) {
   const stable = r.stability.filter(p => names(p.ids)===names(r.best.ids))
   const weighted = r.routes.some(rt=>rt.weight!==1)
   const detour = (route:Route, d:ReturnType<typeof bestVia>, index:number) => !d.id ? <span>—</span> :
-    <button className="in-route" disabled={waiting || updating || (samples.closing && index>=6)} onClick={()=>onRoute(route.id,d.id)}
+    <button className="in-route" disabled={waiting || (samples.closing && index>=6)} onClick={()=>onRoute(route.id,d.id)}
       aria-label={route.id+' 经 '+d.id+' 的绕行证据'}>
       {d.id} · {d.seconds==null?'待核':duration(d.seconds)}<ArrowUpRight size={13}/>
     </button>
@@ -252,7 +278,7 @@ function Lab({data,onRoute}:Props) {
         <EvidenceChart methods={methods} active={selection.active} choose={i=>selectFilter(0,i,'')}/>
         <p className="in-note">点选前四行切换对照组，绿色行是当前推荐。直线法取出口周围 300 米，步行法取出口步行 4 分钟。各方法选点后，统一按步行绕行与店内等待之和 ≤ {s.limit} 秒复核。</p>
       </article>
-      <article className="in-card in-contrast" data-surface="dark" aria-busy={comparing}>
+      <article className="in-card in-contrast" data-surface="dark" aria-busy={false}>
         <div className="in-title"><h2 key={cmp.label}>比{cmp.label}多覆盖多少？</h2><FlaskConical size={19}/></div>
         <div className="in-delta"><b><AnimatedNumber value={delta} format={signedInt}/></b> 条净变化</div>
         <div className="in-sr" role="status">相对{cmp.label}净变化 {signed(delta)} 条</div>
@@ -262,23 +288,22 @@ function Lab({data,onRoute}:Props) {
               <span>{name} <ChevronRight size={13}/></span><b><AnimatedNumber value={counts[i+1]}/></b></button>)}
         </div>
         <p key={cmp.label}>从 {names(cmp.ids)} 换到 {label(pickPlan)}，新店间重复覆盖由 {duplicate} 条变为 {pickPlan.duplicate} 条，每月租金变化 {signed(pickPlan.rent-cmp.rent)} 元。{weighted?'按出口权重优化，条数单独统计。':'每条顺路样本等权。'}</p>
-        {comparing&&<div key={selection.active} className="in-scan" aria-hidden="true"><span><Spinner/>正在对比方案</span></div>}
       </article>
     </section>}
     <section className="in-card" id="in-evidence" ref={evidence}>
       <div className="in-title"><h2>逐条核对顺路样本</h2>
         <label className="in-search"><Search size={16}/><input ref={searchInput} type="search" value={selection.search} aria-label="搜索站口或楼宇"
-          placeholder="搜索起点或目的地" onChange={e=>select({...selection,search:e.target.value},true)}/>
-          {selection.search && <small aria-hidden="true"><StateSwap stateKey={String(visible.length)}>{visible.length} 条</StateSwap></small>}</label>
+          placeholder="搜索起点或目的地" onChange={e=>select({...selection,search:e.target.value})}/>
+          {selection.search && <small aria-hidden="true">{visible.length} 条</small>}</label>
       </div>
-      <div role="status" className="in-sr">{updating?'正在更新'+views[selection.filter]:views[filter]+'，共 '+visible.length+' 条匹配路线'}</div>
+      <div role="status" className="in-sr">{views[filter]+'，共 '+visible.length+' 条匹配路线'}</div>
       <Segments className="in-filters" selection={selection.filter} aria-label="筛选路线">{views.map((name,i)=>existingOnly&&i>0&&i<4?null:<button key={i} onClick={()=>selectFilter(i)}
         data-filter={i} aria-pressed={selection.filter===i}>{name}<b><AnimatedNumber value={counts[i]}/></b></button>)}</Segments>
-      <div className="in-sample-frame" id="in-samples" aria-busy={updating}>
+      <div className="in-sample-frame" id="in-samples" aria-busy={false}>
         <div className="in-overflow in-expand" ref={samples.box}>
           <table className="in-traces"><thead><tr><th>{profiles[n.industry].from}与{profiles[n.industry].to}</th><th>直达</th>{!existingOnly&&<th>对照绕行 · {names(cmp.ids)}</th>}
             <th>{existingOnly?'已有店绕行':'推荐绕行 · '+label(pickPlan)}</th><th>{existingOnly?'覆盖情况':'覆盖变化'}</th></tr></thead>
-            <tbody key={active+'-'+filter}>{visible.slice(0,samples.limit).map(({route,base,pick,category,incomplete},i)=><tr key={route.id}>
+            <tbody>{visible.slice(0,samples.limit).map(({route,base,pick,category,incomplete},i)=><tr key={route.id}>
               <td>{points[route.exit]} <ArrowRight size={13}/> {points[route.office]}</td>
               <td>{duration(route.direct)}</td>{!existingOnly&&<td>{detour(route,base,i)}</td>}<td>{detour(route,pick,i)}</td>
               <td><span className={'in-flag in-type-'+category}>
@@ -288,17 +313,14 @@ function Lab({data,onRoute}:Props) {
           </table>
           {!visible.length && <div className="in-empty">
             {rows.length?'没有符合条件的样本':'当前条件下没有顺路样本'}
-            {!!rows.length&&<button className="in-retry" disabled={updating} onClick={()=>{
+            {!!rows.length&&<button className="in-retry" onClick={()=>{
               selectFilter(0,selection.active,'')
               searchInput.current?.focus({preventScroll:true})
             }}>清除筛选</button>}
           </div>}
         </div>
-        {updating&&<div key={selection.active+'-'+selection.filter} className="in-scan" aria-hidden="true">
-          <span><Spinner/>{comparing?'正在计算覆盖变化':'正在筛选路线'}</span>
-        </div>}
       </div>
-      {visible.length>6&&<button className="in-more" disabled={updating} aria-controls="in-samples" aria-expanded={samples.expanded} onClick={samples.toggle}>
+      {visible.length>6&&<button className="in-more" aria-controls="in-samples" aria-expanded={samples.expanded} onClick={samples.toggle}>
         <StateSwap stateKey={String(samples.expanded)}>{samples.expanded?'收起样本':'查看全部 '+visible.length+' 条'}</StateSwap><ChevronDown size={15}/></button>}
       <p className="in-note">只纳入直达不超过 15 分钟的起点与目的地组合。时间含排队，点击查看对应路线。{!existingOnly&&'两种方案均取各自最省时的已知门店，已有店覆盖的路线不再计入新增。'}</p>
     </section>
@@ -488,7 +510,9 @@ function Report({data,onSite}: Props) {
             </StateSwap>
           </small>
         </div>
-        <div className="in-progress"><i style={{transform:'scaleX('+done.length/checks.length+')'}}/></div>
+        <div className="in-progress" aria-hidden="true" data-complete={done.length===checks.length}>
+          <i style={{transform:'scaleX('+done.length/checks.length+')'}}/>
+        </div>
         {checks.map((text,i)=><button key={i} className="in-todo" role="checkbox" aria-checked={done.includes(i)}
           onClick={()=>toggle(i)}>
           <span aria-hidden="true"><Check size={13} strokeWidth={3}/></span>{text}</button>)}

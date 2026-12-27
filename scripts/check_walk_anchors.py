@@ -206,7 +206,10 @@ def verify(browser, origin):
 
 
 if __name__ == "__main__":
-    with patch.object(fixture, "upstream", upstream), fixture.local_service() as origin, sync_playwright() as pw:
+    # Session expiration is a public-mode scenario. A local installation
+    # deliberately restores its device credentials after cookie deletion.
+    with patch.object(fixture.main, "PUBLIC_MODE", True), patch.object(fixture, "upstream", upstream), \
+            fixture.local_service() as origin, sync_playwright() as pw:
         browser = pw.chromium.launch(channel="msedge", headless=True)
         try:
             verify(browser, origin)

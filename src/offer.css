@@ -9,18 +9,24 @@
 .offer-body .offer-pick{justify-content:space-between;flex-wrap:wrap;color:#5b6f65;font-size:12px}
 .offer-body .offer-pick label{margin:0;flex:1;white-space:nowrap;font-size:13px;flex-direction:row;gap:12px}
 .offer-body .offer-pick select{width:auto;max-width:205px;min-width:86px;font-weight:600;margin:0;height:34px;padding:0 8px;border:1px solid #dce8e0;border-radius:7px;color:var(--ink);background:#fff}
-.offer-progress{display:grid;place-items:center;height:230px}
+.offer-progress{display:flex;align-items:center;justify-content:center;gap:8px;color:#14664f;height:min(52dvh,480px)}
 .offer-key{margin:15px 5px 1px;justify-content:flex-end;color:#496254;font-size:12px;gap:14px}
 .offer-key strong{font-size:14px;line-height:25px;margin-right:auto;color:#095945}
 .offer-key span{gap:5px}
 .offer-key i{width:10px;height:10px;background:#d9f2e3;border-radius:3px;outline:1px solid #a7d6bd}
 .offer-key span:last-child i{background:#f0f3f1;outline-color:#e0e6e2}
-.offer-body table{table-layout:fixed;border-collapse:separate;border-spacing:5px;margin:0 -5px;width:calc(100% + 10px)}
+.offer-body table{position:relative;table-layout:fixed;border-collapse:separate;border-spacing:5px;margin:0 -5px;width:calc(100% + 10px)}
+.offer-body table:after{
+  content:'';position:absolute;pointer-events:none;top:0;left:0;
+  width:var(--active-width,0);height:var(--active-height,0);border-radius:9px;
+  box-shadow:0 0 0 2px #0b946a5c;transform:translate(var(--active-x),var(--active-y));
+  transition:transform var(--travel) var(--ease-out)
+}
 .offer-body th{font-weight:600;color:#38584b;font-size:14px;line-height:1.2;text-align:center}
 .offer-body tr>th:first-child{width:17%}
 .offer-body thead th:first-child{font-size:12px;color:#547163;text-align:left;padding:3px}
 .offer-body td{padding:0}
-.offer-body td button{width:100%;height:65px;position:relative;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:1px;color:#52645d;background:#f0f3f1;border-radius:9px;transition:background .15s}
+.offer-body td button{width:100%;height:65px;position:relative;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:1px;color:#52645d;background:#f0f3f1;border-radius:9px}
 .offer-body td button[data-included=true]{background:#daf2e6;color:#065a43}
 .offer-body td button:hover{box-shadow:inset 0 0 0 1px #08856a}
 .offer-body td button[aria-pressed=true]{color:#fff;background:#084f41;box-shadow:inset 0 0 0 2px #083e34}

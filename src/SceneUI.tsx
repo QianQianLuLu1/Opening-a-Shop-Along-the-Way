@@ -1,8 +1,8 @@
-import {useEffect,useState} from 'react'
+import {useEffect,useId,useState,useMemo,useLayoutEffect,useRef} from 'react'
 import {ArrowLeftRight,ArrowUpRight,BarChart3,Check,ChevronDown,Flame,Landmark,Map as MapIcon,Route as RouteIcon,Store,X} from 'lucide-react'
 import {ui,useApp,type Topic} from './store'
 import {TimeSlots} from './Footfall'
-import {Segments} from './Feedback'
+import {Reveal,Segments} from './Feedback'
 import {duration,label,profiles,type Data} from './types'
 import {colors,heatRadius,ring,type Coordinate,type Difference,type HeatScope,type Pair,type Scene} from './mapScene'
 
@@ -21,6 +21,9 @@ export function TopicBar({topic,onSelect}:{topic:Topic,onSelect:(topic:Topic)=>v
 
 export function SceneDrawing({scene,project,draw,circle,reduced,compact}:{compact:boolean,scene:Scene,project:(p:Coordinate)=>Pair,draw:boolean,circle:boolean,reduced:boolean}){
   const {topic,dots,target}=scene
+  const gradient=useId()
+  const spots=useMemo(()=>topic==='heat'?dots.slice().sort((a,b)=>a.value-b.value)
+    .map(dot=>({...dot,boundary:ring(dot.point,heatRadius,8)})):[],[topic,dots])
   if(topic==='overview')return null
   if(topic==='rivals'||topic==='amenities'){
     if(!target||!circle)return null
@@ -30,17 +33,17 @@ export function SceneDrawing({scene,project,draw,circle,reduced,compact}:{compac
   if(!draw&&topic!=='value')return null
   if(topic==='heat')return <>
     <defs>{['#13bec3','#f7b339','#df4027'].map((color,i)=>
-      <radialGradient id={'scene-heat-'+i} key={color}>
+      <radialGradient id={gradient+i} key={color}>
         <stop stopColor={color} stopOpacity=".95"/><stop offset=".28" stopColor={i===2?'#ff8b27':color} stopOpacity=".78"/>
         <stop offset=".53" stopColor={i?'#f6e057':'#28d8be'} stopOpacity=".52"/>
         <stop offset=".78" stopColor="#1ec4a2" stopOpacity=".28"/><stop offset="1" stopColor="#229cce" stopOpacity="0"/>
       </radialGradient>)}</defs>
-    {dots.slice().sort((a,b)=>a.value-b.value).map(({point,value})=>{
-      const [x,y]=project(point), boundary=ring(point,heatRadius,8).map(project)
-      const rx=Math.abs(boundary[0][0]-x),ry=Math.abs(boundary[2][1]-y)
+    {spots.map(({point,value,boundary})=>{
+      const [x,y]=project(point)
+      const rx=Math.abs(project(boundary[0])[0]-x),ry=Math.abs(project(boundary[2])[1]-y)
       const scale=value/scene.max
       return <ellipse key={point.id} cx={x} cy={y} rx={Math.max(16,rx)} ry={Math.max(16,ry)}
-        opacity={.42+.58*Math.sqrt(scale)} fill={'url(#scene-heat-'+(scale>.69?2:scale>.32?1:0)+')'}/>
+        opacity={.42+.58*Math.sqrt(scale)} fill={'url(#'+gradient+(scale>.69?2:scale>.32?1:0)+')'}/>
     })}
   </>
   if(topic==='value')return <>{dots.map(({point,color,value})=>{
@@ -98,6 +101,17 @@ export function SceneLegend({scene,data,scope,setScope,against,fallback,short}:P
   const {focus,show,traceRoute,busy,pending,tally}=useApp()
   const field=scope==='field'?tally:undefined
   const [detail,setDetail]=useState<Detail>()
+  const legend=useRef<HTMLDivElement>(null)
+  const toggle=(item:Detail)=>setDetail(prev=>prev===item?undefined:item)
+  useLayoutEffect(()=>{
+    const opener=document.activeElement
+    if(!detail||!(opener instanceof HTMLElement)||!opener.matches(':focus-visible'))return
+    const panel=legend.current?.querySelector<HTMLElement>('.scene-list')
+    panel?.querySelector<HTMLButtonElement>('header button')?.focus({preventScroll:true})
+    return ()=>{
+      if(panel?.contains(document.activeElement)&&!useApp.getState().modal)opener.focus({preventScroll:true})
+    }
+  },[detail])
   const [collapsed,setCollapsed]=useState(short)
   useEffect(()=>setCollapsed(short),[short])
   useEffect(()=>{if(!short)setCollapsed(false)},[data,scope,short])
@@ -120,9 +134,9 @@ export function SceneLegend({scene,data,scope,setScope,against,fallback,short}:P
   const refTitle=against==='baseline'?'单店排名':s.strategy==='coverage'?'综合权衡':'覆盖优先'
   if(collapsed)return <button className="scene-legend raised collapsed" aria-label="展开图例" aria-expanded={false}
     onClick={()=>setCollapsed(false)}><BarChart3 size={14}/>{title} · 图例</button>
-  return <div className="scene-legend raised" aria-label={title+'图例'}>
+  return <div ref={legend} className="scene-legend raised" aria-label={title+'图例'}>
     {!detail&&<button className="fold-legend" aria-label="收起图例" aria-expanded={true} onClick={()=>setCollapsed(true)}><ChevronDown size={15}/></button>}
-    {detail&&<section className="scene-list raised">
+    <Reveal floating className="scene-list raised">{detail&&<>
       <header><b>{detail==='heat'?(field?field.times[field.slot]+' 起 · 15 分钟人次':scope==='gap'?'未覆盖起点与补点测算':'各起终点的热力权重'):detail==='places'?title:detail==='values'?'单店新增与综合系数':detail==='rows'?'新增覆盖的路线':keyNames[detail]+'的路线'}</b>
         <button aria-label="关闭明细" onClick={()=>setDetail(undefined)}><X size={16}/></button></header>
       {detail==='heat'?(field?n.exits.map(p=>
@@ -142,36 +156,36 @@ export function SceneLegend({scene,data,scope,setScope,against,fallback,short}:P
           return <button key={edge.id} disabled={busy||pending} onClick={()=>{setDetail(undefined);traceRoute(edge.id,edge.via)}}>
             <span>{edge.start.name} → {edge.end.name}</span><small>经 {edge.via} · +{duration(row.via[edge.via]!)}</small><ArrowUpRight size={13}/></button>
         })}
-    </section>}
+    </>}</Reveal>
     {topic==='heat'&&<>
       <div className="legend-title"><b>{field?'实勘人次':'需求热力'}</b><span className="heat-ramp"/>
-        <button aria-label={field?'查看各起点人次':scope==='gap'?'查看缺口与补点':'查看热力权重'} onClick={()=>setDetail('heat')}>
+        <button aria-label={field?'查看各起点人次':scope==='gap'?'查看缺口与补点':'查看热力权重'} aria-expanded={detail==='heat'} onClick={()=>toggle('heat')}>
           {scene.heatRows}{field?' 个起点':' 条样本'} <ChevronDown size={13}/></button></div>
       <div className="legend-buttons">{([['all','全部'],['covered','已覆盖'],['gap','未覆盖'],['field','实勘']] as const).map(([id,name])=>
         <button key={id} aria-pressed={scope===id} onClick={()=>id==='field'&&!tally?show('footfall'):setScope(id)}>{name}</button>)}</div>
       {field?<TimeSlots tally={field}/>:<p>{scope==='gap'?'排除待核实路线，热力仅作参考。':'起终点各计一半权重，颜色表示相对强度。无实测客流数据。'}
-        {scope==='gap'&&<button onClick={()=>setDetail('heat')}>补点测算</button>}</p>}</>}
+        {scope==='gap'&&<button aria-expanded={detail==='heat'} onClick={()=>toggle('heat')}>补点测算</button>}</p>}</>}
     {topic==='value'&&<>
-      <div className="legend-title"><b>柱高 · 单店新增</b><button disabled={!dots.length} onClick={()=>setDetail('values')}>查看数值 <ChevronDown size={13}/></button></div>
+      <div className="legend-title"><b>柱高 · 单店新增</b><button disabled={!dots.length} aria-expanded={detail==='values'} onClick={()=>toggle('values')}>查看数值 <ChevronDown size={13}/></button></div>
       <p>综合系数 <i style={{background:'#008463'}}/> ≥ 0.85　<i style={{background:'#3787bf'}}/> ≥ 0.70　<i style={{background:'#c67c2e'}}/> 其余</p></>}
     {siteTopic&&target&&<>
       <div className="legend-title">
         <select aria-label="周边分析中心" value={target.id} onChange={e=>choose(e.target.value)}>
           {n.candidates.map(p=><option key={p.id} value={p.id}>{p.id} · {p.name}</option>)}
         </select>
-        <button onClick={()=>setDetail('places')} disabled={!dots.length}>{topic==='rivals'?'竞品':focus?.group||'配套'} {scene.unknown&&!count?'待核':count} <ChevronDown size={13}/></button>
+        <button aria-expanded={detail==='places'} onClick={()=>toggle('places')} disabled={!dots.length}>{topic==='rivals'?'竞品':focus?.group||'配套'} {scene.unknown&&!count?'待核':count} <ChevronDown size={13}/></button>
       </div>
       <p>直线半径 500 米{scene.unknown?' · 部分样本待核':n.source==='live'?' · 首屏抽样':' · 合成样本'}{seen>0?' · 另观察 '+seen+' 家':''}
       {focus?.group&&<button onClick={()=>choose(target.id)}>看全部</button>}</p>
     </>}
     {topic==='flow'&&<>
       <div className="legend-title"><b>{profiles[n.industry].from} → {profiles[n.industry].to}</b>
-        <button disabled={!flows.length} onClick={()=>setDetail('rows')}>{flows.length} 条新增 <ChevronDown size={13}/></button></div>
+        <button disabled={!flows.length} aria-expanded={detail==='rows'} onClick={()=>toggle('rows')}>{flows.length} 条新增 <ChevronDown size={13}/></button></div>
       <p>弧线表示需求联系，点击明细复核经店步行路径。</p></>}
     {topic==='delta'&&<>
       <div className="legend-title"><b>{label(plan)}</b><button aria-label="切换对照方案" onClick={switchRef}><ArrowLeftRight size={13}/>{refTitle} {label(reference)}</button></div>
       <div className="legend-buttons">{(Object.keys(counts) as Difference[]).map(key=>
-        <button key={key} disabled={!counts[key]} onClick={()=>setDetail(key)}><i style={{background:colors[key]}}/>{keyNames[key]} {counts[key]}</button>)}</div>
+        <button key={key} disabled={!counts[key]} aria-expanded={detail===key} onClick={()=>toggle(key)}><i style={{background:colors[key]}}/>{keyNames[key]} {counts[key]}</button>)}</div>
       <p>按确认新增路线对比，弧线表示需求联系。</p>
     </>}
     {fallback&&<small>当前使用简化图层</small>}

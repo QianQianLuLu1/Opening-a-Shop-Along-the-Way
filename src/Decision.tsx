@@ -14,7 +14,7 @@ export function IndustrySwitch(){
  })}</Segments>
 }
 export function StrategySwitch(){
- const {data,show,busy:working,pending,change,tour}=useApp()
+ const {data,draft,show,busy:working,pending,change,tour}=useApp()
  const busy=working||!!tour
  const {settings:s,result:r}=data!
  const same=label(r.best)===label(r.balanced)
@@ -22,7 +22,7 @@ export function StrategySwitch(){
  const gain=r.balanced.gain-r.best.gain
  return <div className="strategies">
   <div className="strategy-head"><b>推荐策略</b><button type="button" disabled={!!tour} onClick={()=>show('options')}><SlidersHorizontal size={13}/>调整权重</button></div>
-  <div role="group" aria-label="推荐策略" data-surface="segment" className="strategy-pair">
+  <div role="group" aria-label="推荐策略" data-surface="segment" className="strategy-pair" data-choice={draft?.strategy??s.strategy}>
    {(['coverage','balanced'] as Strategy[]).map(k=>{
     const choice=k==='coverage'?r.best:r.balanced
     return <button type="button" key={k} disabled={busy||pending} aria-pressed={k===s.strategy} onClick={()=>k!==s.strategy&&change({strategy:k})}>

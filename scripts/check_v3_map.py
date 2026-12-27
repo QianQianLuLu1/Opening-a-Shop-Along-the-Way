@@ -335,9 +335,11 @@ def verify(browser, origin, flat=False, graphics_failure=False):
 
 
 if __name__=="__main__":
-    with local_service() as origin, sync_playwright() as pw:
+    with sync_playwright() as pw:
         browser=pw.chromium.launch(channel="msedge",headless=True)
-        verify(browser,origin)
-        verify(browser,origin,True)
-        verify(browser,origin,graphics_failure=True)
+        # The local key store outlives a browser page. Each SDK scenario starts
+        # with its own temporary data directory and the same empty-key form.
+        for options in ({},{"flat":True},{"graphics_failure":True}):
+            with local_service() as origin:
+                verify(browser,origin,**options)
         browser.close()

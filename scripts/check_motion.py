@@ -1,6 +1,7 @@
 """Motion, accessibility and race checks for the no-key UI.
 
-Run like check_ui.py, with an optional local URL or --standalone. The HTTP
+Run with a local URL, --standalone for a fresh build, or --standalone PATH
+to test a specific HTML file without changing an existing release. The HTTP
 suite uses only /api/demo and /api/simulate from the server. All provider,
 chat, report and streaming responses are synthetic browser fixtures.
 """
@@ -21,7 +22,7 @@ window.fetch = async (url, init={}) => {
   if (!path.startsWith('/api/')) return localFetch(url, init)
   const key = path.slice(5)
   if (key === 'status') return Response.json({
-    web:true,live:true,jsKey:'test-only',llm:false,model:'mock',
+    publicMode:false,web:true,live:true,jsKey:'test-only',llm:false,model:'mock',
     amap:{source:'env',missing:[],revision:'demo-revision',options:{
       radius:1500,rent:25000,exits:4,offices:12,candidates:8,competitors:25,qps:3,maxRequests:60}}
   })
@@ -171,6 +172,22 @@ def check_width(p, action):
     assert width <= screen, (action, width, screen)
 
 
+def local_switch(p, trigger, target, label):
+    """Display available content in the first frame, even between two rapid switches."""
+    sample = trigger.evaluate("""async (el,target)=>{
+        const start=performance.now()
+        el.click()
+        return new Promise(resolve=>requestAnimationFrame(()=>{
+            const next=document.querySelector(target)
+            const busy=document.querySelector('.results-skeleton,.desk-skeleton,.view-skeleton,.in-scan')
+            resolve({ms:Math.round(performance.now()-start),busy:busy?.className,
+              ready:!!next?.getClientRects().length})
+        }))
+    }""",target)
+    assert sample['ready'] and not sample.get('busy'), (label,sample)
+    print(label,'首帧就绪',sample['ms'],'ms')
+
+
 def navigate(p, tab):
     p.locator(f'.top nav button:nth-child({tab})').click()
     check_width(p, tab)
@@ -242,8 +259,8 @@ def fast_actions(p, offline):
                   '.stats > div:first-child .motion-number[aria-label="17"]'):
         p.locator('[aria-label="恢复杭州示例"]').click()
     settled(p, 17)
-    with measured(p, '验证实验室', 170, '.view-skeleton', '.in-chart'):
-        navigate(p, 2)
+    # A cold import may show a skeleton. The second tab shares that loaded module.
+    navigate(p, 2)
     expect(p.locator('.in-bars svg')).to_have_count(1)
     with measured(p, '合成路线', 200, '.route-workbench[open] .route-wait', '.route-workbench[open] .route-summary'):
         p.locator('[aria-label="M3-O8 经 C 的绕行证据"]').click()
@@ -251,9 +268,34 @@ def fast_actions(p, offline):
         expect(p.locator('.route-line')).to_have_count(1)
     expect(p.locator('dialog[open]')).to_contain_text('165 秒')
     expect(p.locator('.route-workbench .route-wait')).to_have_count(0)
+    # The second leg must start at the via badge. Choosing a segment mid-trace
+    # should immediately reveal that segment and preserve the interactive map.
+    legs=p.locator('.route-line g polyline:last-child').evaluate_all("""nodes=>nodes.map(n=>{
+       const style=getComputedStyle(n)
+       return [parseFloat(style.animationDelay),parseFloat(style.animationDuration)]
+    })""")
+    assert len(legs)==2 and abs(sum(legs[0])-legs[1][0])<.01, legs
+    via=p.locator('.step-经').evaluate("el=>parseFloat(getComputedStyle(el).animationDelay)")
+    assert abs(via-legs[1][0])<.01,(via,legs)
+    p.locator('.review-leg.first .review-focus').click()
+    expect(p.locator('.mapview .route-key')).to_contain_text('起点至门店')
+    p.wait_for_timeout(420)
+    shift=p.get_by_role('button',name='收起路线复核').evaluate("""async button=>{
+        const pin=document.querySelector('.pin.candidates.waypoint')
+        const spot=()=>{const b=pin.getBoundingClientRect();return [b.x+b.width/2,b.y+b.height/2]}
+        const [x,y]=spot()
+        button.click()
+        return new Promise(done=>requestAnimationFrame(()=>{
+          const [left,top]=spot()
+          done(Math.hypot(x-left,y-top))
+        }))
+    }""")
+    assert shift<3, ('Dock collapse displaced the waypoint on the first frame',shift)
+    expect(p.locator('.route-workbench.collapsed')).to_be_visible()
+    p.get_by_role('button',name='展开路线复核').click()
+    expect(p.locator('.review-leg.first .review-focus')).to_have_attribute('aria-pressed','true')
     dismiss(p)
-    with measured(p, '决策报告', 170, '.view-skeleton', '.in-buttons'):
-        navigate(p, 3)
+    local_switch(p, p.locator('.top nav button').nth(2), '.in-buttons', '决策报告')
     for key, selector in [('导出', '.in-solid'), ('打印', 'button:first-child')]:
         button = '.in-buttons ' + selector
         if not offline:
@@ -264,18 +306,29 @@ def fast_actions(p, offline):
                 request(p, key)
                 reply(p, key, {'markdown':'# 扩店决策书\n## 单店经营门槛'})
     assert '单店经营门槛' in p.evaluate('window.printedReport')
-    with measured(p, '返回工作台', 170, '.desk-skeleton', '.workspace .stats'):
-        navigate(p, 1)
+    local_switch(p, p.locator('.top nav button').first, '.workspace .stats', '返回工作台')
     settled(p, 17)
 
 
 def transitions(p):
+    composer=p.get_by_role("textbox", name="询问选址助手")
+    composer.fill("尚未发送的草稿")
+    p.get_by_role("button",name="放大地图").click()
+    p.wait_for_timeout(420)
+    pin=p.locator('.pin.best[data-point-id=B]')
+    initial=pin.bounding_box()
     saw_navigation = False
     for tab in (2, 3, 2, 1, 3, 1):
         navigate(p, tab)
-        saw_navigation |= p.locator('main').evaluate('el=>el.getAnimations().length>0')
+        saw_navigation |= p.get_by_role('main').evaluate('el=>el.getAnimations().length>0')
     assert saw_navigation, 'No navigation animation detected'
     settled(p, 17)
+    expect(composer).to_have_value("尚未发送的草稿")
+    composer.fill("")
+    p.wait_for_timeout(450)
+    restored=pin.bounding_box()
+    assert max(abs(initial[k]-restored[k]) for k in ('x','y'))<2, (initial,restored)
+    p.get_by_role("button",name="复位地图").click()
     expect(p.locator('main')).to_have_count(1)
     expect(p.locator('.pin.candidates')).to_have_count(8)
     p.locator('[data-site-id=B]').focus()
@@ -283,13 +336,11 @@ def transitions(p):
     for index in (1, 0):
         choice = p.locator('.choice-tabs button').nth(index)
         result = '[data-site-id=A]' if index else '.stats'
-        with measured(p, '候选点位' if index else '推荐组合', 160,
-                      '.right-scroll[aria-busy=true] .results-skeleton',
-                      '.right-scroll:not([aria-busy=true]) '+result):
-            choice.press('Enter')
+        local_switch(p, choice, '.right-scroll:not([aria-busy=true]) '+result,
+                     '候选点位' if index else '推荐组合')
         expect(choice).to_have_attribute('aria-pressed', 'true')
         expect(p.locator('.site-card')).to_have_count(8 if index else 2)
-    # Interrupt a pending change rather than waiting between these choices.
+    # Interrupt the transition from the keyboard.
     for index in (1, 0):
         p.locator('.choice-tabs button').nth(index).press('Enter')
     idle(p)
@@ -305,9 +356,8 @@ def transitions(p):
     p.locator('[aria-label="地图图层"]').click()
     navigate(p, 2)
     expect(p.locator('.in-bars svg')).to_have_count(1)
-    with measured(p, '对照组', 160, '.in-contrast[aria-busy=true] .in-scan',
-                  '.in-contrast[aria-busy=false]'):
-        p.locator('button.in-chart-row').first.press('Enter')
+    local_switch(p, p.locator('button.in-chart-row').first,
+                 '.in-contrast[aria-busy=false]', '对照组')
     expect(p.locator('button.in-chart-row').first).to_have_attribute('aria-pressed', 'true')
     for n in (1, 2):
         method = p.locator('button.in-chart-row').nth(n)
@@ -319,9 +369,8 @@ def transitions(p):
         expand.press('Enter')
     expect(expand).to_have_attribute('aria-expanded', 'false')
     expect(p.locator('.in-traces tbody tr')).to_have_count(6)
-    with measured(p, '路线筛选', 160, '#in-samples[aria-busy=true] .in-scan',
-                  '#in-samples[aria-busy=false]'):
-        p.locator('.in-filters button').nth(1).click()
+    local_switch(p, p.locator('.in-filters button').nth(1),
+                 '#in-samples[aria-busy=false] .in-type-1', '路线筛选')
     search = p.locator('.in-search input')
     search.fill('没有这条通勤路线')
     p.get_by_role('button', name='清除筛选').click()
@@ -389,6 +438,308 @@ def transitions(p):
     expect(dialog.locator('.primary')).to_be_disabled()
     dismiss(p)
     print('OK navigation, map linkage, chart, dialog interruption, keyboard focus, invalid CSV')
+
+
+def feedback_continuity(p):
+    """Labels, range fills and reversed dialog transitions start at the visible position."""
+    area=p.locator('#trial-wait').bounding_box()
+    p.mouse.move(area['x']+area['width']*.65,area['y']+area['height']/2)
+    p.mouse.down()
+    sample=p.locator('.time-meter').evaluate("""el=>{
+        const wait=Number(document.querySelector('#trial-wait').value)
+        const share=el.querySelector('b').getBoundingClientRect().width/el.getBoundingClientRect().width
+        return {wait,share,needed:wait/(165+wait)}
+    }""")
+    p.mouse.up()
+    assert sample['wait']>16 and abs(sample['share']-sample['needed'])<.008,sample
+    assert p.locator('.messages').evaluate('el=>el.scrollWidth<=el.clientWidth+1')
+    idle(p)
+    p.locator('.change-summary button').first.click()
+    settled(p,17)
+    for w,h in [(1440,900),(390,844)]:
+        p.set_viewport_size(dict(width=w,height=h))
+        state=p.locator('.sample').evaluate("""button=>new Promise(resolve=>{
+          button.click()
+          function interrupt(){
+            const dialog=document.querySelector('dialog[open]')
+            if(!dialog)return requestAnimationFrame(interrupt)
+            const move=dialog.getAnimations().find(a=>a.effect.target===dialog)
+            if(move){move.pause();move.currentTime=72;move.play()}
+            const position=()=>[dialog.getBoundingClientRect().top,parseFloat(getComputedStyle(dialog).opacity)]
+            const before=position()
+            dialog.querySelector('.modal-head button').click()
+            queueMicrotask(()=>resolve({before,after:position(),inert:dialog.inert,open:dialog.open}))
+          }
+          requestAnimationFrame(interrupt)
+        })""")
+        assert state['inert'] and not state['open'],state
+        assert abs(state['before'][0]-state['after'][0])<2 and abs(state['before'][1]-state['after'][1])<.02,(w,state)
+        expect(p.locator('dialog.leaving')).to_have_count(0)
+    p.set_viewport_size(dict(width=1440,height=900))
+    print('OK pointer-aligned time meter and interrupted dialogs on desktop and mobile')
+
+
+def map_interruption(p):
+    """Changing the available map area must not displace a waypoint before the camera moves."""
+    for width,height in ((1440,900),(390,844)):
+        p.set_viewport_size(dict(width=width,height=height))
+        if width<1000:
+            p.locator('[data-nav=chat]').click()
+        p.locator('.trace-button:visible').first.click()
+        expect(p.locator('.route-workbench .route-summary')).to_be_visible()
+        p.wait_for_timeout(420)
+        result=p.evaluate("""async()=>{
+          const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve))
+          const center=()=>{
+            const rect=document.querySelector('.pin.candidates[data-point-id=C]').getBoundingClientRect()
+            return [rect.x+rect.width/2,rect.y+rect.height/2]
+          }
+          const shifts=[]
+          async function change(name){
+            const [x,y]=center()
+            document.querySelector('.route-workbench [aria-label="'+name+'"]').click()
+            await frame()
+            const [a,b]=center()
+            shifts.push(Math.hypot(a-x,b-y))
+            const dock=document.querySelector('.route-workbench')
+            const map=document.querySelector('.mapview')
+            if(dock&&innerWidth<=1000&&Math.abs(dock.getBoundingClientRect().top-
+              map.getBoundingClientRect().bottom)>2)throw Error('Gap between sheet and map')
+          }
+          await change('收起路线复核')
+          await change('展开路线复核')
+          if(innerWidth>1000)await change('收起路线复核')
+          await new Promise(resolve=>setTimeout(resolve,450))
+          await change('关闭')
+          return shifts
+        }""")
+        assert max(result)<4,(width,result)
+        expect(p.locator('.route-workbench')).to_have_count(0)
+        p.wait_for_timeout(450)
+        origin=p.locator('.pin.best[data-point-id=B]').bounding_box()
+        # Intentional interruptions. An old raster transform must never survive
+        # the final frame, even when the motion preference changes mid-zoom.
+        p.get_by_role('button',name='放大地图').click()
+        p.wait_for_function("()=>!!document.querySelector('.mapview>canvas').style.transform")
+        p.emulate_media(reduced_motion='reduce')
+        p.wait_for_function("()=>!document.querySelector('.mapview>canvas').style.transform")
+        p.get_by_role('button',name='复位地图').click()
+        reset=p.locator('.pin.best[data-point-id=B]').bounding_box()
+        assert max(abs(origin[k]-reset[k]) for k in ('x','y'))<2,(width,origin,reset)
+        p.emulate_media(reduced_motion='no-preference')
+    p.set_viewport_size(dict(width=1440,height=900))
+    p.wait_for_timeout(550)
+    print('OK camera interruption, rapid dock reversal and mobile map alignment')
+
+
+def map_gestures(p):
+    """Cancelling a drag returns the marker without committing a location."""
+    pin=p.locator('.pin.best[data-point-id=B]')
+    start=pin.bounding_box()
+    x,y=start['x']+start['width']/2,start['y']+start['height']/2
+    for event in ('Escape','pointercancel'):
+        p.mouse.move(x,y)
+        p.mouse.down()
+        p.mouse.move(x+48,y-32,steps=6)
+        expect(p.locator('.pin-guide')).to_have_count(1)
+        if event=='Escape':
+            p.keyboard.press('Escape')
+        else:
+            pin.dispatch_event(event,{'pointerId':1,'pointerType':'mouse','bubbles':True})
+        # Read the actual starting keyframe, independent of the capture rate.
+        shift=pin.evaluate("""el=>el.getAnimations().flatMap(a=>{
+          const first=a.effect.getKeyframes()[0].translate
+          return first ? first.split(' ').map(parseFloat) : []
+        })""")
+        p.mouse.up()
+        assert len(shift)==2 and abs(shift[0]-48)<1 and abs(shift[1]+32)<1,(event,shift)
+        p.wait_for_timeout(380)
+        pos=pin.bounding_box()
+        assert max(abs(start[k]-pos[k]) for k in ('x','y'))<1,(event,start,pos)
+        expect(p.locator('.pin-guide,.pin.is-moving,.change-summary,dialog[open]')).to_have_count(0)
+    print('OK drag cancellation and geographic return')
+
+
+def pinch_zoom(p):
+    """A pinch keeps the map beneath the fingertips without editing a candidate."""
+    p.set_viewport_size(dict(width=390,height=844))
+    p.locator('[data-nav=map]').click()
+    p.wait_for_timeout(460)
+    device=p.context.new_cdp_session(p)
+    device.send('Emulation.setTouchEmulationEnabled',{'enabled':True,'maxTouchPoints':5})
+    def touch(kind,*pairs):
+        device.send('Input.dispatchTouchEvent',{'type':'touch'+kind,'touchPoints':[
+            {'x':pair[0],'y':pair[1],'id':i+1} for i,pair in enumerate(pairs) if pair]})
+    def centers():
+        return p.evaluate("""()=>['B','C'].map(id=>{
+            const b=document.querySelector('[data-point-id='+id+']').getBoundingClientRect()
+            return [b.x+b.width/2,b.y+b.height/2]
+        })""")
+    try:
+        initial=centers()
+        touch('Start',(100,375))
+        touch('Start',(100,375),(280,375))
+        for i in range(1,11):
+            touch('Move',(100-3*i,375-i),(280+6*i,375-i))
+        p.wait_for_timeout(90)
+        zoomed=centers()
+        # Scale 1.5 around (190,375) while translating to (205,365).
+        for (x,y),(a,b) in zip(initial,zoomed):
+            assert abs(a-(205+(x-190)*1.5))<2 and abs(b-(365+(y-375)*1.5))<2,(initial,zoomed)
+        # CDP's touchEnd takes the lifted contact, keeping id 1 down.
+        touch('End',None,(340,365))
+        touch('Move',(84,382))
+        touch('End')
+        p.wait_for_timeout(160)
+        moved=centers()
+        for (x,y),(a,b) in zip(zoomed,moved):
+            assert abs(a-x-14)<2 and abs(b-y-17)<2,(zoomed,moved)
+        p.get_by_role('button',name='复位地图').click()
+        p.wait_for_timeout(420)
+        assert centers()==initial
+        # A two-finger gesture may also start directly on a draggable point.
+        x,y=initial[0]
+        touch('Start',(x,y))
+        touch('Move',(x+8,y+6))
+        touch('Start',(x+8,y+6),(285,360))
+        touch('Move',(x-8,y+12),(303,350))
+        touch('End')
+        p.wait_for_timeout(450)
+        expect(p.locator('.pin-guide,.pin.is-moving,.change-summary,dialog[open]')).to_have_count(0)
+        assert not p.locator('.mapview>canvas').evaluate('el=>el.style.transform')
+        p.get_by_role('button',name='复位地图').click()
+        p.wait_for_timeout(450)
+        assert centers()==initial
+    finally:
+        device.send('Emulation.setTouchEmulationEnabled',{'enabled':False})
+        device.detach()
+        p.set_viewport_size(dict(width=1440,height=900))
+    print('OK pinch projection, one-finger continuation and no accidental point edit')
+
+
+def overlays(p):
+    """Transient map and price overlays keep a single active target."""
+    themes=p.locator('.topic-bar button')
+    for index in (1,2,3,4,5,6,0,1):
+        themes.nth(index).press('Enter')
+        expect(themes.nth(index)).to_have_attribute('aria-pressed','true')
+        assert p.locator('.scene-drawing:not(.map-out)').count()==int(index!=0)
+    heat=p.get_by_role('button',name='查看热力权重')
+    heat.press('Enter')
+    expect(p.get_by_role('button',name='关闭明细')).to_be_focused()
+    p.keyboard.press('Escape')
+    expect(heat).to_be_focused()
+    assert p.locator('.scene-list').evaluate_all(
+        "els=>els.every(el=>el.inert && el.getAttribute('aria-hidden')==='true')")
+    expect(p.locator('.scene-list,.map-out')).to_have_count(0)
+    themes.nth(3).press('Enter')
+    center=p.locator('[aria-label=周边分析中心]')
+    expect(center).to_be_visible()
+    p.wait_for_timeout(340)
+    option='A' if center.input_value()!='A' else 'B'
+    layers=center.evaluate("""async (el,id)=>{
+        el.value=id
+        el.dispatchEvent(new Event('change',{bubbles:true}))
+        await new Promise(requestAnimationFrame)
+        return [...document.querySelectorAll('.scene-drawing:has(polygon)')].map(
+          n=>n.classList.contains('map-out'))
+    }""",option)
+    assert sorted(layers)==[False,True],layers
+    expect(p.locator('.scene-drawing.map-out')).to_have_count(0)
+    expect(p.locator('.pin.radius-center')).to_have_attribute('data-point-id',option)
+    themes.first.click()
+    p.locator('.offer-open').first.click()
+    table=p.locator('.offer-body table')
+    expect(table.locator('td button')).to_have_count(9)
+    for w,h in ((1440,900),(390,844),(320,640)):
+        p.set_viewport_size(dict(width=w,height=h))
+        for index in (8,0,4):
+            table.locator('td button').nth(index).press('Enter')
+        p.wait_for_timeout(390)
+        errors=table.evaluate("""el=>{
+          const s=getComputedStyle(el,'::after'),t=new DOMMatrix(s.transform)
+          const b=el.getBoundingClientRect(),c=el.querySelector('[aria-pressed=true]').getBoundingClientRect()
+          return [c.x-b.x-t.e,c.y-b.y-t.f,c.width-parseFloat(s.width),c.height-parseFloat(s.height)]
+        }""")
+        assert max(map(abs,errors))<1.1,(w,errors)
+        check_width(p,'offer grid')
+    dismiss(p)
+    p.set_viewport_size(dict(width=1440,height=900))
+    p.wait_for_timeout(450)
+    print('OK seven analysis views, legend focus, area crossfade and quote grid at 3 widths')
+
+
+def reading_positions(p):
+    """Returning from a POI or a large table must not lose the reader's place."""
+    p.set_viewport_size(dict(width=390,height=844))
+    p.locator('[data-nav=map]').click()
+    launch=p.get_by_role('button',name='探索地点')
+    launch.click()
+    p.get_by_role('button',name='执行地点检索').click()
+    entry=p.locator('.poi-results button').last
+    entry.focus()
+    p.wait_for_timeout(360)
+    top=p.locator('.poi-scroll').evaluate('el=>el.scrollTop')
+    assert top>0
+    p.keyboard.press('Enter')
+    expect(p.get_by_role('button',name='返回检索列表')).to_be_focused()
+    p.wait_for_timeout(310)
+    p.keyboard.press('Escape')
+    expect(entry).to_be_focused()
+    p.wait_for_timeout(310)
+    assert abs(p.locator('.poi-scroll').evaluate('el=>el.scrollTop')-top)<2
+    p.keyboard.press('Escape')
+    expect(launch).to_be_focused()
+    navigate(p,2)
+    toggle=p.locator('[aria-controls=in-samples]')
+    toggle.click()
+    p.wait_for_timeout(450)
+    toggle.evaluate("el=>el.scrollIntoView({block:'center'})")
+    y=toggle.bounding_box()['y']
+    toggle.click()
+    expect(p.locator('.in-traces tbody tr')).to_have_count(6)
+    assert abs(toggle.bounding_box()['y']-y)<3
+    p.set_viewport_size(dict(width=1440,height=900))
+    navigate(p,1)
+    p.get_by_role('button',name='复位地图').click()
+    p.wait_for_timeout(480)
+    print('OK mobile POI scroll, return focus and sample table collapse')
+
+
+def continuity(p):
+    """Neither a new explanation nor a changed selection may teleport a retained card."""
+    settled(p,17)
+    # Observe before paint. Polling after an assertion would miss a one-frame jump.
+    for seconds, ids in [(15,'BC'),(16,'BH'),(None,'BC'),(None,'BC')]:
+        result = p.evaluate("""async seconds=>{
+          const box=document.querySelector('.right-scroll')
+          const card=box.querySelector('[data-site-id="B"]')
+          const position=()=>card.getBoundingClientRect().top-box.getBoundingClientRect().top
+          const before=position()
+          const first=await new Promise(resolve=>{
+            const observe=new MutationObserver(()=>{
+              if(document.querySelector('.results[aria-busy=true]'))return
+              observe.disconnect()
+              resolve(position())
+            })
+            observe.observe(box,{childList:true,subtree:true,characterData:true})
+            if(seconds===null)box.querySelector('.change-summary button').click()
+            else {
+              const slider=document.querySelector('#trial-wait')
+              Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(slider,seconds)
+              slider.dispatchEvent(new Event('input',{bubbles:true}))
+            }
+          })
+          await Promise.allSettled(box.getAnimations({subtree:true}).map(a=>a.finished))
+          return {before,first,end:position(),retained:card.isConnected,
+            selected:[...box.querySelectorAll('.site-card.selected')].map(b=>b.dataset.siteId).join(''),
+            pins:[...document.querySelectorAll('.pin.best')].map(b=>b.dataset.pointId).sort().join('')}
+        }""",seconds)
+        assert result['retained'] and abs(result['first']-result['before'])<2, (seconds,result)
+        assert result['selected']==result['pins']==ids,(seconds,result)
+        expect(p.locator('.departing-card')).to_have_count(0)
+    settled(p,17)
+    print('OK 15s → 16s → undo twice, B remains anchored and selection matches map')
 
 
 def decision_change(p):
@@ -532,6 +883,42 @@ def feedback(p, seed):
     print('OK simulation race, rollback, chat retry/reset, cancelled and failed downloads')
 
 
+def conversation_reading(p,seed):
+    box=p.locator('.composer textarea')
+    column=p.locator('.messages')
+    def question(token):
+        hold(p,'chat',token)
+        box.fill('检查长回复')
+        box.press('Enter')
+        request(p,token)
+    def answer(token):
+        reply(p,token,{**seed,'text':'先检查入口和人流。'+'需要复核现场等待时间与客流差异。'*36})
+        expect(column.locator('.reply-text').last).to_contain_text('先检查入口')
+    def check_start():
+        p.wait_for_function("""()=>{
+            const col=document.querySelector('.messages')
+            const a=Array.from(col.querySelectorAll('.assistant-name')).at(-1)
+            const dy=a.getBoundingClientRect().top-col.getBoundingClientRect().top
+            return dy>=0&&dy<90
+        }""")
+    question('read')
+    answer('read')
+    check_start()
+    question('pause')
+    expect(column.locator('.thinking')).to_be_visible()
+    p.wait_for_timeout(580)
+    column.evaluate("el=>el.scrollTo({top:115,behavior:'instant'})")
+    p.wait_for_timeout(80)
+    answer('pause')
+    badge=p.locator('.unread-note')
+    expect(badge).to_be_visible()
+    assert abs(column.evaluate('el=>el.scrollTop')-115)<2
+    badge.click()
+    check_start()
+    expect(badge).to_have_count(0)
+    print('OK long answers, user scroll interruption and unread jump')
+
+
 def long_wait(p):
     progress = p.locator('.task-progress')
     working = p.locator('.notice-feedback.kind-working')
@@ -582,14 +969,14 @@ def mock_trip(p):
 def mock_live(p, seed):
     live = {**seed, 'network':{**seed['network'], 'source':'live',
                               'tools':['Web · v5/place/around','Web · v3/distance']}}
-    hold(p, 'analyze', 'abandoned')
+    hold(p, 'analyze', 'cancelCity')
     p.locator('.sample').click()
     p.locator('dialog .primary').click()
-    request(p, 'abandoned')
+    request(p, 'cancelCity')
     p.locator('.sample').click()
     p.locator('dialog .online-cancel').click()
-    assert p.evaluate("fixture.calls.abandoned.signal.aborted")
-    reply(p, 'abandoned', {'data':live})
+    assert p.evaluate("fixture.calls.cancelCity.signal.aborted")
+    reply(p, 'cancelCity', {'data':live})
     settled(p, 17)
     expect(p.locator('.live-base')).to_have_count(0)
     p.evaluate("fixture.failMapOnce=true")
@@ -696,6 +1083,12 @@ def accessibility(p):
         assert p.evaluate("""()=>document.getAnimations().every(a=>
             a.playState!=='running' || a.effect.getComputedTiming().duration<=1)""")
     p.emulate_media(reduced_motion='no-preference')
+    replay=p.evaluate("""async()=>{
+        await new Promise(requestAnimationFrame)
+        return document.getAnimations().filter(a=>a.playState==='running'&&a instanceof CSSAnimation&&
+          a.effect.getTiming().iterations===1).map(a=>a.animationName)
+    }""")
+    assert not replay,('Old entrance animations restarted',replay)
     for panel in ('chat','result','map','chat','result'):
         p.locator(f'[data-nav="{panel}"]').click()
         check_width(p, panel)
@@ -739,10 +1132,18 @@ def verify(browser, url):
     fast_actions(p, offline)
     assert len(downloads)==1 and '单店经营门槛' in Path(downloads[0].path()).read_text('utf8')
     transitions(p)
+    map_interruption(p)
+    map_gestures(p)
+    pinch_zoom(p)
+    overlays(p)
+    feedback_continuity(p)
+    reading_positions(p)
+    continuity(p)
     decision_change(p)
     if not offline:
         seed = p.evaluate("async()=> (await fetch('/api/demo')).json()")
         feedback(p, seed)
+        conversation_reading(p, seed)
         mock_live(p, seed)
     accessibility(p)
     assert len(downloads)==1, 'A cancelled report triggered a second download'
@@ -751,13 +1152,34 @@ def verify(browser, url):
     print("动效验收完成",url)
 
 
+@contextmanager
+def motion_target(url, standalone):
+    if standalone is None:
+        yield url
+    elif standalone:
+        yield Path(standalone).resolve(strict=True).as_uri()
+    else:
+        # Never run the current motion contract against an older judging package.
+        from tempfile import TemporaryDirectory
+        if __package__:
+            from .standalone import render
+        else:
+            from standalone import render
+        with TemporaryDirectory() as folder:
+            page = Path(folder) / 'motion.html'
+            page.write_bytes(render())
+            yield page.as_uri()
+
+
 if __name__=='__main__':
     ap=argparse.ArgumentParser()
     ap.add_argument('url',nargs='?',default='http://127.0.0.1:8000/')
-    ap.add_argument('--standalone',action='store_true')
+    ap.add_argument('--standalone', nargs='?', const='', metavar='HTML',
+                    help='Build a temporary offline page or test the specified local HTML file')
     opts=ap.parse_args()
-    with sync_playwright() as pw:
+    with motion_target(opts.url, opts.standalone) as target, sync_playwright() as pw:
         browser=pw.chromium.launch(channel='msedge',headless=True)
-        standalone=Path(__file__).resolve().parents[1]/'deliverables/V4/顺路开店-V4-浏览器演示.html'
-        verify(browser, standalone.as_uri() if opts.standalone else opts.url)
-        browser.close()
+        try:
+            verify(browser, target)
+        finally:
+            browser.close()

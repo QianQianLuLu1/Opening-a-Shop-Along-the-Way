@@ -2,6 +2,8 @@ import {useEffect,useState} from 'react'
 import {ArrowRight,Check,Clock3,Grid2X2} from 'lucide-react'
 import {useApp,compactLayout,ui} from './store'
 import {label} from './types'
+import {useIndicator} from './motion'
+import {Spinner} from './Feedback'
 import type {Data} from './types'
 import {yuan} from './scenarios'
 import type {OfferGrid} from './offerGrid'
@@ -43,6 +45,7 @@ export function OfferPanel({data,initial,locked}:{data:Data,initial:string,locke
     return ()=>abort.abort()
   },[site,data,route])
   const chosen=table?.cells[selection]
+  const grid=useIndicator<HTMLTableElement>(chosen?selection:-1,true)
   const count=table?.cells.filter(c=>c.plan.ids.includes(site)).length
   return <div className="offer-body">
     <div className="offer-pick"><label>候选点
@@ -51,9 +54,9 @@ export function OfferPanel({data,initial,locked}:{data:Data,initial:string,locke
       </select>
     </label><span>{s.strategy==='balanced'?'综合权衡':'覆盖优先'} · {n.source==='demo'?'合成样本':'本轮样本'}</span></div>
     {error?<p role="alert">无法完成本轮比较。可切换候选店，或关闭后重试。</p>:!table||!chosen?
-      <div role="status" className="offer-progress">正在用当前样本重算 9 组条件…</div>:<>
+      <div role="status" className="offer-progress"><Spinner/>正在用当前样本重算 9 组条件…</div>:<>
       <div className="offer-key"><strong>{site} 店入选 {count} / 9 格</strong><span><i/>入选</span><span><i/>未选</span></div>
-      <table aria-label="不同等待和报价下的推荐组合">
+      <table ref={grid} aria-label="不同等待和报价下的推荐组合">
         <thead><tr><th scope="col">等待<br/>月租（元）</th>{table.quotes.map(q=><th scope="col" key={q}>{yuan(q)}</th>)}</tr></thead>
         <tbody>{table.waits.map((w,i)=><tr key={w}><th scope="row">{w} 秒</th>
           {table.cells.slice(i*3,i*3+3).map((trial,j)=>{

@@ -6,11 +6,10 @@ import {currentPlan,profiles,duration,label,money,existingSummary} from './types
 import {useApp,ui,standAlone} from './store'
 import MapView from './Map'
 import Modals from './Modals'
-import {isReduced,useCardLayout,useIndicator} from './motion'
-import {AnimatedNumber as NumberTween, Notice, PlanChange, useExit, useNavigationMotion} from './MotionUI'
-import {FeedbackProvider,Spinner,StateSwap,TaskProgress,useActivity} from './Feedback'
-import {WorkspaceFailure,AnalysisView,WorkspaceSkeleton,ResultsSkeleton} from './LoadingViews'
-import {presentation} from './timing'
+import {segment,useReducedMotion,useIndicator} from './motion'
+import {AnimatedNumber as NumberTween, Notice, PlanChange, ResultLayout, useExit, useNavigationMotion} from './MotionUI'
+import {FeedbackProvider,Spinner,StateSwap,TaskProgress} from './Feedback'
+import {WorkspaceFailure,AnalysisView,ResultsSkeleton} from './LoadingViews'
 import {DecisionTour,FieldDialog,HistorySummary,MobilePivot,PivotCard,SessionTools} from './Pivot'
 import {yuan} from './scenarios'
 import './style.css'
@@ -39,41 +38,63 @@ function Reply({text}:{text:string}){
  // Keep the whole sentence accessible immediately, without streaming it a character at a time.
  const parts=text.match(/[^。！？；\n]+[。！？；\n]*|[。！？；\n]+/g)??[text]
  return <div className="reply-text">{parts.map((part,i)=>
-   <span key={i} style={{animationDelay:Math.min(i,5)*65+'ms'}}>{part}</span>
+   <span key={i} style={{animationDelay:Math.min(i,4)*46+'ms'}}>{part}</span>
  )}</div>
 }
 function Chat(){
- const {data,ask,show,busy,pending,llmConfig,messages,goto,init,task,panel}=useApp()
+ const {data,ask,show,busy,pending,llmConfig,messages,goto,init,task,panel,view}=useApp()
  const modelLabel=llmConfig.source==='none'?'本地分析':llmConfig.model
  const {network:n,result:r,settings:s}=data!,b=currentPlan(data!),diff=b.gain-r.baseline.gain
  const [q,setQ]=useState('')
  const composer=useRef<HTMLTextAreaElement>(null)
  const [empty,setEmpty]=useState(false)
- const end=useRef<HTMLDivElement>(null)
+ const thread=useRef<HTMLDivElement>(null)
+ const reply=useRef<HTMLDivElement>(null)
  const followEnd=useRef(true)
  const [unread,setUnread]=useState(false)
+ const badge=useExit(unread?true:undefined,130)
  const lastMessages=useRef(messages)
  const scrolling=useRef(false)
+ const reduced=useReducedMotion()
  const jump=()=>{
-   const box=end.current?.parentElement
-   if(!box)return
+   const box=thread.current,answer=reply.current
+   if(!box||!answer||!box.clientHeight)return
    setUnread(false)
-   scrolling.current=true
    followEnd.current=true
-   box.scrollTo({top:box.scrollHeight,behavior:isReduced()?'instant':'smooth'})
+   // Keep the first line of a long answer in view. A short reply can still
+   // show the follow-up actions without scrolling its question off screen.
+   const top=answer.getBoundingClientRect().top-box.getBoundingClientRect().top+box.scrollTop
+   const target=Math.max(0,Math.min(top-56,box.scrollHeight-box.clientHeight))
+   scrolling.current=!reduced&&Math.abs(target-box.scrollTop)>1
+   box.scrollTo({top:target,behavior:scrolling.current?'smooth':'instant'})
  }
- const interrupt=()=>{scrolling.current=false}
+ const interrupt=()=>{
+   const box=thread.current
+   if(!box||!scrolling.current)return
+   scrolling.current=false
+   box.scrollTo({top:box.scrollTop,behavior:'instant'})
+   followEnd.current=box.scrollHeight-box.scrollTop-box.clientHeight<48
+ }
  const blocked=busy||pending
  useLayoutEffect(()=>{
-   const box=end.current?.parentElement
-   if(!box)return
-   if(!messages.length){box.scrollTop=0;setUnread(false);followEnd.current=true}
-   else if(followEnd.current)jump()
-   else if(messages!==lastMessages.current)setUnread(true)
+   const box=thread.current!
+   const stop=()=>{scrolling.current=false}
+   box.addEventListener('scrollend',stop)
+   return ()=>box.removeEventListener('scrollend',stop)
+ },[])
+ useLayoutEffect(()=>{
+   const box=thread.current!
+   const changed=messages!==lastMessages.current
+   if(!changed&&!(reduced&&scrolling.current))return
+   if(!messages.length){
+     box.scrollTop=0
+     setUnread(false)
+     followEnd.current=true
+   }else if(!followEnd.current)setUnread(true)
+   else if(!box.clientHeight)return // Deliver when this pane becomes visible again.
+   else jump()
    lastMessages.current=messages
-   box.addEventListener('scrollend',interrupt)
-   return ()=>box.removeEventListener('scrollend',interrupt)
- },[messages,panel])
+ },[messages,panel,view,reduced])
  const send=(question:string,clear=false)=>{
    const state=useApp.getState()
    if(state.busy||state.pending)return
@@ -89,10 +110,10 @@ function Chat(){
   <div className="side-title"><Badge/><h2><label htmlFor="site-question">选址助手</label></h2><button title="恢复杭州示例" aria-label="恢复杭州示例" disabled={task==='restore'} aria-busy={task==='restore'} onClick={init}>
     {task==='restore'?<Spinner/>:<RotateCcw size={16}/>}
   </button></div>
-  <div className="messages" onWheel={interrupt} onPointerDown={interrupt} onKeyDown={interrupt} onScroll={e=>{
+  <div className="messages" ref={thread} onWheel={interrupt} onPointerDown={interrupt} onKeyDown={interrupt} onScroll={e=>{
     const box=e.currentTarget
-    if(scrolling.current)return
-    followEnd.current=box.scrollHeight-box.scrollTop-box.clientHeight<100
+    if(scrolling.current||!box.clientHeight)return
+    followEnd.current=box.scrollHeight-box.scrollTop-box.clientHeight<48
     if(followEnd.current)setUnread(false)
   }}>
     <div className="answer opening-answer">
@@ -109,7 +130,7 @@ function Chat(){
     <div aria-live="polite" aria-relevant="additions text">
     {messages.map(({q,a,error},i)=><React.Fragment key={i}>
       <div className="user-bubble chat-in">{q}</div>
-      <div className={'answer chat-in'+(error?' reply-error':'')}><div className="assistant-name"><Sparkles size={16}/>顺路助手</div>
+      <div ref={i===messages.length-1?reply:null} className={'answer chat-in'+(error?' reply-error':'')}><div className="assistant-name"><Sparkles size={16}/>顺路助手</div>
        {error?<div className="reply-text">{a}<button className="retry" disabled={blocked} onClick={()=>send(q)}>重新发送</button></div>:
          a?<Reply text={a}/>:<div className="thinking" role="status">
            <div><i/><i/><i/>正在分析选址条件…</div>
@@ -118,10 +139,10 @@ function Chat(){
       </div></React.Fragment>)}
     </div>
     <div className="prompts"><span>继续追问</span>{follow.map(x=><button key={x} disabled={blocked} onClick={()=>send(x)}>{x}<ArrowUpRight size={14}/></button>)}</div>
-    <div ref={end}/>
   </div>
   <div className="composer">
-   {unread&&<button className="unread-note" data-surface="notice" onClick={jump}>查看新消息<ChevronDown size={14}/></button>}
+   {badge.item&&<button className={'unread-note'+(badge.closing?' leaving':'')} data-surface="notice"
+    disabled={badge.closing} aria-hidden={badge.closing} onClick={jump}>查看新消息<ChevronDown size={14}/></button>}
    <div className="input-wrap" data-surface="input">
    <textarea id="site-question" rows={2} ref={composer} aria-label="询问选址助手" aria-invalid={empty} aria-describedby={empty?'question-error':undefined} placeholder="输入问题或调整选址条件…" maxLength={600} value={q} onChange={e=>{setQ(e.target.value);setEmpty(false)}} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send(q,true)}}}/>
    <div><button title="导入门店 CSV" onClick={()=>show('import')}><FolderUp size={16}/> 导入门店</button><button aria-label="发送" className="send" disabled={blocked} aria-busy={task==='chat'} onClick={()=>send(q,true)}>
@@ -136,26 +157,15 @@ function Chat(){
 }
 function Results(){
  const {data,show,goto,pending,busy,taskSource,preview}=useApp()
- const [list,setList]=useState(false)
- const [choice,choose]=useState(false)
- const switching=choice!==list
+ const [list,choose]=useState(false)
  const city=taskSource==='city'
- useActivity(switching)
- useLayoutEffect(()=>{
-   if(!switching)return
-   const controller=new AbortController()
-   presentation(160,controller.signal)().then(()=>{
-     if(!controller.signal.aborted)setList(choice)
-   })
-   return ()=>controller.abort()
- },[choice,switching])
- return <aside className="side results" aria-busy={pending||busy||switching}>
+ return <aside className="side results" aria-busy={pending||busy}>
   <div className="side-title"><h2>决策方案</h2>
    {(pending||busy)&&<span className="result-working" aria-hidden="true"><Spinner size={13}/>更新中</span>}
    <button title="对比开店组合" onClick={()=>{ui({visible:undefined});show('comparison')}}><GitCompareArrows size={16}/>方案对比</button></div>
-  <div className="right-scroll" aria-busy={switching||city}>
-   <div data-surface="segment" className={'choice-tabs'+(choice?' choose-all':'')}><button aria-pressed={!choice} className={!choice?'chosen':''} onClick={()=>choose(false)}>{data!.settings.count===0?'已有覆盖':'推荐组合'}</button><button aria-pressed={choice} className={choice?'chosen':''} onClick={()=>choose(true)}>候选点位 <span>{data!.network.candidates.length}</span></button></div>
-   {city&&preview?<EarlyResult data={preview}/>:switching||city?<ResultsSkeleton list={choice} analyzing={city}/>:<ResultBody list={list}/>}
+  <div className="right-scroll" aria-busy={city}>
+   <div data-surface="segment" className={'choice-tabs'+(list?' choose-all':'')}><button aria-pressed={!list} className={!list?'chosen':''} onClick={()=>choose(false)}>{data!.settings.count===0?'已有覆盖':'推荐组合'}</button><button aria-pressed={list} className={list?'chosen':''} onClick={()=>choose(true)}>候选点位 <span>{data!.network.candidates.length}</span></button></div>
+   {city&&preview?<EarlyResult data={preview}/>:city?<ResultsSkeleton list={list}/>:<ResultBody list={list}/>}
   </div>
   <div className="right-actions" data-surface="bar"><button className="primary" onClick={()=>goto('report')}><FileText size={17}/> 查看决策报告 <ArrowRight size={16}/></button></div>
  </aside>
@@ -165,12 +175,11 @@ function ResultBody({list}:{list:boolean}){
  const {network:n,settings:s,result:r}=data!,b=currentPlan(data!)
  const existingOnly=!list&&s.count===0
  const ids=list?n.candidates.map(p=>p.id):existingOnly?n.stores.map(p=>p.id):b.ids
- const listRef=useRef<HTMLDivElement>(null)
- useCardLayout(listRef,[n.city,n.area,list,...ids].join('/'))
- const pct=(num:number)=>num/Math.max(1,r.total)*100+'%'
- return <>
+ const share=(num:number)=>num/Math.max(1,r.total)
+ return <ResultLayout data={data!} list={list}>
    {!list&&<>
      <HistorySummary/>
+     <div className="result-overview" data-block="summary">
      {existingOnly?<div className="section-head"><b>仅评估已有覆盖</b><button disabled={pending||busy} onClick={()=>show('options')}>调整条件 <ArrowRight size={14}/></button></div>:<StrategySwitch/>}
     <div className="stats"><div><span>新增覆盖</span><b>+<NumberTween value={b.gain}/></b>条</div>
       <div className={b.rent%1000===0?'':'exact-rent'}><span>{existingOnly?'新增月租':'月租合计'}</span>
@@ -179,13 +188,15 @@ function ResultBody({list}:{list:boolean}){
       </div>
     </div>
     <div className="coverage"><div>顺路样本覆盖率<b><NumberTween value={Math.round((r.existing+b.gain)/Math.max(r.total,1)*100)}/>%</b></div>
-    <div className="bar"><i style={{width:pct(r.existing)}}/><i style={{width:pct(b.gain)}}/></div>
+    <div className="bar" aria-hidden="true" data-split={!!(r.existing&&b.gain)}>
+      <i style={segment(share(r.existing))}/><i style={segment(share(b.gain),share(r.existing))}/>
+    </div>
     <div className="bar-labels"><span>已有 <NumberTween value={r.existing}/></span><span>新增 <NumberTween value={b.gain}/></span><span>{r.uncertain?'未确认':'未覆盖'} <NumberTween value={r.total-r.existing-b.gain}/></span></div></div>
     {existingOnly?r.gap.unknown>0&&<p className="warn">{r.gap.unknown} 条路线的已有店覆盖待核实。</p>:
       !!r.uncertain&&<p className="warn">有 {r.uncertain} 条路线信息不全，新增覆盖上界为 {b.upper} 条。</p>}
     <div className="section-head"><b>{existingOnly?'已有门店':'推荐点位'}</b><small>共 {ids.length} 家</small></div>
-    {existingOnly&&ids.length>1&&<small>多家门店覆盖同一路线时，合计只计一次。</small>}</>}
-    <div className="site-list" ref={listRef} data-surface="list">{!ids.length&&<div className="warn empty-sites" role="status"><MapPinOff size={20} aria-hidden="true"/>{existingOnly?
+    {existingOnly&&ids.length>1&&<small>多家门店覆盖同一路线时，合计只计一次。</small>}</div></>}
+    <div className="site-list" data-surface="list">{!ids.length&&<div className="warn empty-sites" role="status"><MapPinOff size={20} aria-hidden="true"/>{existingOnly?
       <div>尚未录入门店。<button className="link" disabled={pending||busy} onClick={()=>show('import')}>导入门店 <ArrowRight size={14}/></button></div>:
       <div>当前条件下，暂无适合的点位。可调整预算或绕行上限。<button className="link" disabled={pending||busy} onClick={()=>show('options')}>调整条件 <ArrowRight size={14}/></button></div>}</div>}
     {ids.map(id=>{
@@ -211,10 +222,12 @@ function ResultBody({list}:{list:boolean}){
       {!list&&<div className="little-rule"><span>每日保本</span><b>{f?.breakEven!=null?<><NumberTween value={f.breakEven}/> 单</>:'无法保本'}</b></div>}
      </button>
     })}</div>
+    <div className="result-tail" data-block="tail">
     {!list&&!existingOnly&&<><div className="section-head"><b>经营测算</b><button disabled={!!tour} onClick={()=>show('cost')}><SlidersHorizontal size={14}/>调整</button></div>
      <div className="finance-mini"><div>月租预算余额 <b>¥ <NumberTween value={s.budget-b.rent} format={yuan}/></b></div><div>单均贡献 <b>¥ <NumberTween value={s.price-s.variable} format={v=>String(+v.toFixed(2))}/></b></div><div>新店重复覆盖 <b><NumberTween value={b.duplicate}/> 条</b></div></div></>}
     <button onClick={()=>show('trace')} className="footnote">{n.source==='demo'?'合成样本与假设租金，点击查看口径':'样本覆盖不代表真实客流，查看口径'}<ChevronRight size={12}/></button>
- </>
+    </div>
+ </ResultLayout>
 }
 function Controls(){
  const {data,draft,change,defaults,show,busy:working,pending,taskSource,tour}=useApp()
@@ -229,42 +242,28 @@ function Controls(){
   </div>
  </div>
 }
-function WorkspacePanels({returning}:{returning:boolean}){
+function WorkspacePanels(){
  const mapEpoch=useApp(state=>state.mapEpoch)
  const tour=useApp(state=>state.tour)
- const [loading,setLoading]=useState(()=>returning&&!isReduced())
- useActivity(loading)
- useLayoutEffect(()=>{
-   if(!loading)return
-   const controller=new AbortController()
-   presentation(170,controller.signal)().then(()=>{
-     if(!controller.signal.aborted)setLoading(false)
-   })
-   return ()=>controller.abort()
- },[loading])
- if(loading)return <WorkspaceSkeleton/>
  return <>{tour?<DecisionTour/>:<Chat/>}<div className="middle"><MapView key={mapEpoch}/><MobilePivot/><Controls/></div><Results/></>
 }
 function App(){
- const {view,panel,data,init,failure,traceRoute,goto,show,modal,task,tipKind,reviewSite,tour}=useApp()
+ const {view,panel,data,init,failure,traceRoute,goto,show,modal,tipKind,reviewSite,tour}=useApp()
  function selectPanel(next:typeof panel){
    if(next!==panel)ui({panel:next,...(tipKind==='success'?{tip:''}:{})})
  }
- const previous=useRef({view,task})
- const returning=previous.current.view!=='desk'&&previous.current.task!=='restore'&&!modal
  const review=useExit(reviewSite)
- useLayoutEffect(()=>{previous.current={view,task}},[view,task])
  useNavigationMotion(view,panel)
  if(!data)return failure?<WorkspaceFailure message={failure} retry={init}/>:null
  const desk=view==='desk'
  return <>
  <Top/>
- {/* Keep the verified live iframe while comparing routes or reading the report.
-     Remounting it repeats authorization and can interrupt an in-flight route. */}
- {(desk||data.network.source==='live')&&<main hidden={!desk} id={desk?'main-panel':undefined} tabIndex={-1} className={'workspace tab-'+panel+(tour?' in-tour':'')}>
-  <WorkspacePanels returning={returning}/>
+ {/* Retain the map projection, scroll positions and unfinished question across
+     visits. The live SDK also needs the same iframe to preserve authorization. */}
+ <main hidden={!desk} id={desk?'main-panel':undefined} tabIndex={-1} className={'workspace tab-'+panel+(tour?' in-tour':'')}>
+  <WorkspacePanels/>
   <div className="mobile-nav" data-surface="bar" role="group" aria-label="工作台面板">{([['chat',MessageCircle,'助手'],['map',Map,'地图'],['result',ChartNoAxesCombined,'方案']] as const).map(([p,I,l])=><button key={p} aria-pressed={p===panel} data-nav={p} className={p===panel?'selected':''} onClick={()=>selectPanel(p)}><I size={18}/>{l}</button>)}</div>
- </main>}
+ </main>
  {!desk&&<main id="main-panel" tabIndex={-1} className="insight-body"><AnalysisView key={view} page={view} data={data} onBack={()=>goto('desk')} onSite={id=>{goto('desk');show('site',id)}} onRoute={traceRoute}/></main>}
  <Modals/>
  {review.item&&!modal&&<FieldDialog key={review.item} id={review.item} closing={review.closing}/>}

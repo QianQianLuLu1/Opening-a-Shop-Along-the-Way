@@ -36,11 +36,12 @@
 .pivot-feature h3{font-size:clamp(18px,7.2cqw,24px);font-weight:650;letter-spacing:-.4px;margin:12px 0 6px;line-height:1.4;color:white}
 .pivot-ends{gap:4px;color:#d3e9e1;font-size:12px;flex-wrap:wrap;line-height:1.6}
 .pivot-feature button:focus-visible,.pivot-feature input:focus-visible{outline-color:white}
-.time-meter{margin:18px 0 9px;display:flex;height:6px;position:relative;isolation:isolate;border-radius:4px;background:#ffffff2e}
-.time-meter i,.time-meter b{display:block;transition:width .18s}
-.time-meter i{background:#66d9a8;border-radius:4px 2px 2px 4px;flex-shrink:0}
+.time-meter{overflow:clip;overflow-clip-margin:5px;margin:18px 0 9px;display:flex;height:6px;position:relative;isolation:isolate;border-radius:4px;background:#ffffff2e}
+.time-meter>*{position:absolute;inset:0;transform-origin:left;pointer-events:none}
+.time-meter i{background:#66d9a8;border-radius:4px 2px 2px 4px}
 .time-meter b{background:#ffca71;border-radius:0 3px 3px 0}
-.time-meter span{position:absolute;top:-3px;height:12px;border-left:2px solid #ebf6ee}
+.time-meter em{background:#ff925e;border-radius:0 3px 3px 0}
+.time-meter span{top:-3px;bottom:-3px;border-left:2px solid #ebf6ee;translate:-1px 0}
 .pivot-formula{color:#d0e9df;font-size:12px;gap:5px}
 .pivot-formula strong{margin-left:auto;color:#fff;white-space:nowrap;font-size:14px}
 .over-limit .pivot-formula strong,.over-limit .pivot-feature h3,.pivot-feature .pivot-offer{color:#ffdc9f}
@@ -101,9 +102,13 @@
 .tour-caption button{color:#536a62;font-size:13px;min-height:38px}
 .tour-track{display:flex;gap:4px;margin-bottom:20px}
 .tour-track i{background:#deebe5;height:4px;flex:1;border-radius:2px}
-.tour-track i.visited{background:#08795c}
-.tour-main{flex:1;overflow:auto;animation:reveal-step .25s ease-out}
-@keyframes reveal-step{from{opacity:.3;transform:translateY(4px)}}
+.tour-track i:before{content:'';display:block;height:100%;border-radius:inherit;background:#08795c;transform-origin:left;transform:scaleX(0);transition:transform var(--slow) var(--ease-out)}
+.tour-track i.visited:before{transform:scaleX(1)}
+.tour-main{flex:1;overflow:auto}
+.tour-main>:not(small){animation:reveal-step var(--travel) var(--ease-out) backwards}
+.tour-main .tour-metric{animation-delay:40ms}
+.tour-main>p,.tour-main .tour-outcome{animation-delay:75ms}
+@keyframes reveal-step{from{opacity:.45;transform:translateX(9px)}}
 .tour-main small{font-size:12px;gap:6px;color:#4e665c}
 .tour-main h2{margin:15px 0 22px;font-size:clamp(22px,1.8vw,28px);line-height:1.45;text-wrap:balance}
 .tour-main p{line-height:1.9;font-size:15px;margin:16px 0}

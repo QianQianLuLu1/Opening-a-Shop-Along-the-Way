@@ -8,6 +8,8 @@ import {categories,identical,searchPage,suggestions,validPolygon,type Item,type 
 import {DrawRegion,SearchOverlays,type Drawing,type Projection} from './ExploreMap'
 import {PlaceDetails} from './Online'
 import {Segments,Spinner} from './Feedback'
+import {ms,play} from './motion'
+import {useExit} from './MotionUI'
 
 type Props=Projection&{data:Data,session?:AMapSession,width:number,height:number,fly:(p:Coordinate,close?:boolean)=>void,close:()=>void}
 type Area='city'|'nearby'|'viewport'|Drawing
@@ -35,6 +37,11 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
  const [chosen,choose]=useState<Item>(),[watch,setWatch]=useState(false)
  const [located,setLocated]=useState<Item>()
  const [minimised,setMinimised]=useState(false)
+ const panel=useRef<HTMLElement>(null)
+ const scroller=useRef<HTMLDivElement>(null)
+ const listPosition=useRef<{id:string,top:number}>()
+ const previousHeight=useRef(0)
+ const content=useExit(minimised?undefined:true,ms.normal)
  const search=useRef<AbortController>()
  const last=useRef<Query>()
  const center=useMemo(()=>n.candidates.find(p=>p.id===centre)??(n.center?pointAt(n.center):n.candidates[0]),[n,centre])
@@ -77,6 +84,40 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
    document.addEventListener('keydown',escape)
    return ()=>document.removeEventListener('keydown',escape)
  },[drawing,chosen,candidates.length,close])
+ // Observe only the floating panel. Map projection changes do not need a
+ // layout read. During a reversal start at the visible, partly expanded size.
+ useLayoutEffect(()=>{
+   const el=panel.current
+   if(!el){previousHeight.current=0;return}
+   const height=el.offsetHeight,from=previousHeight.current
+   const resize=from&&Math.abs(height-from)>2?play(el,[
+     {height:from+'px',maxHeight:from+'px'},
+     {height:height+'px',maxHeight:height+'px'}
+   ],ms.normal):undefined
+   const measure=()=>{previousHeight.current=el.offsetHeight}
+   const observer=new ResizeObserver(measure)
+   observer.observe(el)
+   measure()
+   return ()=>{observer.disconnect();resize?.cancel()}
+ },[drawing,minimised,chosen?.id,advanced,watch,result?.page,error])
+ useLayoutEffect(()=>{
+   const el=scroller.current,pos=listPosition.current
+   if(!el)return
+   el.inert=minimised
+   if(!pos||minimised)return
+   if(chosen){
+     el.scrollTop=0
+     panel.current?.querySelector<HTMLButtonElement>('header button')?.focus({preventScroll:true})
+   }else{
+     const item=Array.from(el.querySelectorAll<HTMLButtonElement>('.poi-results button')).find(b=>b.dataset.place===pos.id)
+     el.scrollTop=pos.top
+     const focus=item??panel.current?.querySelector<HTMLButtonElement>('header button')
+     focus?.focus({preventScroll:true})
+     listPosition.current=undefined
+   }
+   const swap=play(el,[{opacity:.55,transform:'translateX('+(chosen?9:-9)+'px)'},{opacity:1,transform:'none'}],ms.normal)
+   return ()=>swap?.cancel()
+ },[chosen?.id,minimised])
  function clear(){
    search.current?.abort()
    setBusy(false);choose(undefined);setError('');setResult(undefined)
@@ -88,6 +129,7 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
    if(a==='box'||a==='polygon')setDrawing(a)
  }
  function select(p:Item){
+   if(!chosen)listPosition.current={id:p.id,top:scroller.current?.scrollTop??0}
    setLocated(p);setError('')
    setTyping(false);choose(p);setMinimised(false);fly(p,true)
  }
@@ -153,16 +195,16 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
  return <>
   <SearchOverlays items={priority} selected={chosen} anchor={located} select={select} session={session}
     screen={screen} boundary={boundary} nearby={!watch&&area==='nearby'?center:undefined} radius={radius}/>
-  <section className={'poi-panel raised'+(chosen?' poi-detail':'')+(minimised?' minimised':'')} aria-label="地点探索">
+  <section ref={panel} className={'poi-panel raised'+(chosen?' poi-detail':'')+(minimised?' minimised':'')} aria-label="地点探索">
    <header>
      {chosen?<button aria-label="返回检索列表" onClick={()=>{choose(undefined);setError('');setMinimised(false)}}><ArrowLeft size={17}/>返回列表</button>:<>
        <button aria-pressed={!watch} onClick={()=>setWatch(false)}>地点检索</button>
        <button aria-pressed={watch} onClick={()=>{setTyping(false);setWatch(true);setError('')}}><Bookmark size={14}/>观察 {observed.length}</button>
      </>}
-     <button aria-label={minimised?'展开地点面板':'收起地点面板'} onClick={()=>setMinimised(!minimised)}><ChevronDown size={17}/></button>
+     <button aria-expanded={!minimised} aria-label={minimised?'展开地点面板':'收起地点面板'} onClick={()=>setMinimised(!minimised)}><ChevronDown size={17}/></button>
      <button aria-label="关闭地点探索" onClick={close}><X size={17}/></button>
    </header>
-   <div className="poi-scroll" hidden={minimised}>
+   <div ref={scroller} className="poi-scroll" hidden={!content.item} aria-hidden={minimised}>
    {chosen?<div className="poi-place">
      <h3>{chosen.name}</h3>
      <p>{demo&&(chosen.category||chosen.group||'地点')+' · '}距参考点 {distance(located??chosen,center)} 米</p>
@@ -233,7 +275,7 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
      <div className="poi-summary" role="status">{result.service} · 本页 {priority.length} 处<br/>距离参考点为 {centre||'商圈中心'}</div>:
      <p>{demo?'在本机合成样本中检索。':'在'+n.city+'检索高德地点。输入联想和搜索都会向高德发送关键词并占用额度。'}{region.length?'已选好范围，点击搜索查看结果。':area==='viewport'?'移动地图后点击搜索。':'可输入关键词，也可清空后选择类别。'}</p>}
     {!busySearch&&!priority.length&&(watch||result)&&<p>{watch?'还没有加入观察的地点。':otherFilters&&result?.items.length?'当前筛选无匹配，可清空筛选。':'没有匹配地点，试试扩大范围。'}</p>}
-    <div className="poi-results">{priority.map((p,i)=><button key={p.id} onClick={()=>select(p)}>
+    <div className="poi-results">{priority.map((p,i)=><button key={p.id} data-place={p.id} onClick={()=>select(p)}>
       <b>{i+1}</b><span>{p.name}<small>{p.address||p.category||p.group||n.area}{p.rating!=null?' · '+p.rating+' 分':''}</small></span>
       <small>{distance(p,center)} 米</small>
     </button>)}</div>

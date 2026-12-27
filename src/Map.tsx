@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState,useLayoutEffect,useMemo} from 'react'
+import {useCallback,useEffect,useRef,useState,useLayoutEffect,useMemo} from 'react'
 import type {CSSProperties,PointerEvent as PE} from 'react'
 import {Plus,Minus,LocateFixed,MapPinPlus,ChevronDown,Layers,Coffee,Building2,MapPin,Scan,X,Check,Navigation,Search,TrainFront,Building,Compass,Satellite,MapPinned,CupSoda,Store} from 'lucide-react'
 import {useApp,ui,onlineApi,type Leg,type Topic} from './store'
@@ -8,10 +8,10 @@ import {nativeScene,labelPoints,indoorLayer,onIndoorRequest,type IndoorRequest,t
 import {RouteWorkbench,type RouteFocus} from './RouteWorkbench'
 import {SceneDrawing,SceneLegend,TopicBar} from './SceneUI'
 import {Explorer} from './Explorer'
-import {allPoints,Point,currentPlan,profiles,showRivals} from './types'
+import {allPoints,Point,currentPlan,distance,profiles,showRivals} from './types'
 import {pointSignature} from './scenarios'
 import {drawStreets,geo,walk,walkingBoundary,xy} from './streets'
-import {isReduced,play,springEase,useReducedMotion} from './motion'
+import {isReduced,ms,play,springEase,useReducedMotion} from './motion'
 import {useExit} from './MotionUI'
 import {Spinner,useActivity} from './Feedback'
 import {presentation} from './timing'
@@ -19,13 +19,26 @@ import './mapMotion.css'
 
 type Pair=[number,number]
 type Box=[number,number,number,number]
-type Gesture={origin:Pair,offset:Pair,x:number,y:number,id?:string,pointer:number,target:HTMLElement,moved:boolean}
+type Contact={pointer:number,target:HTMLElement}
+type Gesture=Contact&{origin:Pair,offset:Pair,x:number,y:number,id?:string,moved:boolean,
+  preview?:{point:Point,at:Pair},touch?:Pair,second?:Contact&{at:Pair,center:Pair,span:number,scale:number}}
 type Preview={id:string,at:Pair,waiting?:Point,invalid?:boolean}
 type RouteEvidence={path:Pair[],legs?:Leg[],direct?:Leg|null,seconds:number,meters:number,steps:string[],tools:string[],warnings:string[],mcpFirstLegSeconds?:number,calls?:number}
 const groupTitles={candidates:'候选点位',stores:'已有门店',exits:'地铁出口',offices:'办公楼宇',competitors:'竞品门店',amenities:'周边配套',reach:'步行范围',flow:'新增路线'}
 type Group=keyof typeof groupTitles
 const groups=['offices','amenities','competitors','exits','stores','candidates'] as const
 const home={scale:1,x:0,y:0}
+const zoomScale=(scale:number)=>Math.max(.62,Math.min(3.6,scale))
+function fingers([a,b]:Pair,[x,y]:Pair){
+  return {center:[(a+x)/2,(b+y)/2] as Pair,span:Math.max(1,Math.hypot(a-x,b-y))}
+}
+function releaseContact({target,pointer}:Contact){
+  if(target.hasPointerCapture(pointer))target.releasePointerCapture(pointer)
+}
+function viewportMetrics(w:number,h:number){
+ const baseScale=Math.min(w/880,h/800)
+ return {baseScale,padding:Math.max(14,Math.min(54,(w<=460?163:180)-h/2+232*baseScale))}
+}
 const locationKey=(p:Point)=>[p.id,p.lng,p.lat].join('/')
 const frame=(a:Pair,b:Pair):Box=>[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.abs(a[0]-b[0]),Math.abs(a[1]-b[1])]
 const inside=([x,y]:Pair,[a,b,w,h]:Box)=>x>=a&&y>=b&&x<=a+w&&y<=b+h
@@ -74,7 +87,7 @@ function useDissolve<T extends {key:string}>(items:T[]){
    previous.current=items
    if(!removed.length||reduced){setExiting(old=>old.length?[]:old);return}
    setExiting(removed)
-   const timer=window.setTimeout(()=>setExiting([]),185)
+   const timer=window.setTimeout(()=>setExiting([]),ms.fast+25)
    return ()=>clearTimeout(timer)
  },[items,reduced])
  return [...items.map(item=>({...item,leaving:false})),...exiting
@@ -83,34 +96,44 @@ function useDissolve<T extends {key:string}>(items:T[]){
 
 // All map layers read the same camera. A new gesture interrupts at the
 // rendered position; rapid button/wheel events accumulate the intended zoom.
-function useCamera(){
- const [camera,setCamera]=useState(home)
+function useCamera(active:boolean){
+ const [{camera,moving},setCamera]=useState({camera:home,moving:false})
  const destination=useRef(home),animation=useRef(0)
  const reduced=useReducedMotion()
  const stop=()=>{
-   cancelAnimationFrame(animation.current)
-   animation.current=0
+   if(animation.current){
+     cancelAnimationFrame(animation.current)
+     animation.current=0
+     setCamera({camera,moving:false})
+   }
    destination.current=camera
  }
  function moveTo(next:typeof home,ms=0){
-   stop()
+   if(next.x===camera.x&&next.y===camera.y&&next.scale===camera.scale){stop();return}
+   cancelAnimationFrame(animation.current)
    destination.current=next
-   if(!ms||isReduced()){setCamera(next);return}
+   if(!ms||!active||isReduced()){
+     animation.current=0
+     setCamera({camera:next,moving:false})
+     return
+   }
    const from=camera,start=performance.now()
    function tick(now:number){
      const t=Math.min(1,Math.max(0,(now-start)/ms))
-     const blend=t===1?1:ms>250?springEase(t):1-(1-t)**3
+     const blend=t===1?1:ms>250&&next.scale>=from.scale?springEase(t):1-(1-t)**3
      const lerp=(a:number,b:number)=>a+(b-a)*blend
-     setCamera(t===1?next:{scale:lerp(from.scale,next.scale),x:lerp(from.x,next.x),y:lerp(from.y,next.y)})
+     setCamera({moving:t<1,camera:t===1?next:{
+       scale:lerp(from.scale,next.scale),x:lerp(from.x,next.x),y:lerp(from.y,next.y)
+     }})
      animation.current=t<1?requestAnimationFrame(tick):0
    }
    animation.current=requestAnimationFrame(tick)
  }
  useLayoutEffect(()=>{
-   if(reduced&&animation.current){cancelAnimationFrame(animation.current);animation.current=0;setCamera(destination.current)}
- },[reduced])
+   if((reduced||!active)&&animation.current){cancelAnimationFrame(animation.current);animation.current=0;setCamera({camera:destination.current,moving:false})}
+ },[active,reduced])
  useLayoutEffect(()=>()=>cancelAnimationFrame(animation.current),[])
- return {camera,stop,moveTo,destination}
+ return {camera,moving,stop,moveTo,destination}
 }
 
 function splitPath(points:Pair[],via:Pair){
@@ -122,11 +145,19 @@ function splitPath(points:Pair[],via:Pair){
  })
  return cut>0&&cut<points.length-1?[points.slice(0,cut+1),points.slice(cut)]:[points]
 }
-function RouteLine({legs}:{legs:Pair[][]}){
+// Allocate the trace by ground distance, not screen pixels. Zooming or moving
+// the camera must not restart either leg or desynchronise the three badges.
+const traceTime=680
+function traceSplit(legs:Pair[][]){
+ if(legs.length!==2)return traceTime
+ const [a,b]=legs.map(path=>path.reduce((total,p,i)=>i?total+distance(pointAt(path[i-1]),pointAt(p)):0,0))
+ return Math.round(traceTime*Math.min(.78,Math.max(.22,a/(a+b||1))))
+}
+function RouteLine({legs,split,project}:{legs:Pair[][],split:number,project:(leg:Pair[])=>string}){
  return <g className="route-line">{legs.map((leg,i)=>
-   <g key={i} style={{'--line-delay':i*350+'ms','--line-time':700/legs.length+'ms'} as CSSProperties}>
-    <polyline points={leg.join(' ')} pathLength="1" stroke="white" strokeWidth="8"/>
-    <polyline points={leg.join(' ')} pathLength="1" stroke="#2068ee" strokeWidth="4.5"/>
+   <g key={i} style={{'--line-delay':(i?split:0)+'ms','--line-time':(i?traceTime-split:split)+'ms'} as CSSProperties}>
+    <polyline points={project(leg)} pathLength="1" stroke="white" strokeWidth="8"/>
+    <polyline points={project(leg)} pathLength="1" stroke="#2068ee" strokeWidth="4.5"/>
    </g>
  )}</g>
 }
@@ -141,6 +172,11 @@ export default function MapView(){
  const setScope=(heatScope:HeatScope)=>ui({heatScope})
  const scene=useMemo(()=>buildScene(bundle,topic,scope,deltaAgainst,focus,tally),[bundle,topic,scope,deltaAgainst,focus,tally])
  const [exploring,setExploring]=useState(false)
+ const searchButton=useRef<HTMLButtonElement>(null)
+ const closeExplorer=useCallback(()=>{
+   setExploring(false)
+   searchButton.current?.focus({preventScroll:true})
+ },[])
  const [indoor,setIndoor]=useState<IndoorRequest>()
  const [floorStatus,setFloorStatus]=useState<'loading'|'ready'>('loading')
  const [labelsReady,setLabelsReady]=useState(false)
@@ -156,7 +192,7 @@ export default function MapView(){
  const venue=[n.source,n.city,n.area].join('|')
  const canvas=useRef<HTMLCanvasElement>(null),box=useRef<HTMLDivElement>(null),host=useRef<HTMLDivElement>(null)
  const [size,setSize]=useState([800,720]),[w,h]=size
- const {camera,stop,moveTo,destination}=useCamera()
+ const {camera,moving:traveling,stop,moveTo,destination}=useCamera(view==='desk'&&(panel==='map'||!window.matchMedia('(max-width:1000px)').matches))
  const [layers,setLayers]=useState<Record<Group,boolean>>({candidates:true,stores:true,exits:true,offices:true,competitors:false,amenities:false,reach:true,flow:false})
  const [menu,setMenu]=useState(false),[dragged,setDragged]=useState<Preview>(),[rect,setRect]=useState<Box>()
  const [cursor,setCursor]=useState<Pair>()
@@ -169,8 +205,7 @@ export default function MapView(){
  const ready=demo||loaded
  const mapNotice=useExit(ready?undefined:'正在加载高德地图')
  useActivity(!ready)
- const updating=task==='analyze'||task==='restore'||task==='simulate'||task==='chat'
- const scan=useExit(updating?taskSource??task:!ready?'basemap':undefined,160)
+ const scan=useExit(task==='analyze'?taskSource??task:!ready?'basemap':undefined)
  // Starting analysis closes the editor and clears temp. Keep only its visual
  // anchor until the committed network supplies the actual new marker.
  const [addition,setAddition]=useState<Point>()
@@ -180,8 +215,7 @@ export default function MapView(){
  const revision=useRef(0)
  // Keep the northernmost labels below the floating toolbar, even at 320px.
  const short=h<300
- const baseScale=Math.min(w/880,h/800), k=baseScale*camera.scale
- const padding=Math.max(14,Math.min(54,(w<=460?163:180)-h/2+232*baseScale))
+ const {baseScale,padding}=viewportMetrics(w,h), k=baseScale*camera.scale
  const dx=w/2-486*k+camera.x,dy=h/2-418*k+padding+camera.y
  const points=useMemo(()=>allPoints(n),[n])
  const sub=points.find(p=>p.id===active)
@@ -225,17 +259,44 @@ export default function MapView(){
  useLayoutEffect(()=>{
   const ob=new ResizeObserver(([e])=>{
    const {width,height}=e.contentRect
-   if(width&&height)setSize([width,height])
+     if(width&&height)setSize(old=>old[0]===width&&old[1]===height?old:[width,height])
   })
   ob.observe(box.current!);return ()=>ob.disconnect()
  },[])
+ // The dock changes the grid in one commit. Preserve the world-to-screen
+ // transform for that frame, then let fitReview ease toward the new framing.
+ function viewportOrigin(){
+   // Offset geometry excludes transforms on an entering page or mobile tab.
+   const el=box.current!,column=el.parentElement!
+   return {left:el.offsetLeft+column.offsetLeft,top:el.offsetTop+column.offsetTop}
+ }
+ function alignViewport(before:ReturnType<typeof viewportOrigin>){
+   if(!box.current||reduced||!demo)return false
+   const {width,height}=box.current.getBoundingClientRect()
+   const {left,top}=viewportOrigin()
+   if(!width||!height||(width===w&&height===h))return false
+   const next=viewportMetrics(width,height)
+   setSize([width,height])
+   moveTo({scale:k/next.baseScale,x:dx+before.left-left-width/2+486*k,
+     y:dy+before.top-top-height/2+418*k-next.padding})
+   return true
+ }
+ function beforeResize(){
+   if(!demo||reduced||!box.current)return
+   const before=viewportOrigin()
+   return ()=>{alignViewport(before)}
+ }
  useLayoutEffect(()=>{
    moveTo(home);setDragged(undefined);setMenu(false)
    return ()=>{revision.current++;rollback.current?.cancel()}
  },[venue])
  useLayoutEffect(()=>{
-   if(demo&&canvas.current)drawStreets(canvas.current,w,h,k,dx,dy,relief,panning)
- },[demo,w,h,k,dx,dy,relief,panning])
+   if(!demo||!canvas.current)return
+   const end=destination.current,zoom=baseScale*end.scale
+   drawStreets(canvas.current,w,h,k,dx,dy,relief,panning||traveling,traveling?{
+     k:zoom,x:w/2-486*zoom+end.x,y:h/2-418*zoom+padding+end.y
+   }:undefined)
+ },[demo,w,h,k,dx,dy,relief,panning,traveling])
  function screen(p:Coordinate):Pair{
    if(demo){const [x,y]=xy(p);return [dx+k*x,dy+k*y]}
    const a=viewport.current?.project(p)
@@ -424,8 +485,13 @@ export default function MapView(){
    moveTo({scale,x:(486-(l+r)/2)*unit-12,y:(418-(t+b)/2)*unit-padding+(top-bottom)/2},320)
  }
  const reviewing=useRef(false)
- useEffect(()=>{
+ const reviewBounds=useRef<ReturnType<typeof viewportOrigin>>()
+ useLayoutEffect(()=>{
+   if(trip&&demo&&view==='desk')reviewBounds.current=viewportOrigin()
    if(!trip&&reviewing.current&&view==='desk'&&!indoor){
+     const before=reviewBounds.current
+     reviewBounds.current=undefined
+     if(before&&alignViewport(before))return
      const target=points.find(p=>p.id===focus?.id)
      if(target)fly(target,topic==='value'||!!focus?.site&&focus.site!==target.id)
      else fit()
@@ -474,7 +540,7 @@ export default function MapView(){
   rollback.current?.cancel()
   if(!demo){if(factor>1)map.current?.zoomIn(isReduced());else map.current?.zoomOut(isReduced());return}
   const c=destination.current
-  const scale=Math.max(.62,Math.min(3.6,c.scale*factor)),ratio=scale/c.scale
+  const scale=zoomScale(c.scale*factor),ratio=scale/c.scale
   if(scale===c.scale)return
   moveTo({scale,x:(c.x+w/2-px)*ratio-w/2+px,y:(c.y+h/2+padding-py)*ratio-h/2+py-padding},wheel?175:310)
  }
@@ -493,25 +559,33 @@ export default function MapView(){
    drag.current=undefined
    // Repaint fractional street coordinates exactly on release or cancellation.
    if(gesture?.moved)setPanning(false)
-   if(gesture?.target.hasPointerCapture(gesture.pointer))gesture.target.releasePointerCapture(gesture.pointer)
+   if(gesture)releaseContact(gesture)
+   if(gesture?.second)releaseContact(gesture.second)
    setRect(undefined);setCursor(undefined)
  }
  function cancel(){
    const gesture=drag.current
    release()
    if(!gesture)return
-   if(gesture.id){clearHover(gesture.id);setDragged(undefined)}
+   if(gesture.id)clearHover(gesture.id)
+   // The window listener can predate both the drag and the current camera.
+   // Use the last rendered preview and the live projection for cancellation.
+   if(gesture.preview){
+     const {at,point}=gesture.preview
+     rewind(gesture.target,at,projection.current(point))
+   }
  }
  useLayoutEffect(()=>{
    cancel()
    // A released pin can still be awaiting analysis when the user restores
    // the sample or leaves the map. Its late reply must not move the new pin.
-   if(task==='restore'||(panel!=='map'&&window.matchMedia('(max-width:1000px)').matches)){
+   if(view!=='desk'||task==='restore'||(panel!=='map'&&window.matchMedia('(max-width:1000px)').matches)){
      revision.current++;rollback.current?.cancel();setDragged(undefined)
    }
-   if(modal||mode!=='pan'||busy){setMenu(false);setExploring(false)}
- },[panel,modal,mode,venue,busy,pending,task])
+   if(view!=='desk'||modal||mode!=='pan'||busy){setMenu(false);setExploring(false)}
+ },[view,panel,modal,mode,venue,busy,pending,task])
  useEffect(()=>{
+   if(view!=='desk')return
    const escape=(e:KeyboardEvent)=>{
      if(e.key!=='Escape'||useApp.getState().modal)return
      if(menu){setMenu(false);menuButton.current?.focus();return}
@@ -529,18 +603,37 @@ export default function MapView(){
      document.removeEventListener('keydown',escape)
      document.removeEventListener('pointerdown',outside,true)
    }
- },[menu,mode])
+ },[menu,mode,view])
+ function cancelPointer(e:PE){
+   const d=drag.current
+   if(d&&(e.pointerId===d.pointer||e.pointerId===d.second?.pointer))cancel()
+ }
  function down(e:PE,id?:string){
-   if(e.button!==0||drag.current||(!demo&&!loaded))return
+   if(e.button!==0||(!demo&&!loaded))return
+   const d=drag.current
+   const target=e.currentTarget as HTMLElement
+   const touch=e.pointerType==='touch'
+   if(d){
+     // Only the synthetic map handles touch. Online maps own their gestures.
+     if(!demo||mode!=='pan'||!touch||!d.touch||d.second||e.pointerId===d.pointer)return
+     const at=local(e)
+     target.setPointerCapture(e.pointerId)
+     if(d.preview)rewind(d.target,d.preview.at,projection.current(d.preview.point))
+     if(d.id)clearHover(d.id)
+     drag.current={...d,id:undefined,preview:undefined,moved:true,x:camera.x,y:camera.y,
+       second:{target,pointer:e.pointerId,at,...fingers(d.touch,at),scale:camera.scale}}
+     setPanning(true)
+     return
+   }
    if((busy||pending||tour)&&(id||mode!=='pan'))return
    if(!demo&&!id&&mode==='pan')return
    stop();rollback.current?.cancel()
    e.stopPropagation()
-   const target=e.currentTarget as HTMLElement
    target.setPointerCapture(e.pointerId)
    const origin=local(e),point=points.find(p=>p.id===id)
    const [x,y]=point?screen(point):origin
-   drag.current={pointer:e.pointerId,target,origin,offset:[x-origin[0],y-origin[1]],x:camera.x,y:camera.y,id,moved:false}
+   drag.current={pointer:e.pointerId,target,origin,offset:[x-origin[0],y-origin[1]],x:camera.x,y:camera.y,id,
+     touch:touch?origin:undefined,moved:false}
    setMenu(false)
    if(mode==='add')setCursor(origin)
  }
@@ -553,8 +646,21 @@ export default function MapView(){
      if(mode==='add')setCursor((e.target as HTMLElement).classList.contains('surface')?local(e):undefined)
      return
    }
-   if(d.pointer!==e.pointerId)return
-   const [x,y]=local(e),[a,b]=d.origin
+   const second=d.second
+   if(d.pointer!==e.pointerId&&second?.pointer!==e.pointerId)return
+   const here=local(e)
+   if(d.pointer===e.pointerId&&d.touch)d.touch=here
+   if(second&&d.touch){
+     if(e.pointerId===second.pointer)second.at=here
+     // Scale about the original midpoint and follow its translation, including
+     // at the zoom limits. The same projection drives every marker and layer.
+     const {center:[x,y],span}=fingers(d.touch,second.at)
+     const scale=zoomScale(second.scale*span/second.span),ratio=scale/second.scale
+     moveTo({scale,x:(d.x+w/2-second.center[0])*ratio+x-w/2,
+       y:(d.y+h/2+padding-second.center[1])*ratio+y-h/2-padding})
+     return
+   }
+   const [x,y]=here,[a,b]=d.origin
    if(!d.moved){
      if(Math.hypot(a-x,b-y)<4)return
      d.moved=true
@@ -562,8 +668,11 @@ export default function MapView(){
    }
    if(mode==='box')setRect(frame(d.origin,[x,y]))
    else if(mode==='add')setCursor([x,y])
-   else if(d.id&&n.candidates.some(p=>p.id===d.id)&&!busy&&!pending){
+   else if(d.id&&!busy&&!pending){
+     const point=n.candidates.find(p=>p.id===d.id)
+     if(!point)return
      const at:Pair=[x+d.offset[0],y+d.offset[1]]
+     d.preview={point,at}
      setDragged({id:d.id,at,invalid:invalid(at)})
    }else if(demo&&!d.id)moveTo({...camera,x:d.x+x-a,y:d.y+y-b})
  }
@@ -575,9 +684,25 @@ export default function MapView(){
    ],340,'cubic-bezier(.2,.85,.27,1.08)')
  }
  async function finish(e:PE){
-   const d=drag.current;if(!d||d.pointer!==e.pointerId)return
+   const d=drag.current
+   if(!d||d.pointer!==e.pointerId&&d.second?.pointer!==e.pointerId)return
+   if(d.second&&d.touch){
+     move(e)
+     const first=e.pointerId===d.pointer
+     const {target,pointer}=first?d.second:d
+     const origin=first?d.second.at:d.touch
+     const {x,y}=destination.current
+     // The remaining finger continues panning. It cannot click or edit a pin.
+     drag.current={target,pointer,origin,offset:[0,0],x,y,touch:origin,moved:true}
+     releaseContact(first?d:d.second)
+     return
+   }
    const end=local(e)
    release()
+   if(demo&&d.moved&&!d.id&&mode==='pan'){
+     // Pointerup may carry a newer coordinate than the last coalesced move.
+     moveTo({...camera,x:d.x+end[0]-d.origin[0],y:d.y+end[1]-d.origin[1]})
+   }
    if(tour)return
    if(mode==='box'){
     const ids=hit(frame(d.origin,end))
@@ -638,8 +763,13 @@ export default function MapView(){
     (topic==='rivals'?group==='competitors':group==='amenities')?scene.dots.map(d=>d.point):[]:group==='competitors'?showRivals(n.competitors):n[group]
    return pool.map(p=>({key:venue+group+p.id,p,group}))
  }).sort((a,b)=>Number(selected.includes(a.p.id))-Number(selected.includes(b.p.id))),[n,layers,selected,areaMode,scene,topic,trip,indoor]))
- const path:Pair[]=route&&sub?(demo?line(route.exit,sub.id,route.office).map(([x,y])=>[dx+x*k,dy+y*k]):
-   loaded&&routeTrack?routeTrack.path.map(p=>screen(pointAt(p))):[]):[]
+ const legs=useMemo(()=>demoPaths?[demoPaths.first,demoPaths.second]:
+   trip&&routeTrack?routeTrack.legs?.map(leg=>leg.path)??splitPath(routeTrack.path,coord(trip[1])):[],
+   [demoPaths,trip,routeTrack])
+ const split=useMemo(()=>traceSplit(legs),[legs])
+ const drawings=useDissolve(useMemo(()=>ready&&!hideAnalysis&&topic!=='overview'?
+   [{key:[topic,scope,deltaAgainst,scope==='field'?tally?.slot:'',areaMode?scene.target?.id:''].join('/'),scene}]:[],
+   [ready,hideAnalysis,topic,scope,deltaAgainst,tally,scene,areaMode]))
  const boxed=rect?hit(rect):[]
  const directPath=routeTrack?.direct?.path??demoPaths?.direct
  const projectPath=(path:Pair[])=>path.map(p=>screen(pointAt(p))).join(' ')
@@ -677,10 +807,9 @@ export default function MapView(){
    data-topic={topic} data-short={short||undefined} data-basemap={demo?'demo':satellite?'satellite':flat||indoor?'flat':'3d'}
    data-loca={demo?'offline':native.loca?'ready':locaState==='pending'?'pending':'fallback'} data-search={exploring||undefined}
    data-review={trip?'active':undefined} data-indoor={indoor?floorStatus:undefined}
-   style={{'--scene-height':h+'px'} as CSSProperties}
+   style={{'--scene-height':h+'px','--via-time':split+'ms','--trace-time':traceTime+'ms'} as CSSProperties}
    onPointerMove={move} onPointerUp={finish} onPointerLeave={()=>{if(!drag.current)setCursor(undefined)}}
-   onPointerCancel={e=>{if(e.pointerId===drag.current?.pointer)cancel()}}
-   onLostPointerCapture={e=>{if(e.pointerId===drag.current?.pointer)cancel()}}
+   onPointerCancel={cancelPointer} onLostPointerCapture={cancelPointer}
    onWheel={e=>{
      if(demo&&e.deltaY&&!(e.target as HTMLElement).closest('button:not(.pin),.layer-menu,.poi-panel,.scene-legend,.poi-draw-controls,.poi-draw')){
        const b=box.current!.getBoundingClientRect()
@@ -698,20 +827,20 @@ export default function MapView(){
     style={{animationDelay:edge.leaving?'0ms':Math.min(i*13,140)+'ms'}}
     points={edge.points} pathLength="1" fill="none" stroke="#00986d" opacity=".45" strokeWidth="2.5" vectorEffect="non-scaling-stroke"/>)}
   </g>}
-  {ready&&!hideAnalysis&&<g className="scene-drawing" key={topic+'/'+scope+'/'+deltaAgainst}>
-    <SceneDrawing scene={scene} project={screen} reduced={reduced} compact={w<460||h<520}
+  {!hideAnalysis&&drawings.map(layer=>layer.leaving&&!demo?null:
+   <g className={'scene-drawing'+(layer.leaving?' map-out':'')} key={layer.key}>
+    <SceneDrawing scene={layer.scene} project={screen} reduced={reduced||layer.leaving} compact={w<460||h<520}
       draw={demo||!native.loca} circle={demo||!native.circle}/>
-  </g>}
+   </g>)}
   {!demo&&!native.loca&&topic==='overview'&&layers.reach&&!hideAnalysis&&scene.dots.map(({point,value})=>{
     const [cx,cy]=screen(point)
     return <circle key={point.id} cx={cx} cy={cy} r={10+value*4} fill="#008569" opacity=".32"/>
   })}
-  {!native.route&&<g opacity={highlight?.path ? .42 : 1}>
+  {!native.route&&<g className="review-lines" opacity={highlight?.path ? .42 : 1}>
     {directPath&&<polyline points={projectPath(directPath)} fill="none" stroke="#576574" strokeWidth="4" strokeDasharray="7 5"/>}
-    {!!path.length&&sub&&<RouteLine key={tripKey}
-      legs={routeTrack?.legs?.map(leg=>leg.path.map(p=>screen(pointAt(p))))??splitPath(path,screen(sub))}/>}
+    {!!legs.length&&<RouteLine key={tripKey} legs={legs} split={split} project={projectPath}/>}
   </g>}
-  {!native.route&&highlight&&<polyline points={projectPath(highlight.path)} fill="none" stroke="#de6518"
+  {!native.route&&highlight&&<polyline key={highlight.id} className="leg-focus" pathLength="1" points={projectPath(highlight.path)} fill="none" stroke="#de6518"
     strokeWidth="7" strokeLinecap="round" strokeLinejoin="round"/>}
   {dragged&&n.candidates.filter(p=>p.id===dragged.id).map(p=>{
     const [x,y]=screen(p),[a,b]=dragged.waiting?screen(dragged.waiting):dragged.at
@@ -733,7 +862,6 @@ export default function MapView(){
   const css=['pin',group,pick&&'best',(p.id===active||p.id===focus?.id)&&'focused',p.observed&&'observed',areaMode&&p.id===scene.target?.id&&'radius-center',excluded&&'excluded',
     candidate&&(rect?!boxedIn:visible&&!visible.includes(p.id))&&'dim',boxedIn&&'boxed-in',linked&&'linked',
     moving&&(moving.waiting?'map-wait':'is-moving'),moving?.invalid&&'invalid',leaving&&'map-out',
-    updating&&pick&&!adding&&taskSource!=='move'&&'map-pulse',
     offscreen&&'pin-offscreen',waypoint&&'waypoint',caption?.below&&'caption-below',!caption&&'no-caption'].filter(Boolean).join(' ')
   return <button key={key} title={p.name} aria-label={p.id+' '+p.name} aria-hidden={leaving||offscreen} aria-disabled={busy||pending||leaving||!!tour||!!trip}
     data-point-id={p.id} aria-busy={!!moving?.waiting} tabIndex={leaving||offscreen||trip?-1:0} onPointerDown={e=>down(e,p.id)}
@@ -748,7 +876,7 @@ export default function MapView(){
     group==='exits'?<><TrainFront size={14} strokeWidth={2.5}/>{!labelsReady&&<small>{p.name.replaceAll(' ','')}</small>}</>:group==='amenities'?<Building size={13}/>:<Shop size={14}/>}
    {!candidate&&p.id===focus?.id&&<span className="focus-name">{p.name}</span>}
    {moving?.waiting&&<Spinner className="pin-spinner" size={17}/>}
-   {waypoint&&<i key={tripKey} aria-hidden="true" className={'trip-step step-'+waypoint+(path.length?' drawing':'')}>{waypoint}</i>}
+   {waypoint&&<i key={tripKey} aria-hidden="true" className={'trip-step step-'+waypoint+(legs.length?' drawing':'')}>{waypoint}</i>}
   </button>
  })}
  {preview&&<div aria-hidden="true" className={'drop-preview'+(!adding&&invalid(preview)?' invalid':'')+(previewPoint?' placed':'')+(adding?' map-wait':'')}
@@ -762,7 +890,7 @@ export default function MapView(){
  {!indoor&&!trip&&<div className="map-tools">
   <button className="map-search raised" title={n.city+' · '+n.area} disabled={!!tour} onClick={()=>show('city')}><MapPin size={17} color="var(--green)"/><span>{n.city}</span><ChevronDown size={13}/><i/><span>{n.area}</span></button>
   <div className="raised tools">
-   <button aria-label="探索地点" title="搜索地图上的地点" aria-pressed={exploring} disabled={!ready||busy||pending} className={exploring?'on':'poi-launch'}
+   <button ref={searchButton} aria-label="探索地点" title="搜索地图上的地点" aria-pressed={exploring} disabled={!ready||busy||pending} className={exploring?'on':'poi-launch'}
     onClick={()=>{ui({mode:'pan'});setMenu(false);setExploring(!exploring)}}><Search size={17}/><span>搜地点</span></button>
    <button aria-label="添加点位" title={tour?'退出演示后可添加点位':'点选添加候选位置'} aria-pressed={mode==='add'} disabled={!!tour||!ready||busy||pending} className={mode==='add'?'on':''}
     onClick={()=>{setLayers(v=>({...v,candidates:true}));ui({mode:mode==='add'?'pan':'add'})}}><MapPinPlus size={18}/><span>添加点位</span></button>
@@ -774,7 +902,7 @@ export default function MapView(){
  </div>}
  {ready&&!hideAnalysis&&!menu&&mode==='pan'&&<TopicBar topic={topic} onSelect={selectTopic}/>}
  {exploring&&<Explorer data={bundle} session={session} width={w} height={h} screen={screen} toGeo={toGeo} fly={fly}
-    close={()=>setExploring(false)}/>}
+    close={closeExplorer}/>}
  {hint.item&&<button data-surface="hint" className={'map-hint'+(hint.closing?' map-out':'')} disabled={hint.closing} onClick={()=>ui({mode:'pan'})}>
    {hint.item==='add'?'点击地图添加候选位置':rect?'已框选 '+boxed.length+' 个候选点':'拖动框选候选点'} <X size={14}/></button>}
  {layerMenu.item&&<div ref={menuPanel} className={'layer-menu raised'+(layerMenu.closing?' map-out':'')} aria-hidden={layerMenu.closing}>
@@ -796,12 +924,12 @@ export default function MapView(){
  </div>
  {!hideAnalysis&&(topic==='overview'?<div className="legend raised"><span><i className="dot pick"/>推荐点</span><span><i className="dot normal"/>候选点</span><span><i className="dot old"/>已有店</span>{layers.reach&&<span><i className="swatch"/>{demo?'4 分钟步行圈':'目的地新增覆盖'}</span>}</div>:
    <SceneLegend key={topic} short={short} scene={scene} data={bundle} scope={scope} setScope={setScope} against={deltaAgainst} fallback={!demo&&!native.loca&&locaState!=='pending'}/>)}
- {trip&&!!path.length&&<div className="route-key raised">
+ {trip&&!!legs.length&&<div className="route-key raised">
    {highlight?<><i className="focus-line"/><span title={highlight.label}>{highlight.label}</span>
      <button onClick={()=>setHighlight(undefined)} aria-label="显示整条路线">看全程</button></>:
      <><i/>经店路径{directPath&&<><i/>直达</>}{demo&&' · 合成路网'}</>}
  </div>}
- {trip&&saved&&!path.length&&<div className="route-key raised">
+ {trip&&saved&&!legs.length&&<div className="route-key raised">
    <span>仅显示三处点位 · 刷新轨迹会消耗额度</span>
  </div>}
  {indoor&&<section className="indoor-card raised">
@@ -813,7 +941,7 @@ export default function MapView(){
  </section>}
  {demo&&<span className="map-credit"><Navigation size={11} fill="currentColor"/> 合成路网示意 · 非实测地图</span>}
  </div>
- {trip&&route&&<RouteWorkbench key={tripKey} anchor={box} data={bundle} route={route} points={trip}
+ {trip&&route&&<RouteWorkbench key={tripKey} anchor={box} beforeResize={beforeResize} data={bundle} route={route} points={trip}
   demoPaths={demoPaths} saved={saved} requested={requestRoute} onRefresh={refreshRoute}
   highlight={highlight} onHighlight={setHighlight}/>}</>
 }

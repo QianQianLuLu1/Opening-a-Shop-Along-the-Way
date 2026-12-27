@@ -5,6 +5,9 @@ import {currentPlan,label,profiles} from './types'
 import type {Data,Inspection} from './types'
 import {ui,useApp,standAlone} from './store'
 import {OfferButton} from './OfferPanel'
+import {segment} from './motion'
+import {useDialog} from './MotionUI'
+import {BusyLabel,Reveal} from './Feedback'
 import {scenarioSummary,yuan} from './scenarios'
 import {changedWalks,changeTrace} from './changeTrace'
 
@@ -44,6 +47,7 @@ export function PivotCard(){
   const active=currentPlan(data!)
   const threshold=finance?.threshold
   const canOffer=threshold!=null&&threshold>=0&&!!finance&&threshold<finance.rent&&!r.best.ids.includes(site)
+  const level=slack==null?'unknown':slack<0?'over':slack===0?'full':'open'
   const status=slack===null?'到店用时待核实':slack<0?site+' 店超时 '+yuan(-slack)+' 秒':slack===0?site+' 店刚好用满 '+budget+' 秒':site+' 店还可以等 '+yuan(slack)+' 秒'
   const fallback=r.inspections.filter(x=>x.routeId!==routeId||x.site!==site)
   const update=(v:number)=>previewScenario(site,Math.min(3600,Math.max(0,v)))
@@ -53,16 +57,17 @@ export function PivotCard(){
   const max=Math.max(1,budget,used??0)
   const candidate=n.candidates.some(p=>p.id===site)
   const existing=n.stores.some(p=>p.id===site)
-  return <section aria-label="关键路线试算" className={'pivot-card'+(slack!=null&&slack<0?' over-limit':'')} ref={root}>
+  return <section aria-label="关键路线试算" className={'pivot-card'+(level==='over'?' over-limit':'')} data-level={level} ref={root}>
     <div className="pivot-feature" data-surface="dark">
       <div className="pivot-kicker"><Clock3 size={15}/><span>临界路线</span>
         <span>{row.reviewed.includes(site)?'已采用复核':n.source==='live'?'高德步行测距':'合成试算'}</span></div>
-      <h3>{status}</h3>
-      <p className="pivot-ends" title={from+' → '+to}>{from}<ArrowRight size={13}/>{to}</p>
+      <h3 key={site+level}>{status}</h3>
+      <p className="pivot-ends" key={routeId} title={from+' → '+to}>{from}<ArrowRight size={13}/>{to}</p>
       {walk!=null&&used!=null&&<>
         <div className="time-meter" aria-hidden="true">
-          <i style={{width:(Math.min(budget,walk)/max*100)+'%'}}/><b style={{width:Math.max(0,(used-walk)/max*100)+'%'}}/>
-          <span style={{left:(budget/max*100)+'%'}}/>
+          <i style={segment(walk/max)}/><b style={segment(wait/max,walk/max)}/>
+          <em style={segment(Math.max(0,used-budget)/max,budget/max)}/>
+          <span style={segment(1,budget/max)}/>
         </div>
         <div className="pivot-formula"><span>绕行 {yuan(walk)} 秒</span><span>＋</span><label htmlFor="trial-wait">等待 {wait} 秒</label><strong>{yuan(used)} 秒</strong></div>
         <div className="wait-adjust">
@@ -77,9 +82,9 @@ export function PivotCard(){
         <button disabled={blocked} className="trace-button" onClick={()=>traceRoute(routeId,site)}><Footprints size={15}/>核对路线</button>
         {next!=null&&<button disabled={blocked} aria-label={'试算等待 '+next+' 秒'} className="try-button" onClick={()=>update(next)}>试算 {next} 秒<ArrowRight size={15}/></button>}
       </div>
-      {delta?.changed&&<p className="pivot-result" role="status">{label(currentPlan(last!))} → {label(active)}，{delta.rent}</p>}
-      {canOffer&&<button disabled={blocked} className="pivot-offer" onClick={()=>previewScenario(site,wait,threshold)}>
-        试谈到整元上限 {yuan(threshold)} 元<ArrowUpRight size={15}/></button>}
+      <Reveal>{delta?.changed&&<p className="pivot-result" role="status">{label(currentPlan(last!))} → {label(active)}，{delta.rent}</p>}</Reveal>
+      <Reveal>{canOffer&&<button disabled={blocked} className="pivot-offer" onClick={()=>previewScenario(site,wait,threshold)}>
+        试谈到整元上限 {yuan(threshold)} 元<ArrowUpRight size={15}/></button>}</Reveal>
     </div>
     <div className="pivot-tail">
       {(candidate||existing)&&<button disabled={blocked} aria-label={'记录 '+site+' 店实勘'} onClick={()=>openReview(site)}>
@@ -87,11 +92,11 @@ export function PivotCard(){
       {!!fallback.length&&<button aria-expanded={more} onClick={()=>setMore(!more)}>另 {fallback.length} 条待查<ChevronDown size={14}/></button>}
     </div>
     {candidate&&<OfferButton site={site}/>}
-    {more&&<div className="more-pivots">{fallback.map(x=><button key={x.site+x.routeId} disabled={blocked} onClick={()=>{
+    <Reveal>{more&&<div className="more-pivots">{fallback.map(x=><button key={x.site+x.routeId} disabled={blocked} onClick={()=>{
       ui({probe:x,focusSite:x.site});setMore(false);root.current?.scrollIntoView({block:'nearest'})
     }}>
       <b>{x.site}</b><span>{routeEnds(data!,x).join(' → ')}<small>{x.reason}</small></span><ArrowUpRight size={16}/>
-    </button>)}</div>}
+    </button>)}</div>}</Reveal>
   </section>
 }
 
@@ -157,18 +162,7 @@ export function FieldDialog({id,closing}:{id:string,closing:boolean}){
   const [rent,setRent]=useState(String(s.rents[site]??candidate?.rent??''))
   const [note,setNote]=useState(s.fieldNotes?.[site]??'')
   const [closed,setClosed]=useState(s.exclude.includes(site))
-  const ref=useRef<HTMLDialogElement>(null)
-  useLayoutEffect(()=>{
-    const dlg=ref.current!,prior=document.activeElement as HTMLElement|null
-    dlg.inert=closing
-    if(closing)return
-    dlg.showModal()
-    return ()=>{
-      dlg.close()
-      if(prior?.isConnected&&prior.getClientRects().length)prior.focus({preventScroll:true})
-      else document.querySelector<HTMLElement>('#main-panel')?.focus({preventScroll:true})
-    }
-  },[closing])
+  const ref=useDialog(closing)
   const cap=data!.result.finance.find(f=>f.id===site)?.threshold
   const locked=pending||busy||closing
   return <>{closing&&<div aria-hidden="true" className="dismissed-backdrop"/>}
@@ -198,7 +192,7 @@ export function FieldDialog({id,closing}:{id:string,closing:boolean}){
       </fieldset>
       <p>记录仅在本页会话中保留，可随报告导出。请勿填写个人信息或密钥。</p>
       {reviewError&&<p role="alert">{reviewError}</p>}
-      <div className="field-actions"><button type="button" onClick={cancelReview}>取消</button><button className="primary" type="submit" disabled={locked}><Check size={17}/>{pending?'正在重算…':'应用记录并重算'}</button></div>
+      <div className="field-actions"><button type="button" onClick={cancelReview}>取消</button><button className="primary" type="submit" aria-busy={pending} disabled={locked}><BusyLabel busy={pending} label="正在重算…"><Check size={17}/>应用记录并重算</BusyLabel></button></div>
     </form>
   </dialog></>
 }
@@ -231,7 +225,7 @@ export function DecisionTour(){
   return <aside className="chat side tour-steps" data-surface="tour" aria-label="决策演示">
     <div className="tour-caption"><span><Play size={14} fill="currentColor"/>演示　{step+1} / 6</span><button onClick={endTour} aria-label="退出演示">退出演示<X size={15}/></button></div>
     <div className="tour-track" aria-hidden="true">{texts.map((t,i)=><i key={i} className={i<=step?'visited':''}/>)}</div>
-    <div className="tour-main" key={step}>
+    <div className="tour-main" key={step} aria-live="polite">
       <small><MapPin size={14}/>杭州钱江新城 · 咖啡 · 合成案例</small>
       <h2>{texts[step][0]}</h2>
       <div className="tour-metric">

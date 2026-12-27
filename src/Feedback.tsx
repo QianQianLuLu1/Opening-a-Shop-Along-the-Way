@@ -1,16 +1,17 @@
-import {useLayoutEffect, type ReactNode, type HTMLAttributes} from 'react'
+import {useLayoutEffect,useRef, type ReactNode, type HTMLAttributes} from 'react'
 import {create} from 'zustand'
 import {AnimatePresence, LazyMotion, MotionConfig, domAnimation, useIsPresent} from 'motion/react'
 import * as m from 'motion/react-m'
 import {LoaderCircle} from 'lucide-react'
-import {useIndicator,useReducedMotion} from './motion'
+import {easeOut,installMotion,ms,useIndicator,useReducedMotion} from './motion'
 import {installAppearance} from './appearance'
 import {useApp} from './store'
 
 export function FeedbackProvider({children}:{children:ReactNode}) {
+  useLayoutEffect(installMotion,[])
   useLayoutEffect(installAppearance,[])
   return <LazyMotion features={domAnimation} strict>
-    <MotionConfig reducedMotion="user" transition={{duration:.22,ease:[.2,.75,.2,1]}}>
+    <MotionConfig reducedMotion="user" transition={{duration:ms.normal/1000,ease:easeOut}}>
       {children}
     </MotionConfig>
   </LazyMotion>
@@ -47,6 +48,29 @@ export function TaskProgress(){
 
 export function Spinner({size=16,className=''}:{size?:number,className?:string}){
   return <LoaderCircle size={size} aria-hidden="true" className={'turn '+className}/>
+}
+
+type RevealProps={children:ReactNode,floating?:boolean,className?:string}
+function RevealPart({children,floating,className}:RevealProps){
+  const ref=useRef<HTMLDivElement>(null)
+  const present=useIsPresent()
+  useLayoutEffect(()=>{if(ref.current)ref.current.inert=!present},[present])
+  const hidden=floating?{opacity:0,y:7,scale:.975}:{opacity:0,height:0}
+  const shown=floating?{opacity:1,y:0,scale:1}:{opacity:1,height:'auto'}
+  return <m.div ref={ref} className={className} aria-hidden={!present||undefined}
+    initial={hidden} animate={shown} exit={{...hidden,transition:{duration:ms.fast/1000,ease:easeOut}}}>
+    {children}
+  </m.div>
+}
+
+// Keep a disclosure's contents in place while folding, without exposing its
+// buttons to pointer or keyboard input once the user has closed it.
+export function Reveal({children,floating=false,className='reveal-fold'}:RevealProps){
+  const reduced=useReducedMotion()
+  if(reduced)return children?<div className={className}>{children}</div>:null
+  return <AnimatePresence initial={false}>
+    {children&&<RevealPart key="content" floating={floating} className={className}>{children}</RevealPart>}
+  </AnimatePresence>
 }
 
 function SwapPart({children}:{children:ReactNode}){

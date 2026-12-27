@@ -1,11 +1,105 @@
-import {useEffect,useLayoutEffect,useRef,useState} from 'react'
+import {Component,createRef,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import {CheckCircle2, CircleAlert, Info, TriangleAlert, X} from 'lucide-react'
 import {Spinner, StateSwap} from './Feedback'
-import {useReducedMotion,play} from './motion'
+import {finishReplays,isReduced,ms,useReducedMotion,play} from './motion'
 import {ui,useApp,chatVisible,compactLayout} from './store'
 import {currentPlan,type Data} from './types'
 
-const integer=(v:number)=>Math.round(v).toLocaleString('zh-CN')
+type ResultsProps={data:Data,list:boolean,children:ReactNode}
+type Slot={node:HTMLElement,top:number,left:number,width:number,height:number}
+
+// React's snapshot runs immediately before DOM mutation. A previous offset
+// cache goes stale when a history entry expands, wraps, or is interrupted.
+export class ResultLayout extends Component<ResultsProps>{
+  private root=createRef<HTMLDivElement>()
+  private running=new Set<Animation>()
+  private ghosts=new Set<HTMLElement>()
+  private measure(){
+    const root=this.root.current!,scroller=root.parentElement!
+    const bounds=scroller.getBoundingClientRect()
+    const blocks=new Map<string,Slot>()
+    for(const node of root.querySelectorAll<HTMLElement>('[data-site-id],[data-block]')){
+      const {left,top,width,height}=node.getBoundingClientRect()
+      if(height)blocks.set(node.dataset.block??node.dataset.siteId!,{
+        node,top:top-bounds.top,left:left-bounds.left,width,height
+      })
+    }
+    return blocks
+  }
+  getSnapshotBeforeUpdate(prev:ResultsProps){
+    if(prev.data===this.props.data&&prev.list===this.props.list)return null
+    return isReduced()||prev.list!==this.props.list||prev.data.network!==this.props.data.network
+      ? new Map<string,Slot>() : this.measure()
+  }
+  private animate(node:HTMLElement,frames:Keyframe[],duration:number,delay=0){
+    const animation=play(node,frames,duration,undefined,delay)
+    if(animation){
+      this.running.add(animation)
+      const release=()=>this.running.delete(animation)
+      animation.finished.then(release,release)
+    }
+    return animation
+  }
+  private stop(){
+    this.running.forEach(a=>a.cancel())
+    this.ghosts.forEach(node=>node.remove())
+    this.running.clear()
+    this.ghosts.clear()
+  }
+  componentWillUnmount(){this.stop()}
+  componentDidUpdate(prev:ResultsProps,_state:unknown,before:Map<string,Slot>|null){
+    if(!before)return
+    this.stop()
+    const root=this.root.current!,scroller=root.parentElement!
+    if(isReduced()||!root.clientWidth)return
+    if(!before.size){
+      const shift=prev.list===this.props.list?0:this.props.list?9:-9
+      this.animate(root,[{opacity:.62,transform:'translateX('+shift+'px)'},{opacity:1,transform:'none'}],ms.normal)
+      return
+    }
+    // Complete all reads before starting any animations.
+    const after=this.measure(), height=scroller.clientHeight, scroll=scroller.scrollTop
+    const shift=(before.get('summary')?.top??0)-(after.get('summary')?.top??0)
+    const summary=root.querySelector<HTMLElement>('.change-summary')
+    if(summary&&shift<0)this.animate(summary,[
+      {clipPath:'inset(0 0 '+(-shift)+'px 0 round 10px)',opacity:.6},
+      {clipPath:'inset(0 0 0px 0 round 10px)',opacity:1}
+    ],ms.slow)
+    for(const [id,slot] of after){
+      const old=before.get(id)
+      if(!old){
+        if(slot.top<height)this.animate(slot.node,[
+          {opacity:0,transform:'translateY(9px)'},{opacity:1,transform:'none'}
+        ],ms.normal,65)
+        continue
+      }
+      const dy=old.top-slot.top,dx=old.left-slot.left
+      if(Math.abs(dy)+Math.abs(dx)<.5||Math.min(old.top,slot.top)>height)continue
+      this.animate(slot.node,[
+        {transform:'translate('+dx+'px,'+dy+'px)'},{transform:'none'}
+      ],ms.slow)
+    }
+    for(const [id,slot] of before){
+      if(!slot.node.dataset.siteId||after.has(id)||slot.top+slot.height<0||slot.top>height)continue
+      const ghost=slot.node.cloneNode(true) as HTMLElement
+      ghost.inert=true
+      ghost.setAttribute('aria-hidden','true')
+      ghost.removeAttribute('data-site-id')
+      ghost.className='departing-card'+(slot.node.classList.contains('selected')?' selected':'')
+      Object.assign(ghost.style,{top:scroll+slot.top+'px',left:slot.left+'px',width:slot.width+'px'})
+      scroller.appendChild(ghost)
+      this.ghosts.add(ghost)
+      const fade=this.animate(ghost,[{opacity:.78},{opacity:0,transform:'translateX(-8px) scale(.98)'}],ms.fast)
+      const clear=()=>{ghost.remove();this.ghosts.delete(ghost)}
+      if(fade)fade.finished.then(clear,clear)
+      else clear()
+    }
+  }
+  render(){return <div className="result-body" ref={this.root}>{this.props.children}</div>}
+}
+
+const numberFormat=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:0})
+const integer=(v:number)=>numberFormat.format(Math.round(v))
 export function AnimatedNumber({value,format=integer}:{value:number,format?:(v:number)=>string}){
   const el=useRef<HTMLSpanElement>(null)
   const current=useRef(value)
@@ -22,11 +116,12 @@ export function AnimatedNumber({value,format=integer}:{value:number,format?:(v:n
     }
     if(from===value||reduced){draw(value);return}
     draw(from)
-    const pulse=play(node,[{backgroundColor:'rgba(26,180,133,.18)'},{backgroundColor:'transparent'}],500)
+    const pulse=node.closest('.stats,.in-delta')?
+      play(node,[{backgroundColor:'rgba(26,180,133,.16)'},{backgroundColor:'transparent'}],ms.data):undefined
     const start=performance.now()
     let frame=0
     function tick(now:number){
-      const t=Math.max(0,Math.min(1,(now-start)/390))
+      const t=Math.max(0,Math.min(1,(now-start)/ms.data))
       draw(t===1?value:from+(value-from)*(1-(1-t)**3))
       if(t<1)frame=requestAnimationFrame(tick)
     }
@@ -37,7 +132,7 @@ export function AnimatedNumber({value,format=integer}:{value:number,format?:(v:n
 }
 
 // Retain a non-interactive snapshot for the duration of the exit.
-export function useExit<T>(value:T|undefined,ms=170){
+export function useExit<T>(value:T|undefined,duration=ms.fast){
   const previous=useRef(value)
   const reduced=useReducedMotion()
   const [alive,setAlive]=useState(value!==undefined)
@@ -45,11 +140,62 @@ export function useExit<T>(value:T|undefined,ms=170){
   useLayoutEffect(()=>{if(value!==undefined)previous.current=value},[value])
   useLayoutEffect(()=>{
     if(visible){setAlive(true);return}
-    if(reduced){setAlive(false);return}
-    const id=window.setTimeout(()=>setAlive(false),ms)
+    if(!alive)return
+    const clear=()=>{previous.current=undefined;setAlive(false)}
+    if(reduced){clear();return}
+    const id=window.setTimeout(clear,duration)
     return ()=>clearTimeout(id)
-  },[visible,ms,reduced])
+  },[visible,duration,reduced,alive])
   return {item:value??(alive&&!reduced?previous.current:undefined),closing:!visible}
+}
+
+// Exit in the document layer, so the native top layer releases focus and
+// pointer input immediately. A reversal continues from its current frame.
+export function useDialog(closing:boolean){
+  const ref=useRef<HTMLDialogElement>(null)
+  const interrupted=useRef<Keyframe>()
+  useLayoutEffect(()=>{
+    const dialog=ref.current!,opener=document.activeElement
+    const viewport=window.visualViewport
+    const sheet=window.matchMedia('(max-width:730px)').matches
+    const resize=()=>{
+      const height=viewport?.height??window.innerHeight
+      dialog.style.setProperty('--available-h',height+'px')
+      dialog.style.setProperty('--keyboard',Math.max(0,window.innerHeight-height-(viewport?.offsetTop??0))+'px')
+    }
+    dialog.inert=closing
+    if(!closing){
+      resize()
+      dialog.showModal()
+      viewport?.addEventListener('resize',resize)
+      viewport?.addEventListener('scroll',resize)
+    }
+    const edge={opacity:sheet?.35:0,transform:sheet?'translateY(100%)':'translateY(10px) scale(.97)'}
+    const rest={opacity:1,transform:'none'}
+    const from=interrupted.current??(closing?rest:edge)
+    interrupted.current=undefined
+    const move=play(dialog,[from,closing?edge:rest],closing?ms.fast:sheet?ms.slow:ms.travel,
+      closing?'cubic-bezier(.42,0,.78,.32)':undefined)
+    return ()=>{
+      if(move?.playState==='running'){
+        const {opacity,transform}=getComputedStyle(dialog)
+        interrupted.current={opacity,transform}
+      }
+      move?.cancel()
+      if(closing)return
+      viewport?.removeEventListener('resize',resize)
+      viewport?.removeEventListener('scroll',resize)
+      dialog.close()
+      queueMicrotask(()=>{
+        const {modal,reviewSite}=useApp.getState()
+        if(modal||reviewSite)return
+        const target=opener instanceof HTMLElement&&opener!==document.body&&opener.isConnected&&
+          !opener.matches(':disabled')&&opener.getClientRects().length?opener:document.querySelector<HTMLElement>('#main-panel')
+        target?.focus({preventScroll:true})
+      })
+    }
+  },[closing])
+  return ref
 }
 
 const kinds={success:CheckCircle2,error:CircleAlert,info:Info,warning:TriangleAlert,working:Spinner}
@@ -123,7 +269,11 @@ export function useNavigationMotion(view:string,panel:string){
     const order=page?['desk','lab','report']:['chat','map','result']
     const forward=order.indexOf(page?view:panel)>order.indexOf(page?prev.view:prev.panel)
     const target=page?document.querySelector('#main-panel'):document.querySelector('.workspace > .'+({map:'middle',chat:'chat',result:'results'}[panel]))
-    const anim=play(target,[{opacity:.35,transform:'translateX('+(forward?1:-1)*(mobile?26:15)+'px)'},{opacity:1,transform:'translateX(0)'}],page?310:265)
+    // Revealing a display:none pane restarts CSS animations. The panel should
+    // move as a unit, without replaying old replies, map pins or data flashes.
+    if(target&&view==='desk')finishReplays(target,true)
+    const distance=(forward?1:-1)*(mobile?18:12)
+    const anim=play(target,[{opacity:.68,transform:'translateX('+distance+'px)'},{opacity:1,transform:'none'}],page?ms.travel:240)
     return ()=>anim?.cancel()
   },[view,panel,reduced])
 }

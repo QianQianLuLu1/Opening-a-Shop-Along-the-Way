@@ -1,13 +1,6 @@
 /* Interaction tokens. Transform belongs to positioning/FLIP, scale and translate
    belong to input feedback. Map pins animate their own inner surface. */
 :root {
-  --press:90ms;
-  --fast:160ms;
-  --normal:210ms;
-  --travel:280ms;
-  --slow:330ms;
-  --data-time:390ms;
-  --ease-out:cubic-bezier(.2,.78,.22,1);
   --spring:cubic-bezier(.2,1.12,.32,1);
   --exit:cubic-bezier(.42,0,.78,.32);
 }
@@ -24,9 +17,9 @@
 .top{animation:panel-enter .28s var(--ease-out)}
 .top nav {position:relative}
 .top nav:after{
-  content:'';position:absolute;bottom:0;left:0;height:3px;width:var(--active-width,0);
-  transform:translateX(var(--active-x,0px));background:var(--green);border-radius:4px 4px 0 0;
-  transition:transform var(--travel) var(--spring),width var(--travel) var(--ease-out);pointer-events:none
+  content:'';position:absolute;bottom:0;left:0;height:3px;width:80px;transform-origin:left;
+  transform:translateX(var(--active-x,0px)) scaleX(var(--active-scale,0));background:var(--green);border-radius:4px 4px 0 0;
+  transition:transform var(--travel) var(--spring);pointer-events:none
 }
 .top nav .current svg,.mobile-nav .selected svg,.tools button.on svg,.stepper b{
   animation:glyph-pop .32s var(--ease-out)
@@ -80,8 +73,8 @@ button[aria-busy=true]:disabled{cursor:progress;opacity:.85}
 :where([data-surface=segments]){position:relative;isolation:isolate}
 [data-surface=segments]::before{
   content:"";pointer-events:none;position:absolute;left:0;top:3px;bottom:3px;z-index:-1;
-  width:var(--active-width,0px);transform:translateX(var(--active-x,0px));
-  transition:transform var(--travel) var(--spring),width var(--normal) var(--ease-out);
+  width:80px;transform-origin:left;transform:translateX(var(--active-x,0px)) scaleX(var(--active-scale,0));
+  transition:transform var(--travel) var(--spring);
   border-radius:7px;background:#fff;box-shadow:inset 0 1px #fff,0 1px 4px #14372e21
 }
 .mapview .topic-bar::before{
@@ -121,7 +114,9 @@ button[aria-busy=true]:disabled{cursor:progress;opacity:.85}
 }
 
 /* Conversation and decision changes */
-.chat-in,.reply-text,.notice,.warn{animation:panel-enter .25s var(--ease-out)}
+.chat-in,.notice,.warn,.reply-error .reply-text{animation:panel-enter var(--normal) var(--ease-out)}
+.messages{overscroll-behavior:contain}
+.answer.chat-in{animation-delay:50ms;animation-fill-mode:backwards}
 .composer{position:relative}
 .composer .input-wrap:has([aria-invalid=true]){border-color:#c4543c;box-shadow:0 0 0 3px #c4543c12}
 .composer [role=alert]{color:#9f3528;animation:soft-in var(--fast) ease-out}
@@ -134,7 +129,8 @@ button[aria-busy=true]:disabled{cursor:progress;opacity:.85}
   border:1px solid var(--line);font-size:13px;padding:7px 12px;
   border-radius:18px;animation:panel-enter var(--normal) var(--ease-out)
 }
-.user-bubble.chat-in{transform-origin:bottom right;animation:panel-enter .24s var(--ease-out),confirm .28s var(--spring)}
+.user-bubble.chat-in{transform-origin:bottom right;animation:question-in var(--travel) var(--ease-out)}
+@keyframes question-in{from{opacity:.2;transform:translate(3px,8px) scale(.97)}}
 .reply-error .reply-text,.notice[role=alert]{color:#9f3528}
 .retry{margin-left:.75em;color:var(--green);text-decoration:underline}
 .thinking{
@@ -147,10 +143,11 @@ button[aria-busy=true]:disabled{cursor:progress;opacity:.85}
 .thinking>div:first-child i:nth-child(3){animation-delay:.2s;margin-right:5px}
 .thinking .skeleton-lines{gap:8px;margin-top:9px}
 .thinking .skeleton-lines i{height:7px;width:96%;background:#cee8dd}
+.thinking .skeleton-lines i::after{animation-delay:.55s}
 .thinking .skeleton-lines i:last-child{width:64%}
 .reply-text{white-space:pre-wrap}
 .reply-text>span{animation:reply-in .26s var(--ease-out) backwards}
-@keyframes reply-in{from{opacity:0;color:#079674}to{opacity:1}}
+@keyframes reply-in{from{opacity:.18;color:#08755f}to{opacity:1}}
 .combo-change{display:inline-block;animation:confirm .32s var(--spring),subtle-flash .72s ease-out}
 .motion-number{font-variant-numeric:tabular-nums;border-radius:4px}
 .choice-tabs,.mobile-nav{position:relative;isolation:isolate}
@@ -164,24 +161,22 @@ button[aria-busy=true]:disabled{cursor:progress;opacity:.85}
 .mobile-nav:before{left:0;top:0;height:50px;width:33.33333%;background:#effaf5;border-radius:10px}
 .tab-map .mobile-nav:before{transform:translateX(100%)}
 .tab-result .mobile-nav:before{transform:translateX(200%)}
-.stats,.coverage,.finance-mini,.little-rule{animation:panel-enter var(--normal) var(--ease-out)}
+.result-body,.result-overview,.result-tail{display:flow-root}
+.result-overview,.result-tail{background:white}
+.result-body :is(.site-card,.result-overview,.result-tail){position:relative;z-index:1}
+:root[data-paused] *, :root[data-paused] *::before, :root[data-paused] *::after{animation-play-state:paused!important}
 .site-card.linked-site{border-color:#31ac87;box-shadow:0 3px 12px #0b795e1a,0 0 0 2px #21ad8114}
 .site-card.linked-site i{animation:glyph-pop .28s var(--ease-out)}
-.right-scroll{position:relative}
-.right-scroll .departing-card{position:absolute;pointer-events:none;user-select:none;margin:0;z-index:1}
-.bar i{transition:width var(--data-time) var(--ease-out)}
+.right-scroll{position:relative;overflow-anchor:none}
+.right-scroll .departing-card{position:absolute;pointer-events:none;user-select:none;margin:0;z-index:0}
+.bar i{transition:transform var(--data-time) var(--ease-out)}
 .controls,.results .side-title{transition:box-shadow var(--fast),color var(--fast)}
 .controls[data-pending]{box-shadow:inset 0 2px #1bb889}
 .results[aria-busy=true] .side-title{color:var(--green);box-shadow:inset 0 -2px #bdeadd}
 .result-working{display:inline-flex;align-items:center;gap:4px;color:var(--green);font-size:12px;white-space:nowrap}
-.results[aria-busy=true] :is(.stats,.coverage,.site-card,.finance-mini){
-  position:relative;overflow:clip
-}
-.results[aria-busy=true] :is(.stats,.coverage,.site-card,.finance-mini)::before{
-  content:"";pointer-events:none;position:absolute;inset:0;
-  background:linear-gradient(105deg,transparent 10%,#99e7cf4a 36%,#ffffffc7 53%,#90e5c842 68%,transparent 90%);
-  transform:translateX(-100%);animation:skeleton-light .85s ease-in-out -.15s infinite
-}
+/* Keep the existing numbers readable during a recheck. Progress lives in
+   the title and the task bar, away from selectable cards and controls. */
+.result-working{animation:soft-in var(--fast) var(--ease-out)}
 .reset[aria-busy=true]{color:var(--green)}
 .sliders input{
   display:block;height:25px;margin:9px 0 -10px;border-block:10px solid transparent;background-clip:content-box
@@ -200,9 +195,37 @@ button[aria-busy=true]:disabled{cursor:progress;opacity:.85}
   transition:color var(--normal),background-color var(--normal);
   font-variant-numeric:tabular-nums
 }
-.time-meter :is(i,b){transition:width var(--fast) var(--ease-out)}
+.time-meter>*{transition:transform var(--normal) var(--ease-out)}
+.pivot-card:has(.wait-adjust input:active) .time-meter>*{transition:none}
+.pivot-feature h3,.pivot-ends{animation:small-rise var(--normal) var(--ease-out)}
+.pivot-card[data-level=full] .pivot-feature h3{color:#fff1b9}
+.pivot-card:is([data-level=full],.over-limit) .pivot-kicker svg{animation:glyph-pop var(--slow) var(--ease-out)}
+.pivot-feature{position:relative;isolation:isolate}
+.pivot-feature:before{
+  content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1;
+  background:radial-gradient(ellipse at right top,#e2932940,transparent 76%);opacity:0;
+  transition:opacity var(--travel) var(--ease-out)
+}
+.over-limit .pivot-feature:before{opacity:1}
+.pivot-formula strong{transition:color var(--fast)}
+.strategy-pair{position:relative;isolation:isolate}
+.strategy-pair:before{
+  content:'';position:absolute;z-index:-1;inset:0 auto 0 0;pointer-events:none;
+  width:calc(50% - 4px);border-radius:10px;background:#ebf8f1;
+  box-shadow:inset 0 0 0 1.5px #139174;transition:transform var(--travel) var(--ease-out)
+}
+.strategy-pair[data-choice=balanced]:before{transform:translateX(calc(100% + 8px))}
+.strategies .strategy-pair button[aria-pressed=true]{background-color:transparent;box-shadow:none}
+.undo-edit{animation:small-rise var(--normal) var(--ease-out)}
+@media(hover:hover) and (pointer:fine){
+ .undo-edit:hover svg{rotate:-22deg}
+ .more-pivots button:hover svg,.in-route:hover svg{translate:2px -2px}
+}
+
 .sliders label:has(input:active) b{color:#026149}
-.pivot-result,.more-pivots,.change-summary,.review-warning,.review-error,.field-links .field-qr,
+.reveal-fold{display:flow-root;overflow:clip;overflow-clip-margin:3px}
+.reveal-fold[aria-hidden],.scene-list[aria-hidden],.notice-feedback.leaving button{pointer-events:none}
+.review-warning,.review-error,.field-links .field-qr,
 .sites-content,.online-options,.own-row,.online-matches,.online-current,
 .site-import-result,.anchor-confirm,.offer-choice>*,.model-result,.field-dialog [role=alert]{
   animation:small-rise var(--normal) var(--ease-out)
@@ -224,19 +247,15 @@ button[aria-busy=true]:disabled{cursor:progress;opacity:.85}
 }
 @keyframes small-rise{from{opacity:.45;translate:0 4px}}
 
-/* Native dialogs keep their top layer and focus containment through exit. */
-@keyframes dialog-in {from{opacity:0;transform:translateY(12px) scale(.96)}to{opacity:1;transform:none}}
-@keyframes dialog-out {to{opacity:0;transform:translateY(8px) scale(.97)}}
-@keyframes sheet-in {from{transform:translateY(100%);opacity:.4}to{transform:translateY(0);opacity:1}}
-@keyframes sheet-out {to{transform:translateY(100%);opacity:.2}}
+/* The moving dialog is controlled by useDialog. Backdrops stay non-interactive. */
 @keyframes route-in {from{transform:translateX(-22px);opacity:0}}
 @keyframes veil-out {to{opacity:0}}
-dialog[data-surface=dialog][open]{animation:dialog-in var(--travel) var(--spring);overscroll-behavior:contain}
+dialog[data-surface=dialog][open]{overscroll-behavior:contain}
 .modal.route-dialog[open]{animation:route-in .3s var(--ease-out)}
 dialog[data-surface=dialog][open]::backdrop{animation:soft-in var(--normal) var(--ease-out)}
 dialog[data-surface=dialog].leaving{
   display:block;position:fixed;inset:0;z-index:96;
-  animation:dialog-out .16s var(--exit) forwards;pointer-events:none
+  opacity:0;pointer-events:none
 }
 .dismissed-backdrop{
   position:fixed;inset:0;z-index:95;pointer-events:none;background:#16362b42;
@@ -269,17 +288,35 @@ dialog[data-surface=dialog].leaving{
 .dialog-body .d-row>*{min-width:0}
 .dialog-body .exit label{min-width:0}
 .dialog-body .exit label:last-child{flex:none}
+/* Extend the touch area into the surrounding gaps. Preserve the map's
+   viewport and the centre line of the five-pixel slider track. */
+@media(max-width:1000px){
+  :where(.ctrl-title,.stepper,.wait-adjust,.top .industry-select) button,
+  .top :is(.settings-trigger,.sample){position:relative}
+  :where(.ctrl-title,.stepper,.wait-adjust,.top .industry-select) button::before,
+  .top :is(.settings-trigger,.sample)::before{
+    content:"";position:absolute;inset:50% 0 auto;height:44px;translate:0 -50%
+  }
+  .stepper button::before{inset-inline:-8px}
+  .wait-adjust button::before{inset-inline:-4px}
+  .ctrl-title button::before{inset-inline:-3px}
+}
+@media(max-width:1000px) and (min-height:541px){
+  .sliders input{height:39px;margin-block:2px -17px;border-block-width:17px}
+}
+@media(max-width:1000px) and (max-height:720px){
+  .ctrl-title button::before{height:36px}
+}
 @media(max-width:730px){
   dialog[data-surface=dialog][open],.modal.route-dialog[open],dialog[data-surface=dialog].leaving{
     margin:auto auto var(--keyboard,0);width:100%;max-width:100vw;
     max-height:calc(var(--available-h,100dvh) - 18px);
-    border-radius:22px 22px 0 0;animation:sheet-in .32s cubic-bezier(.18,.86,.26,1.02)
+    border-radius:22px 22px 0 0
   }
-  dialog[data-surface=dialog].leaving{animation:sheet-out .16s var(--exit) forwards}
   .modal .dialog-body{padding:10px 16px max(19px,env(safe-area-inset-bottom))}
   .modal .modal-head{padding:4px 0}
   .modal-head button{height:40px;width:40px}
-  .dialog-body input:not([type=checkbox]),.composer textarea{font-size:16px}
+  .dialog-body input:not([type=checkbox]),.field-dialog form :is(input:not([type=checkbox]),textarea,select),.composer textarea{font-size:16px}
   .sliders input{touch-action:pan-y}
   .sliders input::-webkit-slider-thumb{width:20px;height:20px}
   .stepper button{min-height:33px}
@@ -314,7 +351,7 @@ dialog[data-surface=dialog].leaving{
 .plan-change.leaving{animation:pause-leave .16s ease-in forwards}
 @container middle (max-width:490px){.plan-change .plan-pair{display:none}}
 @container middle (max-width:303px){.plan-change{display:none}}
-.notice-feedback.leaving,.pending-note.leaving{animation:pause-leave .13s ease-in forwards;pointer-events:none}
+.unread-note.leaving,.notice-feedback.leaving,.pending-note.leaving{animation:pause-leave .13s ease-in forwards;pointer-events:none}
 @media(prefers-reduced-motion:reduce){
   *,*::after,*::before,dialog::backdrop{animation:none!important;transition:none!important;scroll-behavior:auto!important}
   details::details-content{transition:none}
