@@ -27,17 +27,17 @@ if not PUBLIC_MODE:
 
     load_dotenv(ROOT / ".env")
 
-from . import amap_config, llm_config, providers
+from . import amap_config, llm_config, providers, inspection
 from .llm_config import CurrentModel, ModelConfig, ModelInput
 from .amap import AuthError, ConfigError, NetworkError, ProviderError, Throttled
 from .amap_config import AMapConfig, COOKIE, KEY_LABELS
-from .models import Network, OnlineOptions, Point, POI_ID_PATTERN, Settings, Industry
+from .models import Network, OnlineOptions, Point, POI_ID_PATTERN, Settings, Industry, CustomProfile
 from .profiles import defaults as industry_defaults
 from .sample import demo_network, refresh_demo
 from .engine import solve
 from .advisor import scenario_intent, scenario_answer, respond, report
 
-app = FastAPI(title="顺路开店", version="5.0")
+app = FastAPI(title="顺路开店", version="6.0")
 providers_lock = asyncio.Semaphore(2)
 ledger = deque()
 sessions = amap_config.Sessions[AMapConfig]()
@@ -128,10 +128,21 @@ async def boundaries(request: Request, call_next):
         origin = request.headers.get("origin")
         if (origin and origin != str(request.base_url).rstrip("/")) or request.headers.get("sec-fetch-site") == "cross-site":
             return JSONResponse({"detail": "请通过同域页面访问", "code": "data"}, 403, headers={"Cache-Control":"no-store"})
-    if request.method == "POST":
+    inspecting = request.method == "POST" and request.url.path == "/api/llm/inspect-photo"
+    if inspecting or (request.method == "PUT" and request.url.path.startswith("/api/team/")):
+        photo = inspecting or request.url.path.startswith("/api/team/uploads/")
+        mime = "image/jpeg" if photo else "application/octet-stream"
+        size = request.headers.get("content-length","")
+        limit = 2 * 1024 * 1024 if photo else 64 * 1024 * 1024
+        if request.headers.get("content-type","").split(";")[0] != mime:
+            return JSONResponse({"detail":"文件类型不符"},415,headers={"Cache-Control":"no-store"})
+        if not size.isdigit() or len(size)>10 or not 0<int(size)<=limit:
+            return JSONResponse({"detail":"文件过大或为空"},413,headers={"Cache-Control":"no-store"})
+    elif request.method == "POST":
         if request.headers.get("content-type","").split(";")[0] != "application/json":
             return JSONResponse({"detail": "需要 JSON 请求", "code": "data"}, 415, headers={"Cache-Control":"no-store"})
-        if not request.headers.get("content-length","").isdigit() or int(request.headers["content-length"]) > 1_000_000:
+        maximum = 9 * 1024 * 1024 if request.url.path.startswith("/api/team/projects") else 1_000_000
+        if not request.headers.get("content-length","").isdigit() or len(request.headers["content-length"])>10 or int(request.headers["content-length"]) > maximum:
             return JSONResponse({"detail":"输入过大，请缩小选区", "code": "data"},413, headers={"Cache-Control":"no-store"})
     result = await call_next(request)
     if private:
@@ -144,6 +155,8 @@ async def boundaries(request: Request, call_next):
 @app.exception_handler(RequestValidationError)
 async def invalid(request, exc):
     err = exc.errors()[0]
+    if request.url.path.startswith("/api/team/"):
+        return JSONResponse({"code":"data","detail":"请检查提交的项目、账号和连接信息。账号至少 3 个字符，密码至少 8 个字符。"},422)
     if request.url.path.startswith("/api/llm/"):
         return JSONResponse({"code":"data", "detail":"请检查模型名称、Base URL 和 API Key，三项均需完整填写。"}, 422)
     if request.url.path == "/api/amap/config":
@@ -344,6 +357,26 @@ async def clear_model(request: Request, response: Response):
     result = ModelConfig.defaults(LLM).status()
     result["llmConfig"]["persisted"] = False
     return result
+
+
+@app.get("/api/llm/photo-target")
+async def photo_target(request: Request, response: Response):
+    return inspection.destination(current_model(request,response))
+
+
+@app.post("/api/llm/inspect-photo")
+async def inspect_photo(request: Request, response: Response):
+    if request.headers.get("X-Photo-Consent") != "once":
+        raise HTTPException(403, "请单独确认本次照片分析")
+    if not request.headers.get("X-LLM-Revision"):
+        raise ModelChanged("请先确认当前照片分析服务")
+    config = resolve_model(request,response)
+    if not inspection.destination(config)["enabled"]:
+        raise ConfigError("请先配置支持图片的 HTTPS 模型服务，或手工填写")
+    image = await request.body()
+    inspection.validate_photo(image)
+    charge()
+    return await inspection.inspect_photo(config,image)
 
 
 @app.post("/api/llm/test")
@@ -597,6 +630,7 @@ async def js_service(subpath:str,request:Request):
 
 class Analysis(BaseModel):
     industry:Industry|None=None
+    customProfile:CustomProfile|None=None
     source:Literal["demo","live"]="demo"
     city:str=Field("杭州",min_length=1,max_length=80)
     area:str=Field("钱江新城",min_length=1,max_length=80)
@@ -640,9 +674,16 @@ def demo(industry:Industry="coffee"):
 async def analyze(req:Analysis, request:Request):
     if req.network and req.industry and req.industry!=req.network.industry:
         raise HTTPException(400,"切换业态需要重新采样。")
+    if req.customProfile and req.source!="live":
+        raise HTTPException(400,"自定义业态请在实勘项目中连接高德。")
+    if req.network and "customProfile" in req.model_fields_set and req.customProfile!=req.network.customProfile:
+        raise HTTPException(400,"业态规则已改变，请重新采样。")
     industry = req.network.industry if req.network else req.industry or "coffee"
     if "settings" not in req.model_fields_set:
         req.settings = industry_defaults(industry)
+        profile = req.network.customProfile if req.network else req.customProfile
+        if profile:
+            req.settings.priorities = profile.priorities
     if req.network and req.source!=req.network.source:
         raise HTTPException(400,"数据来源与选区不匹配")
     if req.source == "live" and not req.network:
@@ -670,7 +711,8 @@ async def analyze(req:Analysis, request:Request):
                             else:
                                 net = await providers.discover(req.city, req.area, req.stores, req.candidates,
                                                                progress, config.options, req.centerPoiId, industry, preview,
-                                                               req.supplementCandidates)
+                                                               req.supplementCandidates,
+                                                               **({"custom_profile":req.customProfile} if req.customProfile else {}))
                 else:
                     await progress("计算示意路网的过街与绕行时间")
                     net=refresh_demo(req.network) if req.network else demo_network(industry)
@@ -749,7 +791,7 @@ async def chat(req:Chat, request:Request, response:Response):
     answer = respond(query,req.network,settings,result,patch,focus)
     if settings != req.settings and patch.keys() & {"budget","limit","count","exclude","closed","strategy","weights","rents","waitSeconds"}:
         before = await run_in_threadpool(solve, req.network, req.settings)
-        previous = before["balanced" if req.settings.strategy == "balanced" else "best"]
+        previous = before["best" if req.settings.strategy == "coverage" else req.settings.strategy]
         if scenario and not re.search("重置|恢复默认", req.text):
             answer = scenario_answer(req.network, settings, result, before, focus, req.settings)
         else:
@@ -776,6 +818,11 @@ async def itinerary(req:TripQuery, request:Request):
     with amap_config.bind(resolve(request, online=True)):
         return {"url":await providers.trip(req.points)}
 
+
+from . import team, webdav
+
+app.include_router(team.router)
+app.include_router(webdav.router)
 
 if (ROOT/"dist"/"index.html").exists():
     app.mount("/",StaticFiles(directory=ROOT/"dist",html=True),name="workbench")

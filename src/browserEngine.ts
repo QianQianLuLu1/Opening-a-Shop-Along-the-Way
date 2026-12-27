@@ -1,4 +1,5 @@
 /** Browser-only counterpart of server/engine.py. No network requests or storage. */
+import {combine,earningOrder,profitReason,projectionFor,withinCash} from './earnings.ts'
 import {shopFinance,investmentWindow} from './businessMath.ts'
 import type { Network, Plan, Point, Result, Route, Settings, Context, Inspection } from './types'
 
@@ -99,7 +100,7 @@ function inspections(routes:Route[],plan:Plan,other:Plan|null,singles:Plan[],sto
 }
 
 function evidence(n:Network,s:Settings,eligible:Point[]):Context {
-  const groups={coffee:['商务园区','公交站'],tea:['餐厅','休闲娱乐'],convenience:['社区服务','快递站'],
+  const groups=n.customProfile?.amenities??{coffee:['商务园区','公交站'],tea:['餐厅','休闲娱乐'],convenience:['社区服务','快递站'],
    restaurant:['休闲娱乐','公交站'],
    fastfood:['便利店','公交站'],
    bakery:['咖啡','购物中心'],
@@ -334,7 +335,7 @@ export function solve(n:Network,s:Settings):Result {
     return {label,ids:ids(ix),gain:table[ix].added.length,rent:costs[ix]/100}
   }
   const methods=[method('直线距离',select(scores(straight,300)).ix),
-    method('入口步行',select(scores(walking,240)).ix),method(n.industry==='coffee'?'通勤绕行':'顺路绕行',first.ix)]
+    method('入口步行',select(scores(walking,240)).ix),method(!n.customProfile&&n.industry==='coffee'?'通勤绕行':'顺路绕行',first.ix)]
   const warnings=[...n.warnings]
   if(missing) warnings.push(missing+' 条直达路线缺失，未纳入 15 分钟样本。')
   if(inconsistent) warnings.push(inconsistent+' 个经过门店的用时比直达少超过 1 秒，已按未知处理，请核对导航入口。')
@@ -343,7 +344,18 @@ export function solve(n:Network,s:Settings):Result {
   if(unknown) warnings.push(unknown+' 条样本存在未核实路段，按确定新增下界排序。')
   if(s.count>0&&!ranked.length) warnings.push('当前约束下没有可确认新增覆盖的可行组合，建议暂缓开店。')
   if(s.price<=s.variable) warnings.push('单均贡献不为正，当前经营假设无法通过增加单量保本。')
-  const plans=ranked.slice(0,10).map(t=>plan(t))
+  const estimates=candidates.map((p,j)=>projectionFor(s.business?.[p.id],rents[j]/100,s))
+  const earnings=estimates.some(Boolean)?groups.map(group=>combine(group.map(j=>estimates[j]))):[]
+  const reviewed=ranked.filter(t=>earnings[t.ix])
+  const within=reviewed.filter(t=>withinCash(earnings[t.ix]!,s.limits?.maxNeeded))
+  const byProfit=(a:Score,b:Score)=>earningOrder(earnings[a.ix]!,earnings[b.ix]!)||compare(a,b)
+  const profitable=within.filter(t=>earnings[t.ix]!.monthly>0).sort(byProfit)
+  const profitMode=s.strategy==='profit'
+  const profitPlan=(t:Score)=>({...plan(t),earnings:earnings[t.ix]!})
+  const profit=profitable.length?profitPlan(profitable[0]):plan(empty)
+  const reason=profitReason(s.count,ranked.length,reviewed.length,within.length,profitable.length)
+  if(reason&&profitMode&&ranked.length)warnings.push(reason)
+  const plans=profitMode?profitable.slice(0,10).map(profitPlan):ranked.slice(0,10).map(t=>plan(t))
   const context=evidence(n,s,candidates),factors=candidates.map(p=>context.sites[p.id].factor)
   function adjusted(row:Score,matrix:number[][]){
     let value=0
@@ -361,18 +373,26 @@ export function solve(n:Network,s:Settings):Result {
   const weighted=byValue(ranked,detours),balanced=weighted.order[0]??empty
   context.coverageValue=weighted.values.get(first)??0
   context.balancedValue=weighted.values.get(balanced)??0
+  if(profitable.length)context.profitValue=weighted.values.get(profitable[0])??0
   const best=plan(first),other=plan(balanced),singles=singleRows.map(t=>plan(t))
-  const active=s.strategy==='balanced'?other:best,second=plans[1]??null
-  const eligible=singles.filter((_,i)=>accepts(singleRows[i].group))
-  const activeIndices=(s.strategy==='balanced'?balanced:first).group
-  const extras=eligible.filter(p=>accepts([...activeIndices,candidates.findIndex(c=>c.id===p.ids[0])]))
+  const active=profitMode?profit:s.strategy==='balanced'?other:best,second=plans[1]??null
+  const viable=new Set(profitable.flatMap(t=>t.group))
+  const eligible=singles.filter((_,i)=>accepts(singleRows[i].group)&&(!profitMode||viable.has(singleRows[i].group[0])))
+  const activeIndices=(profitMode?profitable[0]??empty:s.strategy==='balanced'?balanced:first).group
+  const extras=eligible.filter(p=>{
+    const j=candidates.findIndex(c=>c.id===p.ids[0])
+    if(!accepts([...activeIndices,j]))return false
+    if(!profitMode||s.limits?.maxNeeded==null)return true
+    const need=estimates[j]?.needed
+    return need!=null&&cents(need)+cents(profit.earnings?.needed??0)<=cents(s.limits.maxNeeded)
+  })
   const gap=coverageGap(routes,active,extras,s)
   // An increased queue can only worsen portfolios containing that site.
   // Stop at the first unaffected alternative and keep the original tie order.
-  const trialOrder=s.strategy==='balanced'?weighted.order:ranked
+  const trialOrder=profitMode?profitable:s.strategy==='balanced'?weighted.order:ranked
   // The best alternative that selects (or drops) a given shop is not
   // necessarily among the ten coverage plans sent to the comparison table.
-  const rival=trialOrder.length>1?plan(trialOrder[1]):null
+  const rival=trialOrder.length>1?(profitMode?profitPlan:plan)(trialOrder[1]):null
   const bySite=Object.fromEntries(candidates.map((p,j)=>{
     const selected=active.ids.includes(p.id)
     const contender=trialOrder.find(row=>row.group.includes(j)!==selected)
@@ -387,7 +407,7 @@ export function solve(n:Network,s:Settings):Result {
     }
     // As in the service, sweep thresholds for dense searches. Retain full
     // summation when subtracting decimal weights could move a rounding tie.
-    if(indices.length<12||routes.some(r=>!Number.isInteger(r.weight*1024)))return (_:number)=>indices
+    if(profitMode||indices.length<12||routes.some(r=>!Number.isInteger(r.weight*1024)))return (_:number)=>indices
     const site=candidates[j].id
     const events=table[j].added.filter(i=>routes[i].weight>0).map(i=>({
       i,at:Math.floor(s.limit-routes[i].walkVia[site]!)+1
@@ -443,14 +463,14 @@ export function solve(n:Network,s:Settings):Result {
       copy[j]=(routes[i].walkVia[site]??NaN)+wait
       return copy
     })
-    const rows=scores(matrix,s.limit,indices).filter(t=>t.weight>0).sort(compare)
+    const rows=scores(matrix,s.limit,indices).filter(t=>t.weight>0).sort(profitMode?byProfit:compare)
     const pick=s.strategy==='balanced'?byValue(rows,matrix).order[0]:rows[0]
     const result=plan(pick??empty,matrix)
     trials.set(id,result)
     return result
   }
   const checks=inspections(routes,active,rival,eligible,n.stores,s,trial)
-  return {best,balanced:other,context,gap,inspections:checks,alternatives:{runnerUp:rival,bySite},second,baseline:plan(baseline),singles,
+  return {best,profit,profitReason:reason,balanced:other,context,gap,inspections:checks,alternatives:{runnerUp:rival,bySite},second,baseline:plan(baseline),singles,
     plans,total:routes.length,existing:routes.filter(r=>r.old).length,checked:feasible.length-1,
     uncertain:unknown,routes,finance,stability,methods,warnings}
 }

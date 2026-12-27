@@ -7,7 +7,7 @@ import subprocess
 
 from scripts.verify_engine import _case, _scenario
 from server.engine import solve
-from server.models import Network, Point, Settings
+from server.models import CustomProfile, Network, Point, Settings
 from server.sample import demo_network, refresh_demo
 from server.profiles import PROFILES, defaults
 
@@ -29,6 +29,34 @@ process.stdout.write(JSON.stringify(output))
 
 
 def examples():
+    for amenities in (["诊所"], ["公交站","社区服务"]):
+        sample = demo_network()
+        rules = CustomProfile(name="宠物护理",rival="宠物店",origin="mixed",destinations=["住宅小区"],
+                              amenities=amenities,priorities=dict(coverage=50,amenities=15,competition=35))
+        sample.source = "live"
+        sample.customProfile = rules
+        sample.sampled = {x.id:[*amenities,"competition"] for x in sample.candidates}
+        yield "custom-"+amenities[0],sample,Settings(strategy="balanced",priorities=rules.priorities),False
+    full = dict(renovation=60000, equipment=30000, franchise=10000, transfer=20000, deposit=30000,
+                stock=10000, prepaid=29000, reserve=20000, promotion=0)
+    for cap in (None, 0, 213000, 420000):
+        for loss in (0, 10, 12.34, 100):
+            net = demo_network()
+            s = Settings(strategy="profit", limits=dict(maxNeeded=cap), business={
+                p.id: {**full, "orders": 200 if p.id == "E" else 150,
+                       "projection": dict(loss=loss, curve=[0, 72.25, 110] + [100] * 9)}
+                for p in net.candidates})
+            if cap == 420000:
+                s = Settings.model_validate({**s.model_dump(), "business": {
+                    k: {**b.model_dump(), "projection": {**b.projection.model_dump(),
+                        "stress": dict(labor=440.5, tax=1.56, unitRise=3.5, rentRise=3, **{"from": 4})}}
+                    for k, b in s.business.items()}})
+            yield f"earnings-{loss}-{cap}", net, s, False
+    for cap in (417999.99, 418000, 428000):
+        for strategy in ("coverage", "balanced"):
+            settings = Settings(strategy=strategy, business={"B": full, "C": full, "H": {**full, "promotion": 10000}},
+                                limits=dict(maxCapital=cap, fullCapital=True, maxPayback=12))
+            yield f"cash-{strategy}-{cap}", demo_network(), settings, False
     cost = dict(renovation=60000, equipment=30000, franchise=10000,
                 transfer=20000, deposit=30000, availability="available")
     for cap in (None, 300000, 299999.99, 0):

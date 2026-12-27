@@ -1,12 +1,13 @@
 {
   "name": "shunlu-site-planner",
   "private": true,
-  "version": "5.0.0",
+  "version": "6.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host localhost",
     "build": "tsc --noEmit && vite build",
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit",
+    "test": "node scripts/check_projects.mjs && node --test scripts/check_v6.mjs && node scripts/check_agent.mjs && node scripts/check_scenarios.mjs && node scripts/check_checklist_storage.mjs"
   },
   "dependencies": {
     "@amap/amap-jsapi-loader": "^1.0.1",

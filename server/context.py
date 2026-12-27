@@ -2,7 +2,7 @@
 from collections.abc import Callable
 from math import cos, floor, hypot, radians
 from .models import Network, Settings, Point
-from .profiles import PROFILES
+from .profiles import profile_for
 
 
 def distance(a: Point, b: Point) -> int:
@@ -10,7 +10,7 @@ def distance(a: Point, b: Point) -> int:
 
 
 def evidence(net: Network, settings: Settings, candidates: list[Point]) -> dict:
-    groups = PROFILES[net.industry]["amenities"]
+    groups = profile_for(net.industry, net.customProfile)["amenities"]
     known = lambda p, key: net.source == "demo" or key in net.sampled.get(p.id, [])
     # Compare only dimensions available for every eligible site.
     amenities = all(known(p, key) for p in candidates for key in groups)

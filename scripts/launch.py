@@ -96,7 +96,17 @@ async def check(app) -> int:
                 trial.raise_for_status()
                 if not probe["after"] or trial.json()["best"] != probe["after"]:
                     raise RuntimeError("等待时间临界点复算不一致。")
-    print("自检通过。网页资源、API、八种业态、两套方案与等待时间复算均正常。")
+                if result["profit"]["ids"]:
+                    raise RuntimeError("未确认经营参数时不能生成盈利推荐。")
+                settings = {**data["settings"], "strategy":"profit",
+                            "business":{p["id"]:{"orders":200 if p["id"]=="E" else 150, "projection":{}}
+                                        for p in network["candidates"]}}
+                trial = await client.post("/api/simulate", json={"network":network,"settings":settings})
+                trial.raise_for_status()
+                best = trial.json()["profit"]
+                if best["ids"]!=["E","H"] or best["earnings"]["monthly"]!=50000:
+                    raise RuntimeError("盈利优先的月结余或组合复算不一致。")
+    print("自检通过。网页资源、API、八种内置业态、三种推荐策略与等待时间复算均正常。")
     return 0
 
 
@@ -126,9 +136,9 @@ def check_web_files() -> None:
             raise RuntimeError(f"找不到 {page}，请完整解压安装包。源码版请先运行 npm ci 和 npm run build。")
     assets = {p.relative_to(ROOT).as_posix(): p for p in (ROOT / "dist/assets").glob("*.js")}
     try:
-        check_web_build({"dist/index.html": ROOT / "dist/index.html", **assets})
+        check_web_build({"dist/index.html": ROOT / "dist/index.html", "dist/field-sw.js": ROOT / "dist/field-sw.js", **assets})
     except SystemExit as error:
-        raise RuntimeError("网页与 V5 不匹配。请完整解压新包，源码版请运行 npm run build。") from error
+        raise RuntimeError("网页与 V6 不匹配。请完整解压新包，源码版请运行 npm run build。") from error
 
 
 def serve() -> int:

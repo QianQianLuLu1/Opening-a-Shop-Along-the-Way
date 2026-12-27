@@ -2,7 +2,7 @@ import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {ArrowLeft,Bookmark,ChevronDown,ChevronLeft,ChevronRight,LocateFixed,MapPin,Search,SlidersHorizontal,X} from 'lucide-react'
 import type {AMapSession} from './amap'
 import {ui,useApp} from './store'
-import {allPoints,currentPlan,distance,profiles,type Data,type Point} from './types'
+import {allPoints,currentPlan,distance,profileFor,type Data,type Point} from './types'
 import {coord,pointAt,type Coordinate,type Pair} from './mapScene'
 import {categories,identical,searchPage,suggestions,validPolygon,type Item,type Query,type Results} from './poi'
 import {DrawRegion,SearchOverlays,type Drawing,type Projection} from './ExploreMap'
@@ -19,7 +19,7 @@ const maxObserved=100
 
 export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Props){
  const {network:n}=data
- const demo=n.source==='demo',profile=profiles[n.industry]
+ const demo=n.source==='demo',profile=profileFor(n)
  const {focus,config,run,show,busy,pending,toast,tour}=useApp()
  const readOnly=busy||pending||!!tour
  const [word,setWord]=useState(profile.rival)

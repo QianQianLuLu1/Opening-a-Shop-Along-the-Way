@@ -8,7 +8,7 @@ import {nativeScene,labelPoints,indoorLayer,onIndoorRequest,type IndoorRequest,t
 import {RouteWorkbench,type RouteFocus} from './RouteWorkbench'
 import {SceneDrawing,SceneLegend,TopicBar} from './SceneUI'
 import {Explorer} from './Explorer'
-import {allPoints,Point,currentPlan,distance,profiles,showRivals} from './types'
+import {allPoints,Point,currentPlan,distance,profileFor,showRivals} from './types'
 import {pointSignature} from './scenarios'
 import {drawStreets,geo,walk,walkingBoundary,xy} from './streets'
 import {isReduced,ms,play,springEase,useReducedMotion} from './motion'
@@ -165,8 +165,8 @@ function RouteLine({legs,split,project}:{legs:Pair[][],split:number,project:(leg
 export default function MapView(){
  const {data,opening,mapEpoch,config,active,modal,mode,routeId,routeAttempt,show,run,toast,visible,pending,busy,task,taskSource,hovered,temp,panel,focus,view,topic,tour,deltaAgainst='baseline'}=useApp()
  const bundle=(opening??data)!,{network:n,settings:s,result:r}=bundle
- const demo=n.source==='demo',selected=currentPlan(bundle).ids,profile=profiles[n.industry]
- const Shop=n.industry==='coffee'?Coffee:n.industry==='tea'?CupSoda:Store
+ const demo=n.source==='demo',selected=currentPlan(bundle).ids,profile=profileFor(n)
+ const Shop=n.customProfile?Store:n.industry==='coffee'?Coffee:n.industry==='tea'?CupSoda:Store
  const tally=useApp(s=>s.tally)
  const scope=useApp(s=>s.heatScope)??'all'
  const setScope=(heatScope:HeatScope)=>ui({heatScope})

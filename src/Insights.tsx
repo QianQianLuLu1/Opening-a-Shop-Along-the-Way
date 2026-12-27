@@ -1,12 +1,14 @@
 import {ReportSupplement} from './ProjectPages'
 import {printText,projectReport} from './projectReport'
-import {useProject} from './projectStore'
+import {useProject,openDialog} from './projectStore'
+import {previousRankingNote,profitOutdated} from './project'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronDown, ChevronRight,
   Download, FlaskConical, Printer, Search, ShieldCheck } from 'lucide-react'
 import type { Data, Point, Route } from './types'
 import {ComparisonTable} from './Decision'
-import { currentPlan, profiles, duration, existingSummary, label, gapSummary } from './types'
+import {ProfitSummary} from './ProfitSummary'
+import { currentPlan, strategyName, profileFor, duration, existingSummary, label, gapSummary } from './types'
 import { api, useApp } from './store'
 import {ChecklistStorageSettings, useChecklistStorage} from './ChecklistStorageSettings'
 import {OfferButton} from './OfferPanel'
@@ -247,7 +249,7 @@ function Lab({data,onRoute}:Props) {
   useEffect(()=>()=>highlight.current?.cancel(),[reduced])
   const points = routeNames([...n.exits, ...n.offices])
   const methods = useMemo(()=>[...r.methods.slice(0,2), {...r.baseline, label:'单店排名'}, {...(balanced?r.best:r.balanced),label:balanced?'覆盖优先':'综合权衡'},
-    {...pickPlan,label:balanced?'综合权衡':'覆盖优先'}],[r,balanced,pickPlan])
+    {...pickPlan,label:strategyName[s.strategy]}],[r,balanced,pickPlan,s.strategy])
   const cmp = methods[active]
   const existingOnly=s.count===0
   const viaIds=existingOnly?n.stores.map(p=>p.id):pickPlan.ids
@@ -304,7 +306,7 @@ function Lab({data,onRoute}:Props) {
         data-filter={i} aria-pressed={selection.filter===i}>{name}<b><AnimatedNumber value={counts[i]}/></b></button>)}</Segments>
       <div className="in-sample-frame" id="in-samples" aria-busy={false}>
         <div className="in-overflow in-expand" ref={samples.box}>
-          <table className="in-traces"><thead><tr><th>{profiles[n.industry].from}与{profiles[n.industry].to}</th><th>直达</th>{!existingOnly&&<th>对照绕行 · {names(cmp.ids)}</th>}
+          <table className="in-traces"><thead><tr><th>{profileFor(n).from}与{profileFor(n).to}</th><th>直达</th>{!existingOnly&&<th>对照绕行 · {names(cmp.ids)}</th>}
             <th>{existingOnly?'已有店绕行':'推荐绕行 · '+label(pickPlan)}</th><th>{existingOnly?'覆盖情况':'覆盖变化'}</th></tr></thead>
             <tbody>{visible.slice(0,samples.limit).map(({route,base,pick,category,incomplete},i)=><tr key={route.id}>
               <td>{points[route.exit]} <ArrowRight size={13}/> {points[route.office]}</td>
@@ -408,11 +410,13 @@ function Report({data,onSite}: Props) {
   const margin = s.price-s.variable
   return <div className="in-doc">
     <article className="in-card in-paper">
-      <h2>01　{s.count===0?'已有门店覆盖':'优先考察位置'} · {s.strategy==='balanced'?'综合权衡':'覆盖优先'}</h2>
+      <h2>01　{s.count===0?'已有门店覆盖':'优先考察位置'} · {strategyName[s.strategy]}</h2>
+      {profitOutdated(project,data)&&<p className="in-report-stale v5-warn">{previousRankingNote} <button className="v5-text" onClick={()=>openDialog('preview','profit')}>重新核对</button></p>}
       <p className="in-lead">{best.ids.length ? chosen.map(p=>p.id+' '+p.name).join('　+　') : '暂缓开店'}</p>
       {s.count===0?<p>开店上限为 0 家。{existingSummary(r)}</p>:
         best.ids.length?<p>选中位置合计月租 {fmt(best.rent)} 元，预算剩余 {fmt(s.budget-best.rent)} 元。已有门店覆盖 {r.existing} 条，扣除重叠后新增 {best.gain} 条，合计覆盖 {r.existing+best.gain} / {r.total} 条顺路样本。</p>:
-        <p>在当前预算、位置与绕行条件下，没有能够确认新增覆盖的开店组合。请优先检查路线完整性，再调整预算和候选位置。</p>}
+        s.strategy==='profit'?<p>{r.profitReason}</p>:<p>在当前预算、位置与绕行条件下，没有能够确认新增覆盖的开店组合。请优先检查路线完整性，再调整预算和候选位置。</p>}
+      {s.strategy==='profit'&&best.earnings&&<ProfitSummary map plans={r.plans} checked={r.checked} reason={r.profitReason}/>}
       {delta&&<p className="in-note"><b>上一步　{delta.title}　</b>{delta.reason}{delta.text}。</p>}
       {best.ids.length>0&&<div className="in-facts">
         <div>新增样本平均额外耗时<b><AnimatedNumber value={best.detour} format={elapsed}/></b></div>
@@ -420,10 +424,10 @@ function Report({data,onSite}: Props) {
         <div>新店彼此重叠<b><AnimatedNumber value={best.duplicate}/> 条</b></div>
       </div>}
       {compare && <p>备选组合 {label(compare)} 可新增 {compare.gain} 条，月租 {fmt(compare.rent)} 元。
-        {premium>0 && margin>0 && compare.ids.length===best.ids.length &&
+        {s.strategy!=='profit'&&premium>0 && margin>0 && compare.ids.length===best.ids.length &&
         '首选组合平均每天合计至少要多卖 '+fmt(Math.ceil(premium/(s.days*margin)))+' 单，才能补齐每月 '+fmt(premium)+' 元的租金差额。'}</p>}
       {s.count>0 && r.uncertain>0 && <p className="in-alert">{r.uncertain} 条样本存在未核实路段。当前组合的确定新增与可能新增范围为 {best.gain} 至 {best.upper} 条。</p>}
-      {s.count>0&&<><h2>选址策略对照 · {profiles[n.industry].name}</h2>
+      {s.count>0&&<><h2>选址策略对照 · {profileFor(n).name}</h2>
       <ComparisonTable data={data}/></>}
       <p className="in-note"><b>未覆盖路线与扩店假设　</b>{gapSummary(data)}</p>
       {chosen.map(p=>{const c=r.context.sites[p.id];return <p key={p.id}><b>{p.id} 点</b>　500 米内{Object.entries(c.counts).map(([k,v])=>k+' '+(v??'未知')).join('、')}，同业 {c.rivals??'待核'}{c.nearest!=null?'，最近约 '+c.nearest+' 米':''}。综合系数 {c.factor.toFixed(3)}。</p>})}
@@ -488,6 +492,7 @@ function Report({data,onSite}: Props) {
       </section>
       <section className="in-card"><h2>解读边界</h2>
         {s.count===0?<p>多家已有店能覆盖同一路线时只计一次。候选点经营测算供单店比较，未计入本轮覆盖。</p>:
+          s.strategy==='profit'?<p>按分流后稳定月结余排序，同额时优先首年资金缺口较小、回本较快的组合，再比较覆盖、租金与绕行。</p>:
           <p>{r.checked} 个预算内非空组合在覆盖优先模式按加权新增样本排序，同分优先租金低、平均绕行短的方案。</p>}
         <p>起点与目的地的配对不代表真实客流。样本重叠仅提示潜在分流风险，不能直接推断顾客消费或营业收入。</p>
         {r.warnings.map((w,i)=><p className="in-alert" key={i}>{w}</p>)}
@@ -507,7 +512,7 @@ export default function Insights(props: Props) {
     start(mode,async signal=>{
       const {markdown:base}=await api<{markdown:string}>('report',{network,settings},signal)
       if(typeof base!=='string' || !base.trim()) throw Error('报告内容为空')
-      const markdown=base+'\n\n'+projectReport(project,true)
+      const markdown=(profitOutdated(project,props.data)?previousRankingNote+'\n\n':'')+base+'\n\n'+projectReport(project,true)
       const previous=useApp.getState().history.at(-1)?.data
       if(!previous)return markdown
       const delta=changeTrace(previous,props.data)

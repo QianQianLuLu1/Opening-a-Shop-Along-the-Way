@@ -1,10 +1,16 @@
-# 顺路开店 V5 · 高德多店选址智能体
+# 顺路开店 · 高德多店选址智能体
 
-**比较铺位、核对通勤路线，算清每家店的资金和回本期。**
+**在同一张项目表里比较铺位、核对路线、计算保本单量和开店资金。**
 
-第一次使用可以先看 [V5 使用指南](docs/V5使用指南.md)。选择「开始选址」新建实勘项目，或在合成演示里体验八种业态的选址、比铺、经营测算和报告。实勘数据由使用者录入或导入，项目自动保存在当前浏览器。
+网站只有一个日常入口。双击 `start.cmd`，在原有工作台继续。项目历史只用来恢复资料。后续功能在同一应用内维护，不另建产品副本或切换入口。
 
-给连锁拓店负责人一张可复查的路线清单。先扣掉旧店已经服务的路径，枚举预算内的新店组合。再挑出最值得走一遍的路线，把导航时间、现场排队和租金报价放回同一套计算中，逐条解释推荐变化。
+进入「铺位对比」记录报价与竞品，进入「经营分析」切换单店、现金流与分流、压力测试和经营复盘。在 HTTPS 站点通过 `/?field=1` 打开手机实勘，等待「可离线使用」再断网。普通 JSON 不含联系方式与照片，跨设备交换附件请用「项目管理 → 实勘包与备份」。
+
+默认仅在本机保存。使用「项目管理 → 账号与同步」可以在同一个服务器内共享项目、分配角色，也可接入自选 WebDAV 云盘备份和恢复。首次同步或备份前请核对照片、联系人、定位和备注。
+
+第一次使用可以先看 [使用指南](docs/V6使用指南.md)。选择「开始选址」新建实勘项目，或在合成演示里体验八种内置业态的选址、比铺、经营测算和报告。实勘项目支持自定义业态及可复用的本机模板。实勘数据由使用者录入或导入，项目自动保存在当前浏览器。
+
+个人和小团队可以按下面的步骤复查路线。先扣掉旧店已经服务的路径，枚举预算内的新店组合。再挑出最值得走一遍的路线，把导航时间、现场排队和租金报价放回同一套计算中，逐条解释推荐变化。
 
 | 业态 | 需求场景 | 出发点与目的地 | 500 米配套采样 |
 | --- | --- | --- | --- |
@@ -21,19 +27,21 @@
 
 | 使用方式 | 打开方法 | 能力 |
 | --- | --- | --- |
-| Windows 免安装版 | 解压 `顺路开店-V5-Windows.zip`，进入 `Shunlu`，双击 `start.cmd` | Windows 10/11 x64，自带 Python 和依赖。可按需接入高德与大模型 |
-| 宝塔公开版 | 解压 `顺路开店-V5-宝塔部署版.zip`，按[宝塔部署说明](docs/宝塔部署说明.md)配置 Python 项目 | 访客各自配置高德和模型密钥。内含预构建网页，服务器无需 Node.js |
-| 独立 HTML | 用新版 Edge 或 Chrome 打开 `顺路开店-V5-浏览器演示.html` | 八种业态的合成示例、项目管理、实勘比铺、经营分析和报告。计算在本机完成，无需联网 |
+| Windows 免安装版 | 解压 `顺路开店-V6-Windows.zip`，进入 `Shunlu`，双击 `start.cmd` | Windows 10/11 x64，自带 Python 和依赖。可按需接入高德与大模型 |
+| 宝塔公开版 | 解压 `顺路开店-V6-宝塔部署版.zip`，按[宝塔部署说明](docs/宝塔部署说明.md)配置 Python 项目 | 访客各自配置高德和模型密钥。内含预构建网页，服务器无需 Node.js |
+| 独立 HTML | 用新版 Edge 或 Chrome 打开 `顺路开店-V6-浏览器演示.html` | 八种业态的合成示例、项目管理、实勘比铺、经营分析和报告。计算在本机完成，无需联网 |
 | 源码与预构建网页 | 解压后按下文启动，或使用 Docker | 包含前后端、自动化测试、技术文档及构建后的页面。开发使用 Python 3.12 和 Node.js 22 |
 
 Windows 启动器默认打开[本机工作台](http://127.0.0.1:8000/)，端口被占用时请以窗口显示为准。保持窗口开启，使用完毕按 Ctrl+C。可在 PowerShell 中执行 `.\start.cmd --check` 自检，详见 [Windows 免安装说明](docs/Windows免安装.md)。
 
 ### 用自己的铺位试算
 
-1. 新建实勘项目，在「铺位对比」分别导入[铺位](docs/templates/铺位导入模板.csv)、[客流](docs/templates/客流导入模板.csv)和[客群](docs/templates/客群导入模板.csv)三张 UTF-8 表格。可分次导入，也可直接填写。
-2. 在「经营分析」调整单店的预计日订单、成本、投资、月租与押金。三档结果分别按 80%、100%、120% 订单量估算。回本期不含可退押金，启动资金含押金。
-3. 完整版可以从「铺位对比 → 带入高德核对」提交有报价和坐标的候选点。确认采用实测起点客流或资金限制前，先查看推荐预览。独立比铺只筛选铺位并试算合计金额。
-4. 在「决策报告」下载 Markdown 或打印为 PDF。在「项目管理」导出 JSON 备份，切换浏览器、域名或端口后可作为新项目导入。
+1. 在「开始选址」选择商圈和业态，填写月租预算、店数、可用资金和绕行上限。选择「自定义业态」可以指定高德出发点、目的地、配套、竞品关键词与综合权重。
+2. 在「铺位对比」录入铺位名称和月租即可试算。下载 UTF-8 CSV 模板可批量导入[铺位](docs/templates/铺位导入模板.csv)、[客流](docs/templates/客流导入模板.csv)、[客群](docs/templates/客群导入模板.csv)、[商圈](docs/templates/商圈导入模板.csv)、[竞品](docs/templates/竞品导入模板.csv)和[月报](docs/templates/月报导入模板.csv)。[招租表](docs/templates/招租导入模板.csv)从「导入招租」单独预览，新报价经勾选后更新已有铺位。
+3. 在「经营分析」核对每店订单和成本，试算分流、涨租、用工、税费和淡旺季。「压力测试」需确认采用才会写入。复盘沿用锁定时的开业预测。
+4. 在「预览推荐条件 → 盈利优先」核对收支，勾选确认后预览，再选择是否应用。可离线比较各组合。要核对路线，先用「带入高德核对」提交有报价和坐标的候选点，再预览经营条件。
+5. 在「实勘与报价」逐张核查门店照片。可直接手填，使用支持图片的模型时需逐张确认。请勿上传含有个人隐私的图片。商圈人口、消费和客流仅来自人工或授权资料，系统不会把高德地点数当成人流量。
+6. 在「决策报告」下载 Markdown 或打印为 PDF。在「项目管理」导出项目备份。跨设备传递照片时使用实勘包并明确勾选包含照片。
 
 ### 先看一条决定组合的路线
 
@@ -47,7 +55,7 @@ Windows 启动器默认打开[本机工作台](http://127.0.0.1:8000/)，端口�
 | 租金谈到 23,000 元 | B + H，16 条 | 两组总租都为 51,000 元。B + H 平均用时更短，36.3 秒对 54.8 秒 |
 | C 店月租降到 22999 元 | B + C，16 条 | 总租 50,999 元，便宜 1 元。丢失的临界路线仍然超时，比较两组路线明细可看到覆盖对象变化 |
 
-「等待与报价试算表」将三档等待和三档报价交叉复算。可以只预览，或应用某格条件再撤销。入选格数只描述这些假设。按分报价时，22,999.99 元也能打破平局。**一秒与一元展示的是算法边界，签约前需多次实测。** V5 项目与经营指标见[使用指南](docs/V5使用指南.md)，原有临界路线的详细演练见[V4 演示与验收指南](docs/V4验收与演示.md)。
+「等待与报价试算表」将三档等待和三档报价交叉复算。可以只预览，或应用某格条件再撤销。入选格数只描述这些假设。按分报价时，22,999.99 元也能打破平局。**一秒与一元展示的是算法边界，签约前需多次实测。** V6 项目与经营指标见[使用指南](docs/V6使用指南.md)，原有临界路线的详细演练见[V4 演示与验收指南](docs/V4验收与演示.md)。
 
 ### 怎样读结果
 
@@ -94,11 +102,11 @@ Windows 启动器默认打开[本机工作台](http://127.0.0.1:8000/)，端口�
 
 ## 架构与配置
 
-- **完整应用**使用 React 和 Zustand 管理交互与当前方案。FastAPI 校验参数，`server/providers.py` 和 `server/amap.py` 负责高德调用，`server/engine.py` 用 NumPy 枚举组合。浏览器保存当前方案，提交复算时带上路网和条件，无需安装数据库。
+- **完整应用**使用 React 和 Zustand 管理交互与当前方案。FastAPI 校验参数，`server/providers.py` 和 `server/amap.py` 负责高德调用，`server/engine.py` 用 NumPy 枚举组合。浏览器保存当前方案，提交复算时带上路网和条件，本机比铺无需安装数据库。首次使用账号或协作时由 Python 内置 SQLite 建立数据文件。
 - **地图与搜索**由同源 `/amap.html` 加载高德 JS API 2.0、PlaceSearch、AutoComplete、Geocoder、Scale 和 Loca 2.0.0。`src/amapLayers.ts` 管理原生图层及动画生命周期，`src/mapScene.ts` 将算出的路线、地点和分时记录转换为主题数据，`src/poi.ts` 处理搜索与降级。
 - **静态演示**由 `scripts/standalone.py` 把合成样本、页面和资源打入 HTML。`src/browserApi.ts` 处理本地指令，`src/browserEngine.ts` 在浏览器中求解。它不使用服务端凭据。
-- **调参**时修改预算、租金、绕行、评价权重和经营参数会复用现有矩阵。移动或新增候选点、导入门店后只补发生变化或缺失的路段，重查受影响点位的周边。新商圈重置关站、起点权重、排除点和报价。两种策略共用同一组硬约束，综合权衡按每条确定新增路线的最高点位系数计分。
-- **可选模型**只识别意图和提取参数。完整版配置模型后，即使在合成模式下，助手也可能调用外部模型。未配置时使用本地规则，模型解析失败时回退到规则。覆盖、组合和经营数字均由程序计算。
+- **调参**时修改预算、租金、绕行、评价权重和经营参数会复用现有矩阵。移动或新增候选点、导入门店后只补发生变化或缺失的路段，重查受影响点位的周边。新商圈重置关站、起点权重、排除点和报价。覆盖优先和综合权衡共用基础约束。综合权衡按每条确定新增路线的最高点位系数计分。盈利优先额外检查已确认的经营假设、分流后月结余与可选的建议备款上限。
+- **可选模型**可识别助手意图并提取参数。配置模型后，即使在合成演示中，助手也可能调用外部模型。解析失败时回退到本地规则。图片能力单独逐张确认，只提供可手工修正的观察建议。覆盖、组合和经营数字均由程序计算。
 
 本机版高德和模型配置分别保存在服务进程的会话内存及本机密钥文件中，默认写入本机文件并优先于 `.env` 默认值，当前浏览器会话优先于本机文件。清除其中一项只移除该项的会话与本机配置，恢复该项的服务端默认值，另一项保持不变。选择浏览器缓存时密钥转存 `localStorage`，会话空闲 2 小时或进程重启后由缓存自动回灌；清除浏览器数据后需重新填写。
 
@@ -106,6 +114,7 @@ Windows 启动器默认打开[本机工作台](http://127.0.0.1:8000/)，端口�
 
 | 配置项 | 用途或默认值 |
 | --- | --- |
+| `SHUNLU_TEAM`、`SHUNLU_SIGNUP_CODE` | 本站协作开关（默认 1，0 禁用），注册邀请码（默认空，允许自行注册）。对外部署优先设置邀请码。 |
 | `AMAP_WEB_KEY`、`AMAP_JS_KEY`、`AMAP_JS_SECURITY_CODE` | 高德默认凭据，使用页面密钥配置时可留空 |
 | `AMAP_QPS`、`AMAP_MAX_REQUESTS` | 初始每秒请求上限 3、每次作业请求上限 60 |
 | `MAX_REMOTE_CALLS_PER_MINUTE` | 每进程每分钟最多 24 次联网业务请求，含调用模型的对话 |
@@ -126,7 +135,7 @@ Windows 启动器默认打开[本机工作台](http://127.0.0.1:8000/)，端口�
 
 没有 `.env` 文件时直接使用面板环境变量和默认值。使用 `.env` 时需要安装 `python-dotenv`，宝塔包将它固定为 `1.2.4`。旧包报「无法加载 dotenv」时，可在项目虚拟环境运行 `python -m pip install -r requirements.txt`，确认 `python -c "import start; print(start.app.title)"` 输出「顺路开店」再重启。
 
-从源码重新制作部署包时，在构建机上运行以下命令。默认输出到 `deliverables/V5/顺路开店-V5-宝塔部署版.zip`。已有同名文件时可用 `--output` 另选路径。
+从源码重新制作部署包时，在构建机上运行以下命令。默认输出到 `deliverables/V6/顺路开店-V6-宝塔部署版.zip`。已有同名文件时可用 `--output` 另选路径。
 
 ```sh
 npm ci
@@ -161,7 +170,7 @@ python3.12 -m venv .venv
 
 ### 接口速查
 
-后端启动后可在 [FastAPI 文档](http://localhost:8000/docs) 查看请求模型。POST 使用 `application/json`，请求需带 `Content-Length` 且不超过 1,000,000 字节。
+后端启动后可在 [FastAPI 文档](http://localhost:8000/docs) 查看请求模型。常规 POST 使用 `application/json`，请求需带 `Content-Length` 且不超过 1,000,000 字节。项目同步与单张照片分析分别采用独立大小限制。
 
 下表中的本机文件操作只适用于本机版。宝塔公开版的高德和模型配置请求统一使用 `storage: "session"`，浏览器缓存由前端管理。公开版禁止调用 `/api/storage/export` 和 `/api/storage/mode`，清除有效会话时须携带对应的版本头。
 
@@ -171,6 +180,8 @@ python3.12 -m venv .venv
 | `POST /api/amap/config`、`DELETE /api/amap/config` | 保存或清除高德配置。可传 `storage: "local" \| "browser"`（默认 `local`）选择写入本机文件或仅保留浏览器会话；清除会同时删除本机对应配置 |
 | `POST /api/amap/test` | 核验 Web 地点检索，浏览器另行测试地图 |
 | `POST /api/amap/search`、`POST /api/amap/detail` | 按城市、关键词或类型、圆形或多边形范围分页检索，查询 POI 详情或按坐标反查地址 |
+| `GET /api/llm/photo-target` | 确认服务域名、模型与配置标识。未配置时返回 `enabled: false` |
+| `POST /api/llm/inspect-photo` | 仅允许单张 `image/jpeg`，上限 2 MiB。携带 `X-LLM-Revision` 和 `X-Photo-Consent: once`。不自动重试 |
 | `POST /api/llm/test` | 传 `{}` 测试当前模型，或传 `apiKey`、`baseUrl`、`model` 临时测试一组配置。测试不保存 |
 | `POST /api/llm/config`、`DELETE /api/llm/config` | 提交 `apiKey`、`baseUrl`、`model` 与可选 `storage`（默认 `local`）保存模型，或清除会话及本机配置并恢复服务端默认值 |
 | `POST /api/storage/export` | 请求体为 `{}`。只读导出本机文件中的高德（`webKey`、`jsKey`、`securityCode`、`options`）与模型配置，无则为 `null`。仅此接口显式返回完整凭据且响应 `no-store` |
@@ -180,9 +191,11 @@ python3.12 -m venv .venv
 | `POST /api/route`、`POST /api/trip` | 在线复核 2 至 3 个点的步行路线。传 3 个点和 `compareDirect: true` 可对照直达。实勘链接支持 1 至 8 个点 |
 | `POST /api/report` | 复算并返回 `markdown` 字段，供下载或打印 |
 
+协作接口使用独立的同源 HttpOnly Cookie。账号入口在 `/api/team/register`、`/api/team/login`、`/api/team/logout` 和 `/api/team/me`。项目读写走 `/api/team/projects` 与其项目编号子路径，更新需传版本号，冲突返回 409。成员在 `members` 子路径管理。JPEG 先上传到 `/api/team/uploads/{key}`，随版本提交。云盘在 `/api/team/dav/` 下连接、列举、备份、恢复。数据目录需持久化且位于网站静态根目录之外。
+
 浏览器使用同源 Cookie。高德请求使用 `X-AMap-Revision`，对应 `amap.revision`。模型请求和助手对话使用 `X-LLM-Revision`，对应 `llmConfig.revision`。会话被替换或过期后重新读取状态。服务端只回传加载地图所需的 JS Key，日志中应避免记录凭据、请求体、Cookie 和完整查询串。
 
-`/api/analyze` 在开始前可返回 HTTP 错误。开始后以 `application/x-ndjson` 逐行发送 `stage` 进度。新商圈在线分析会发送 `preview` 覆盖预览，最后一条为 `data` 结果或带 `error` 和 `code` 的错误。即使 HTTP 为 200，也要检查流内错误和最终结果是否完整。输出中 `best` 始终指覆盖优先，`balanced` 为综合权衡，`context` 为各点依据与有效权重，`gap` 为当前策略的未覆盖路线和补点假设。
+`/api/analyze` 在开始前可返回 HTTP 错误。开始后以 `application/x-ndjson` 逐行发送 `stage` 进度。新商圈在线分析会发送 `preview` 覆盖预览，最后一条为 `data` 结果或带 `error` 和 `code` 的错误。即使 HTTP 为 200，也要检查流内错误和最终结果是否完整。输出中 `best` 始终指覆盖优先，`balanced` 为综合权衡，`profit` 为盈利优先，`profitReason` 说明暂缓开店的原因，`context` 为各点依据与有效权重，`gap` 为当前策略的未覆盖路线和补点假设。
 
 ## 测试与复核
 
@@ -194,10 +207,9 @@ $py = ".\.venv\Scripts\python.exe"
 & $py -X utf8 -m pytest -q
 & $py -X utf8 -m scripts.verify_browser_engine
 & $py -X utf8 -m scripts.verify_engine
-node scripts/check_agent.mjs
-node scripts/check_projects.mjs
+npm.cmd test
+& $py -B -X utf8 scripts/check_v6.py --shots .artifacts/v6-review
 & $py -B -X utf8 -m scripts.check_project_online
-node --experimental-strip-types scripts/check_scenarios.mjs
 & $py -X utf8 scripts/check_live_v4.py
 & $py -X utf8 scripts/check_online_ui.py
 & $py -X utf8 -m scripts.check_public_ui
@@ -207,6 +219,10 @@ node --experimental-strip-types scripts/check_scenarios.mjs
 & $py -X utf8 scripts/check_v3_map.py
 & $py -X utf8 scripts/check_v4_map.py
 ```
+
+`python -X utf8 scripts/check_improvements.py` 在本机测试引导、盈利推荐、压力、客流、商圈、招租、逐张照片授权和自定义业态。模型返回使用模拟数据。
+
+`check_v6.py` 默认在本机临时目录启动测试服务，以模拟项目测试手机断网、照片与实勘包、资金试算、复盘和双账号冲突。WebDAV 的往返测试由 `tests/test_team.py` 在模拟服务中完成。请勿向测试脚本传入真实账号服务地址。
 
 `check_appearance.py` 使用 `npm run build` 生成的页面并自启临时服务，也可传入 `--standalone "文件路径.html"` 断网验证独立版。`verify_engine` 会重新生成 `docs/validation.md`，用时随本机环境变化。另启动无凭据的应用，再执行以下交互回归。脚本默认访问本机 8000 端口，也可在文件名后附本机 URL 或独立 HTML 的文件 URI。
 
@@ -234,7 +250,7 @@ npm.cmd run build
 & $py -B -X utf8 -m scripts.package_baota
 ```
 
-四项输出默认写入 `deliverables/V5/`。已有文件不会被覆盖，重复构建请传 `--output` 指向新文件。源码包可另传 `--wheels .artifacts/wheels` 加入已校验的离线依赖。
+四项输出默认写入 `deliverables/V6/`。已有文件不会被覆盖，重复构建请传 `--output` 指向新文件。源码包可另传 `--wheels .artifacts/wheels` 加入已校验的离线依赖。
 
 ## Docker 单服务部署
 

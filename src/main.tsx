@@ -2,7 +2,7 @@ import React,{useLayoutEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Map,FlaskConical,FileText,CircleHelp,ChevronRight,ArrowUp,ArrowUpRight,Sparkles,RotateCcw,FolderUp,MessageCircle,SlidersHorizontal,Coffee,ArrowRight,CheckCheck,ChartNoAxesCombined,ChevronDown,GitCompareArrows,Settings2,Plus,Minus,MapPinOff} from 'lucide-react'
 import {IndustrySwitch,StrategySwitch,QuickEvidence,EarlyResult} from './Decision'
-import {currentPlan,profiles,duration,label,money,existingSummary} from './types'
+import {currentPlan,profileFor,duration,label,money,existingSummary} from './types'
 import {useApp,ui,standAlone} from './store'
 import MapView from './Map'
 import Modals from './Modals'
@@ -20,12 +20,13 @@ import './pivot.css'
 import './materials.css'
 // The standalone build embeds the document icon as a data URL.
 const brandMark=document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.href
-import {financialAnswer} from './project'
+import {financialAnswer,profitOutdated,previousRankingNote} from './project'
 import {ProjectPages,ProjectEntry,StartActions} from './ProjectPages'
 const ProjectDialogs=React.lazy(()=>import('./ProjectDialogs').then(x=>({default:x.ProjectDialogs})))
 import {useBound,useProject,useProjects,startLibrary,openDialog,useDemo} from './projectStore'
 import {Columns3,Wallet} from 'lucide-react'
 import './projects.css'
+import './field.css'
 
 const tabs=[['desk','选址工作台',Map],['properties','铺位对比',Columns3],['analysis','经营分析',Wallet],['lab','验证实验室',FlaskConical],['report','决策报告',FileText]] as const
 function Top(){
@@ -54,6 +55,7 @@ function Chat(){
  const {data,ask,show,busy,pending,llmConfig,messages,goto,init,task,panel,view}=useApp()
  const project=useProject(data!)
  const links=useBound(project,data!)
+ const outdated=profitOutdated(project,data!)
  const modelLabel=llmConfig.source==='none'?'本地分析':llmConfig.model
  const {network:n,result:r,settings:s}=data!,b=currentPlan(data!),diff=b.gain-r.baseline.gain
  const [q,setQ]=useState('')
@@ -112,7 +114,9 @@ function Chat(){
    if(!question.trim()){setEmpty(true);composer.current?.focus();return}
    setEmpty(false)
    followEnd.current=true
-   if(/回本|投资回报|回报率|启动资金|经营风险|比较铺位|对比铺位|门前客流|ROI/i.test(question)&&!/改为|改成|设为|调整|降到|上调|下调|再多|切换|撤销|排除/.test(question)){
+   if(/盈利优先|最赚钱|盈利推荐/.test(question)&&(outdated||!r.profit.earnings||s.strategy!=='profit')){
+     openDialog('preview','profit')
+   }else if(/回本|投资回报|回报率|启动资金|经营风险|比较铺位|对比铺位|门前客流|人口|消费水平|商圈数据|ROI|分流|订单减少|现金流|开店成本|完整开店资金|完整资金|备款|资金缺口|开业资金|准备多少|复盘|实际经营|预测差|月报/i.test(question)&&!/改为|改成|设为|调整|降到|上调|下调|再多|切换|撤销|排除/.test(question)){
      const a=(project.demo?'合成演示':'本机项目')+' · '+financialAnswer(project,question,links)
      ui({messages:[...state.messages,{q:question.trim(),a}]})
    }else void ask(question)
@@ -132,8 +136,10 @@ function Chat(){
     if(followEnd.current)setUnread(false)
   }}>
     <div className="answer opening-answer">
-      <div className="brief-line">{n.area} · {profiles[n.industry].name} · 最多 {s.count} 家</div>
+      <div className="brief-line">{n.area} · {profileFor(n).name} · 最多 {s.count} 家</div>
       {s.count===0?<p><strong>暂不新增门店。</strong>{existingSummary(r)}</p>:
+        outdated?<p>{previousRankingNote} <button className="v5-text" onClick={()=>openDialog('preview','profit')}>重新核对</button></p>:
+        s.strategy==='profit'?<p>{b.earnings?<><strong>盈利优先 · {label(b)}</strong>，分流后预计每月结余 <strong>¥{yuan(b.earnings.monthly)}</strong>，新增覆盖 {b.gain} 条路线。</>:r.profitReason}</p>:
         b.ids.length>0?<p>建议先看 <strong className="combo-change" key={label(b)}>{label(b)}</strong>。扣除旧店覆盖后，能新增 <strong><NumberTween value={b.gain}/> 条</strong>路线{diff>0?'，比按单店排名多 '+diff+' 条':''}。</p>:
         <p>{r.uncertain?'证据还不足以确认新增覆盖，优先核查缺失路段。':'预算和当前条件下建议暂缓开店。可核查租金和可用点位。'}</p>}
       <button className="done" onClick={()=>show('trace')}><CheckCheck size={16}/> {s.count===0?'查看覆盖依据':<>已比较 <NumberTween value={r.checked}/> 组方案</>} <ChevronRight size={14}/></button>
@@ -299,8 +305,20 @@ function App(){
   if(!data)return failure?<WorkspaceFailure message={failure} retry={init}/>:null
   return <LoadedApp entry={data}/>
 }
-void useApp.getState().init()
-createRoot(document.getElementById('root')!).render(
-  <FeedbackProvider><App/></FeedbackProvider>
-)
+if(!standAlone)void import('./sync').then(m=>m.startSync()).catch(()=>{})
+const root=createRoot(document.getElementById('root')!)
+if(!standAlone&&'serviceWorker' in navigator&&location.protocol!=='file:'&&document.querySelector('script[src^="/assets/"]')){
+  void navigator.serviceWorker.register('/field-sw.js',{updateViaCache:'none'}).catch(()=>{})
+}
+if(!standAlone&&!navigator.onLine&&!location.search&&location.protocol!=='file:'){
+  history.replaceState(null,'',location.pathname+'?field=1')
+}
+if(!standAlone&&new URLSearchParams(location.search).get('field')==='1'){
+  void import('./FieldApp').then(({FieldApp})=>root.render(<FieldApp/>)).catch(()=>{
+    root.render(<div className="v5-warn">采集资源尚未下载完毕。请联网刷新后再试。</div>)
+  })
+}else{
+  void useApp.getState().init()
+  root.render(<FeedbackProvider><App/></FeedbackProvider>)
+}
 

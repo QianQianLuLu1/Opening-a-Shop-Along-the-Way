@@ -23,6 +23,7 @@ proxy_read_timeout 180s;
 limit_req_status 429;
 
 location ^~ /api/ {
+    client_max_body_size 64m;
     limit_req zone=shunlu_api burst=20 nodelay;
     access_log off;
     error_log /dev/null crit;

@@ -6,15 +6,18 @@ from pathlib import Path
 from scripts.package_windows import ROOT, check_credentials, files, staged_output, web_notices, write_zip
 
 
-OUTPUT = ROOT / "deliverables" / "V5" / "顺路开店-V5-宝塔部署版.zip"
+OUTPUT = ROOT / "deliverables" / "V6" / "顺路开店-V6-宝塔部署版.zip"
 MODULES = ("__init__", "advisor", "amap", "amap_config", "context", "engine", "key_store",
-           "llm_config", "llm_transport", "main", "models", "money", "profiles", "providers", "sample")
+           "llm_config", "llm_transport", "inspection", "main", "models", "money", "profiles", "providers", "sample", "team", "webdav")
 EXAMPLE = """# 默认监听 localhost:8000。更改端口时同步更新宝塔项目和所用的 Nginx 代理配置。
 # 可选配置。在宝塔环境变量或同目录 .env 中修改后重启。访客密钥仅在网页中填写。
 PORT=8000
 AMAP_MAX_REQUESTS=60
 AMAP_QPS=3
 MAX_REMOTE_CALLS_PER_MINUTE=24
+SHUNLU_TEAM=1
+# SHUNLU_SIGNUP_CODE=
+# SHUNLU_DATA_DIR=
 """
 
 

@@ -57,3 +57,9 @@
 @media(max-width:730px){.top{gap:0;padding-inline:10px}.top .industry-select button{height:36px}.top .right{gap:6px}.top nav button svg{display:block}.top .brand{gap:5px}.strategy-pair button{min-height:86px}}
 @media(max-width:430px){.top .brand{font-size:15px}.top .brand img{width:23px}.top .sample{font-size:11px;padding-inline:6px;gap:4px}.top .industry-select button{padding-inline:4px}}
 @media(max-width:352px){.top .brand img,.top .sample i{display:none}.top .right{gap:4px}.top .industry-select button{font-size:11px}.top nav button{font-size:12px!important}}
+
+.strategy-pair[data-choice=profit]:before{opacity:0}
+.strategies .strategy-profit{display:flex;align-items:center;width:100%;min-height:44px;gap:9px;flex-wrap:wrap;padding:8px 11px;border:1px solid #d8e7e0;border-radius:10px;margin-top:8px;color:#29594a;line-height:1.45;font-size:12px;font-weight:600}
+.strategies .strategy-profit strong{font-size:14px}
+.strategies .strategy-profit small{margin-left:auto;font-size:12px;font-weight:500}
+.strategies .strategy-profit:is(:hover,[aria-pressed=true]){border-color:#149472;background:#eaf9f3;color:#07624b}

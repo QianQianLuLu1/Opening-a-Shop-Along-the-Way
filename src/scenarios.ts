@@ -83,7 +83,16 @@ function scorePortfolio(data:Data,ids:string[]){
 export function decisionReason(before:Data,after:Data,focusSite?:string):string{
   const {settings:s,result:r}=after
   if(!s.count)return '开店上限为 0 家，仅评估已有门店。'
-  const old=before.settings.strategy==='balanced'?before.result.balanced:before.result.best
+  const prior=before.settings.strategy
+  const old=before.result[prior==='coverage'?'best':prior]
+  if(s.strategy==='profit'){
+    const e=r.profit.earnings
+    if(!e)return r.profitReason
+    const alt=r.alternatives?.runnerUp
+    return r.profit.ids.join(' + ')+' 分流后稳定月结余 '+yuan(e.monthly)+' 元。'+
+      (alt?.earnings?alt.ids.join(' + ')+' 为 '+yuan(alt.earnings.monthly)+' 元。':'')+
+      '同额时依次比较首年缺口、回本期、加权覆盖、租金与绕行。'
+  }
   const winner=s.strategy==='balanced'?r.balanced:r.best
   const pick=winner.ids.join(' + ')
   const changed=pick!==old.ids.join(' + ')

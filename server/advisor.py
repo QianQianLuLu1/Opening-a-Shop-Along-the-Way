@@ -3,7 +3,7 @@ import re
 import unicodedata
 
 from .models import Network, Settings
-from .profiles import defaults, PROFILES
+from .profiles import defaults, profile_for
 from .money import ADJUST as _ADJUST, KEYS, MODIFIERS, PRICE_HINT, money_text
 
 
@@ -184,7 +184,9 @@ def local_intent(text: str, current: Settings, net: Network) -> dict:
         return defaults(net.industry).model_dump()
     patch = {}
     if re.search("切换|换成|改用|采用|查看|使用|选择",text):
-        if "综合" in text:
+        if "盈利优先" in text and any(b.projection for b in current.business.values()):
+            patch["strategy"] = "profit"
+        elif "综合" in text:
             patch["strategy"] = "balanced"
         elif "覆盖优先" in text:
             patch["strategy"] = "coverage"
@@ -272,12 +274,14 @@ def _nearest(net, s, r):
     single = next(v for v in r["singles"] if site in v["ids"])
     result = (f"按已知步行时间，最近的是 {exit_id} 出口到 {site} 点，用时 {seconds:g} 秒。"
               f"该点单独新增 {single['gain']} 条样本。")
-    if site in (r["balanced"] if s.strategy == "balanced" else r["best"])["ids"]:
+    if site in selected(s, r)["ids"]:
         result += f"{site} 已在推荐组合中。"
     elif single["rent"] > s.budget:
         result += "该点月租已超总预算。"
     else:
         result += "计算还要考虑到目的地的后半程、旧店覆盖和两店重复覆盖。"
+    if s.strategy == "profit":
+        return result + profit_summary(r)
     if s.strategy=="balanced":
         return result + "综合方案对每条新增路线取可服务点位中的最高综合系数，再按路线权重求和。"
     return result + "排序依据是预算内加权新增覆盖，同分优先低租金，再比较平均绕行。"
@@ -342,11 +346,33 @@ def _display_pair(a, b, digits):
     return [f"{x:.{precision}f}".rstrip("0").rstrip(".") for x in (a, b)]
 
 
+STRATEGIES = {"profit": "盈利优先", "coverage": "覆盖优先", "balanced": "综合权衡"}
+
+
+def selected(s, r):
+    return r["best" if s.strategy == "coverage" else s.strategy]
+
+
+def profit_summary(r):
+    chosen = r["profit"]
+    if not chosen["ids"]:
+        return r["profitReason"]
+    amounts = chosen["earnings"]
+    extra = "开店费用待补充。" if amounts["needed"] is None else (
+        f"首年资金缺口 {_money(amounts['gap'])} 元，建议备款 {_money(amounts['needed'])} 元。")
+    if amounts["payback"] is not None:
+        extra += f"静态回本 {_money(amounts['payback'])} 个月。"
+    return (f"盈利优先选 {pair(chosen)}，按已确认的经营假设，预计月营收 {_money(amounts['revenue'])} 元，"
+            f"分流后稳定月结余 {_money(amounts['monthly'])} 元。" + extra)
+
+
 def decision_reason(settings, result, previous=None, site_id=None):
     """Explain the first deciding condition in the current ranking."""
     if not settings.count:
         return "开店上限为 0 家，仅评估已有门店。"
-    best = result["balanced" if settings.strategy == "balanced" else "best"]
+    if settings.strategy == "profit":
+        return profit_summary(result)
+    best = selected(settings, result)
     alternatives = result.get("alternatives", {})
     runner = alternatives.get("runnerUp")
     if previous and previous["ids"] and previous["ids"] != best["ids"]:
@@ -403,8 +429,8 @@ def decision_reason(settings, result, previous=None, site_id=None):
 
 def scenario_answer(net, settings, result, before, site_id, previous_settings=None):
     previous_settings = previous_settings or settings
-    new = result["balanced" if settings.strategy == "balanced" else "best"]
-    old = before["balanced" if previous_settings.strategy == "balanced" else "best"]
+    new = selected(settings, result)
+    old = selected(previous_settings, before)
     edits = [p for p in net.candidates + net.stores if
              settings.waitSeconds.get(p.id) != previous_settings.waitSeconds.get(p.id)
              or settings.rents.get(p.id) != previous_settings.rents.get(p.id)]
@@ -513,20 +539,23 @@ def _investment_line(f):
     period = f"{f['payback'][1]:g} 个月" if f["payback"][1] is not None else "无法回本"
     roi = f"{f['annualRoi'][1]:g}%" if f["annualRoi"][1] is not None else "不适用"
     risk = "订单减少 20% 后亏损。" if f["conservative"] < 0 else ""
-    return (f"{f['id']} 店启动资金 {cash}，基准月结余 {_money(f['base'])} 元，"
+    full = "待补充" if f.get("fullCash") is None else _money(f["fullCash"]) + " 元"
+    return (f"{f['id']} 店基础启动资金 {cash}，完整开店资金 {full}，基准月结余 {_money(f['base'])} 元，"
             f"回本期 {period}，静态年回报率 {roi}。{risk}")
 
 
 def respond(text, net, s, r, patch, focus=None):
-    b=r["balanced"] if s.strategy=="balanced" else r["best"]
+    b=selected(s, r)
     second=r.get("alternatives",{}).get("runnerUp", r["second"] if b==r["best"] else r["best"])
-    profile = PROFILES[net.industry]
+    profile = profile_for(net.industry,net.customProfile)
     first=(f"建议先考察 {pair(b)}，合计月租 {_money(b['rent'])} 元，可新增覆盖 {b['gain']} 条顺路样本。"
            if b["ids"] else "当前条件下建议暂缓开店。请核查预算、可用出口及门店覆盖。")
     if not s.count:
         first = "暂不新增门店。" + _existing_summary(r)
     elif patch:
         first=f"按最多 {s.count} 家、月租预算 {_money(s.budget)} 元、绕行 {s.limit} 秒重新测算。"+first
+    if re.search("盈利优先|最赚钱|盈利推荐", text):
+        return profit_summary(r)
     if re.search("回本|投资回报|启动资金|经营风险|对比铺位|比较铺位", text):
         ids = re.findall(r"(?<![A-Z0-9])([A-T])(?![A-Z0-9]|口)", _normalize(text)) or b["ids"]
         rows = [f for f in r["finance"] if not ids or f["id"] in ids]
@@ -592,15 +621,18 @@ def respond(text, net, s, r, patch, focus=None):
 
 
 def report(net, s, r):
-    b=r["balanced"] if s.strategy=="balanced" else r["best"]
+    b=selected(s, r)
     alternative=r.get("alternatives",{}).get("runnerUp", r["second"] if b["ids"]==r["best"]["ids"] else r["best"])
     lines=[
         "# 顺路开店 · 扩店决策书", "",
         ("杭州钱江新城 · 合成案例，仅供演示" if net.source=="demo" else "在线会话 · 仅导出经营假设与复核清单，地图证据请在原应用查看"),
-        "", "## 判断条件", f"业态为{PROFILES[net.industry]['name']}，当前采用{'综合权衡' if s.strategy=='balanced' else '覆盖优先'}方案。",
+        "", "## 判断条件", f"业态为{profile_for(net.industry,net.customProfile)['name']}，当前采用{STRATEGIES[s.strategy]}方案。",
         f"最多新增 {s.count} 家，租金总预算 {_money(s.budget)} 元/月，额外耗时上限 {s.limit} 秒。",
         f"客单价 {s.price:g} 元，单均变动成本 {s.variable:g} 元，每店月固定成本（不含租金）{s.fixed:g} 元，月营业 {s.days} 日，日订单假设 {s.orders} 单。",
     ]
+    if s.strategy == "profit":
+        lines += ["", "## 盈利优先", profit_summary(r),
+                  "优先比较稳定月结余，同额时依次比较各店资金缺口合计、回本期、加权覆盖、租金和绕行。"]
     lines += ["","## 双方案对照",f"覆盖优先 {pair(r['best'])}，综合权衡 {pair(r['balanced'])}。",
               "覆盖、配套、竞争的有效权重比为 " + " / ".join(map(str,r["context"]["weights"])) + "。", *r["context"]["notes"]]
     if not s.count and net.source=="live":
@@ -614,6 +646,9 @@ def report(net, s, r):
         for m in r["methods"]:
             lines.append(f"| {m['label']} | {pair(m)} | {m['gain']} | {_money(m['rent'])} |")
         lines.append(f"| 综合权衡 | {pair(r['balanced'])} | {r['balanced']['gain']} | {_money(r['balanced']['rent'])} |")
+        if r["profit"]["ids"]:
+            row = r["profit"]
+            lines.append(f"| 盈利优先 | {pair(row)} | {row['gain']} | {_money(row['rent'])} |")
         for tag, plan in (("首选",b),("次选",alternative)):
             if plan and plan["ids"]:
                 rows = [f for f in r["finance"] if f["id"] in plan["ids"]]

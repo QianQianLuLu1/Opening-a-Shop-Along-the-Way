@@ -1,12 +1,25 @@
-import {useMemo,useState} from 'react'
+import {useMemo,useState,lazy,Suspense} from 'react'
 import {ArrowRight,ArrowUpDown,ChartNoAxesCombined,CheckCircle2,ChevronRight,Download,FileUp,FolderOpen,MapPinned,PenLine,Plus,Printer,SlidersHorizontal,Sparkles,Store,Trash2,Undo2,ArrowUpRight} from 'lucide-react'
-import {type Data,profiles} from './types'
+import {type Data,profileFor} from './types'
 import {standAlone,useApp} from './store'
 import {ages,amount,availabilityLabels,costFields,csvFile,demographicLabels,flowKey,groups,mean,metrics,periodText,ratioText,severity,weekend,yuan,type Project,type Flow,type Measurement,type Severity} from './project'
+import {Competition} from './Competition'
+import {Evidence,fieldUrl} from './Exchange'
+import {Smartphone,FileArchive} from 'lucide-react'
 import {funding} from './businessMath'
+import {projectYear,reviewFor} from './forecast'
+const SyncStatus=lazy(()=>import('./SyncStatus'))
 import {connectProject,resumeMap,go,openDialog,selectSite,undoPreview,useBound,useDemo,useProjects} from './projectStore'
 import {download,printText,projectReport} from './projectReport'
 
+import {MarketPanel} from './MarketData'
+import {assessmentText,quoteWarning} from './project'
+import {NextStep,ComparableTraffic} from './Guidance'
+import {ProfitSummary} from './ProfitSummary'
+import {profitOutdated,previousRankingNote,independentRanking} from './project'
+const StressPlan=lazy(()=>import('./Operations').then(m=>({default:m.StressPlan})))
+const CashPlan=lazy(()=>import('./Operations').then(m=>({default:m.CashPlan})))
+const Review=lazy(()=>import('./Operations').then(m=>({default:m.Review})))
 const signs=['danger','care','unknown','clear'] as const
 function Status({label}:{label:Severity}){
  return <span className={'v5-pill '+signs[severity.indexOf(label)]}><i/>{label}</span>
@@ -16,7 +29,8 @@ function Empty({p}:{p:Project}){
     <Store size={36}/><h2>添加第一处候选铺位</h2>
     <p>先记下铺位名称和租金，后续可补录客流、投资费用和租赁条件。</p>
     <div className="v5-actions"><button className="v5-btn main" onClick={()=>openDialog('shop')}><Plus size={17}/>添加铺位</button>
-    <button className="v5-btn" onClick={()=>openDialog('import',undefined,'shops')}><FileUp size={16}/>导入表格</button></div></section>
+    <button className="v5-btn" onClick={()=>openDialog('listing')}>导入招租</button>
+     <button className="v5-btn" onClick={()=>openDialog('import',undefined,'shops')}><FileUp size={16}/>导入表格</button></div></section>
 }
 function Choose({p,id}:{p:Project,id:string}){
  return <select aria-label="分析铺位" value={id} onChange={e=>selectSite(e.target.value)}>
@@ -45,8 +59,12 @@ function Portfolio({p,rows}:{p:Project,rows:Measurement[]}){
    const parts=group.map(fn)
    return parts.some(x=>x==null)?null:parts.reduce<number>((v,x)=>v+Math.round(x!*100),0)/100
  }
- const total=sum(m=>m.shop.rent),capital=sum(m=>funding(m.shop).capital),profit=sum(m=>m.finance?.base)
- const tooMany=group.length>p.count||total!=null&&total>p.budget||capital!=null&&p.goals.cash!=null&&capital>p.goals.cash
+ const full=p.applied?.rules.fullCapital
+ const capitalName=full?'完整开店资金':'启动资金'
+ const cash=(m:Measurement)=>funding(m.shop)[full?'fullCash':'capital']
+ const ceiling=p.applied?p.applied.rules.maxCapital:p.goals.cash
+ const total=sum(m=>m.shop.rent),capital=sum(cash),profit=sum(m=>m.finance?.base)
+ const tooMany=group.length>p.count||total!=null&&total>p.budget||capital!=null&&ceiling!=null&&capital>ceiling
  const col=(key:typeof sort,text:string)=><th aria-sort={sort===key?key==='base'?'descending':'ascending':'none'}><button className={sort===key?'v5-text':''} onClick={()=>setSort(key)}>{text}<ArrowUpDown size={13}/></button></th>
  const exp=rows.filter(x=>x.level==='高风险').length
  return <>
@@ -61,20 +79,22 @@ function Portfolio({p,rows}:{p:Project,rows:Measurement[]}){
        <div><h2>铺位清单 <small>{visible.length} / {rows.length}</small></h2><p>勾选多处可核算合计资金，点击铺位查看经营详情。</p></div>
        <div className="v5-actions">
          {p.applied&&<button className="v5-btn" aria-pressed={!!kept} onClick={()=>choose(!only)}>仅看通过 ({p.applied.ids.length})</button>}
-         <button className="v5-btn" onClick={()=>openDialog('import',undefined,'shops')}><FileUp size={15}/>导入表格</button>
+         <button className="v5-btn" onClick={()=>openDialog('listing')}>导入招租</button>
+     <button className="v5-btn" onClick={()=>openDialog('import',undefined,'shops')}><FileUp size={15}/>导入表格</button>
          <button className="v5-btn" onClick={()=>download('铺位清单.csv',csvFile(p,'shops'))}><Download size={15}/>导出</button>
          <button className="v5-btn main" onClick={()=>openDialog('shop')} disabled={p.shops.length>=20}><Plus size={16}/>添加铺位</button>
        </div>
      </div>
      {!!group.length&&<div className={tooMany?'v5-note exceeds':'v5-note'}>
-        <b>已选 {group.length} 处</b><span>月租 {yuan(total)}</span><span>启动资金 {yuan(capital)}</span><span>基准月结余 {yuan(profit)}</span>{tooMany&&<b>超过项目限制</b>}
+        <b>已选 {group.length} 处</b><span>月租 {yuan(total)}</span><span>{capitalName} {yuan(capital)}</span><span>基准月结余 {yuan(profit)}</span>{tooMany&&<b>超过项目限制</b>}
         <button onClick={()=>show(!filter)}>{filter?'显示全部':'只看已选'}</button><button onClick={()=>{pick([]);show(false)}}>清空勾选</button></div>}
+     {group.length>1&&<ComparableTraffic p={p} ids={group.map(x=>x.shop.id)}/>}
      <label className="v5-sort-small">排序<select value={sort} onChange={e=>setSort(e.target.value as typeof sort)}>
        <option value="id">按铺位编号</option><option value="rent">月租从低到高</option><option value="payback">回本从快到慢</option>
        <option value="base">月结余从高到低</option><option value="risk">风险从高到低</option>
      </select></label>
      <div className="v5-scroll"><table className="v5-ledger">
-      <thead><tr>{col('id','铺位')}<th>出租状态</th>{col('rent','月租')}<th>启动资金</th><th>人次 / 15 分钟</th>{col('base','月结余')}{col('payback','回本期')}{col('risk','风险')}<th>操作</th></tr></thead>
+      <thead><tr>{col('id','铺位')}<th>出租状态</th>{col('rent','月租')}<th>{capitalName}</th><th>全部采样均值 / 15 分钟</th>{col('base','月结余')}{col('payback','回本期')}{col('risk','风险')}<th>操作</th></tr></thead>
       <tbody>{visible.map(m=>{
        const {shop:s,finance:f}=m
        const current=selected.includes(s.id)
@@ -83,7 +103,7 @@ function Portfolio({p,rows}:{p:Project,rows:Measurement[]}){
            const v=e.target.checked?[...selected,s.id]:selected.filter(x=>x!==s.id);pick(v);if(!v.length)show(false)
          }}/>
          <button onClick={()=>{selectSite(s.id);go('analysis')}}><b>{s.id}</b><span>{s.name}<small>{s.area?amount(s.area)+' ㎡':'面积待核'}{s.lease?' · '+s.lease+' 个月':''}</small></span></button></div></td>
-         <td data-label="出租状态">{availabilityLabels[s.availability??'unknown']}</td><td data-label="月租">{yuan(s.rent)}</td><td data-label="启动资金">{yuan(funding(s).capital)}</td>
+         <td data-label="出租状态">{availabilityLabels[s.availability??'unknown']}{!p.demo&&quoteWarning(s,p.reviewDays)&&<small className="lease-note">{quoteWarning(s,p.reviewDays)}</small>}</td><td data-label="月租">{yuan(s.rent)}</td><td data-label={capitalName}>{yuan(cash(m))}</td>
          <td data-label="人次 / 15 分钟">{m.average==null?'未采集':amount(m.average)}</td><td data-label="月结余" className={f&&f.base<0?'v5-loss':''}>{yuan(f?.base)}</td>
          <td data-label="回本期">{periodText(f)}</td><td><Status label={m.level}/></td>
          <td><button className="v5-text" aria-label={'编辑 '+s.id} onClick={()=>openDialog('shop',s.id)}><PenLine size={15}/>编辑</button>
@@ -91,7 +111,7 @@ function Portfolio({p,rows}:{p:Project,rows:Measurement[]}){
        </tr>
       })}</tbody></table></div>
      {!visible.length&&<p className="v5-note">没有符合当前筛选的铺位，请调整条件。</p>}
-     <p className="v5-endnote">回本期按基准单量计算。启动资金含可退押金，月结余已扣除租金。比较结果未考虑门店间分流。</p>
+     <p className="v5-endnote">回本期按基准单量计算。{full?'完整开店资金含可退押金、首批进货、预付租金和周转储备。' : '启动资金含可退押金。'}月结余已扣除租金。分流假设请到「经营分析 → 现金流与分流」试算。</p>
    </section>
  </>
 }
@@ -107,6 +127,7 @@ function Records({p,section}:{p:Project,section:'flow'|'audience'}){
      <button className="v5-btn" onClick={()=>download((flow?'客流':'客群')+'记录.csv',csvFile(p,section))}><Download size={15}/>导出</button>
      <button className="v5-btn main" onClick={()=>openDialog(section)}><Plus size={16}/>{flow?'记录客流':'填写画像'}</button>
    </div></div>
+   {flow&&<ComparableTraffic p={p} ids={p.shops.map(x=>x.id)}/>}
    {flow&&<HeatGrid key={p.flow.length} records={p.flow}/>}
    {!!rows.length?<div className="v5-scroll"><table><thead><tr>{(flow?['位置','日期','时段','人次 / 15 分钟','来源','操作']:['铺位','日期','均次消费','主要身份','年龄段','来源','操作']).map(k=><th key={k}>{k}</th>)}</tr></thead><tbody>
     {rows.slice(0,limit).map(x=>{
@@ -219,6 +240,7 @@ function Financials({m,p}:{m:Measurement,p:Project}){
      <section className="v5-panel">
        <div className="v5-line"><h2>开店投入</h2><span className="v5-muted">单位 · 元</span></div>
        {Object.entries(costFields).map(([k,name])=><div key={k} className="v5-kv"><span>{name}</span><b>{yuan(s[k as keyof typeof costFields])}</b></div>)}
+       <div className="v5-kv"><span>开业推广</span><b>{yuan(s.promotion)}</b></div><div className="v5-kv"><span>完整开店资金</span><b>{yuan(money.fullCash)}</b></div>
        <p>资金占用包含押金。一次性投入为零时不计算年回报率。</p>
      </section>
      <Trend key={s.id} records={sampling}/>
@@ -234,11 +256,22 @@ function Financials({m,p}:{m:Measurement,p:Project}){
 export function ReportSupplement({p}:{p:Project}){
  return <section className="v5-supplement"><h2>投资与实勘详情</h2>
    <p>{p.demo?'合成演示':'本机资料'} · 按各铺位独立假设测算。更新资料后请预览并应用，再核对地图推荐。</p>
+   {!!p.markets.length&&<details className="v5-fold"><summary>商圈数据 · {p.markets.length} 条</summary>
+    {p.markets.map(x=><p key={x.id}>{x.scope} · {x.date} · {x.source}　常住人口 {amount(x.residents)}，办公人口 {amount(x.workers)}，均次消费 {yuan(x.spend)}，客流 {amount(x.people)} {x.period}</p>)}
+   </details>}
+   {p.flow.some(x=>x.kind==='shop')&&<ComparableTraffic p={p} ids={p.shops.map(s=>s.id)}/>}
    {metrics(p).map(m=>{
      const {shop:s,finance:f}=m
+     const cash=funding(s),plan=projectYear(s,p.ops),last=reviewFor(p,s.id).rows.at(-1)
      return <details className="v5-fold" key={s.id}><summary>{s.id} {s.name}　{periodText(f)}　{m.level}</summary>
-      <p>启动资金 {yuan(funding(s).capital)} · 基准月结余 {yuan(f?.base)} · 年回报率 {ratioText(f?.annualRoi?.[1])}</p>
-      <p>报价来源 {s.source??'待核实'} · {s.date??'待补充'}　平均客流 {amount(m.average)} 人次 / 15 分钟</p>
+      <p>基础启动资金 {yuan(cash.capital)} · 基准月结余 {yuan(f?.base)} · 年回报率 {ratioText(f?.annualRoi?.[1])}</p>
+      <p>完整开店资金 {yuan(cash.fullCash)} · 首年资金缺口 {yuan(plan.gap)} · 建议备款 {yuan(plan.needed)}</p>
+      <p>假设订单分流 {s.loss??0}% · 稳定月结余 {yuan(plan.stable?.profit)} · 盈利优先按已确认假设计算</p>
+      {last&&<p>{last.actual.month} 实际利润 {yuan(last.actual.profit)} · 预测利润 {yuan(last.forecast?.profit)} · 差额 {yuan(last.diff)}</p>}
+      {s.stress&&<p>第 {s.stress.from} 月起涨租 {s.stress.rentRise}%，新增月人工 {yuan(s.stress.labor)}，单均成本增加 {s.stress.unitRise}%，税费占营收 {s.stress.tax}%。</p>}
+      <p>{availabilityLabels[s.availability??'unknown']} · 报价有效至 {s.validUntil??'未注明'} {s.sourceUrl&&<a href={s.sourceUrl} target="_blank" rel="noopener noreferrer">查看招租原始链接</a>}</p>
+      {p.visits.filter(v=>v.id===s.id).flatMap(v=>v.assessments?.map(x=><p key={v.key+x.photo}>{v.date} · {assessmentText(x)}</p>)??[])}
+      <p>报价来源 {s.source??'待核实'} · {s.date??'待补充'}　全部采样均值 {amount(m.average)} 人次 / 15 分钟</p>
       {m.risks.map(x=><p key={x.title}>{x.title} · {x.text}</p>)}
      </details>
    })}
@@ -254,7 +287,7 @@ function Independent({p,lab=false}:{p:Project,lab?:boolean}){
  return <section className="v5-panel v5-independent">
    <MapPinned size={33}/><h2>{pendingMap?(progress||'正在核对地图'):lab?'步行路线待核对':'实勘项目尚未关联地图'}</h2>
    {failure&&<div className="v5-warn" role="alert">{onlineError.replace(/当前仍为合成演示。$/,'')} 本机项目与点位草稿已保留。</div>}
-   <p>已收集 {p.shops.length} 处铺位，其中 {found.length} 处已填月租与高德坐标。{standAlone?'请导出项目并在完整版打开，连接高德后核对步行路线。':'连接高德仅会带入坐标和报价完整的铺位，确认开始分析时将消耗地图额度。'}</p>
+   <p>已收集 {p.shops.length} 处铺位，其中 {found.length} 处已填月租与高德坐标。{standAlone?'请把项目导入联网的网站，连接高德后核对步行路线。':'连接高德仅会带入坐标和报价完整的铺位，确认开始分析时将消耗地图额度。'}</p>
    <div className="v5-actions"><button className="v5-btn main" onClick={()=>go('properties')}>继续比铺 <ArrowRight size={15}/></button>
     {!standAlone?<button className="v5-btn" disabled={pendingMap} onClick={()=>failure?resumeMap(p):connectProject(p)}>{failure?'重试地图核对':'带入高德核对'}</button>:<button className="v5-btn" onClick={()=>openDialog('library')}>管理项目</button>}
     <button className="v5-text" disabled={pendingMap} onClick={()=>useDemo()}>返回合成演示</button>
@@ -266,6 +299,7 @@ function FieldReport({p}:{p:Project}){
  return <article className="v5-panel v5-paper">
     <div className="v5-line"><h2>投资与回本对照</h2><div className="v5-actions"><button className="v5-btn" onClick={()=>printText(text)}><Printer size={15}/>打印 / PDF</button>
     <button className="v5-btn main" onClick={()=>download(p.name+'-决策书.md',text)}><Download size={15}/>下载报告</button></div></div>
+    {p.applied?.rules.profit&&<ProfitSummary {...independentRanking(p,p.applied.rules)}/>}
     <p>资料来自手工录入与导入。{p.summary?'上次路线摘要为 '+p.summary+'，请重新核对。':'未接入真实路线，暂不提供路线推荐。'}</p>
     <div className="v5-scroll"><table><thead><tr>{['铺位','月租','启动资金','保守结余','基准结余','乐观结余','回本期','年回报率'].map(t=><th key={t}>{t}</th>)}</tr></thead>
     <tbody>{metrics(p).map(({shop:s,finance:f})=><tr key={s.id}><td>{s.id} · {s.name}</td><td>{yuan(s.rent)}</td><td>{yuan(funding(s).capital)}</td>
@@ -277,10 +311,13 @@ function FieldReport({p}:{p:Project}){
 
 const pageName={properties:'铺位对比',analysis:'经营分析',report:'决策报告',desk:'选址工作台',lab:'验证实验室'}
 export function ProjectPages({data,p}:{data:Data,p:Project}){
- const {section,active,issue,saving,selected,undo}=useProjects()
+ const {section,active,issue,saving,selected,undo,guiding}=useProjects()
+ const [evidence,display]=useState(false)
+ const [analysis,choose]=useState(0)
  const view=useApp(s=>s.view)
  const rows=useMemo(()=>metrics(p),[p])
  const bound=useBound(p,data)
+ const profit=useMemo(()=>p.applied?.rules.profit&&!Object.keys(bound).length?independentRanking(p,p.applied.rules):null,[p,bound])
  const current=rows.find(m=>m.shop.id===selected)??rows[0]
  const page=view==='analysis'?'analysis':view
  const actions=page==='properties'||page==='analysis'
@@ -291,7 +328,7 @@ export function ProjectPages({data,p}:{data:Data,p:Project}){
        <span>{!active?'尚未保存':issue?'本页暂存':saving?'保存中…':'已保存至本机'}</span>
      </div>
      <h1>{pageName[page]}{page==='analysis'&&current&&<Choose p={p} id={current.shop.id}/>}</h1>
-     <p>{p.city} · {p.area}　{profiles[p.industry].name}　最多 {p.count} 家　月租预算 {yuan(p.budget)}</p>
+     <p>{p.city} · {p.area}　{profileFor(p).name}　最多 {p.count} 家　月租预算 {yuan(p.budget)}</p>
     </div>
     {actions&&<div className="v5-actions">
       {undo&&<button className="v5-text" onClick={undoPreview}><Undo2 size={15}/>撤销应用</button>}
@@ -301,17 +338,29 @@ export function ProjectPages({data,p}:{data:Data,p:Project}){
     </div>}
     </div>
     {issue&&<div className="v5-warn">{issue}</div>}
+    {!standAlone&&active&&!p.demo&&<Suspense fallback={null}><SyncStatus key={p.id} id={p.id}/></Suspense>}
     {actions&&p.demo&&<div className="v5-band"><span>示例资料仅供演练，真实铺位请单独建档。</span><button onClick={()=>openDialog('create')}>开始选址 <ArrowRight size={15}/></button></div>}
-    {actions&&!p.demo&&<div className="v5-band"><span>{Object.keys(bound).length?'已关联 '+Object.keys(bound).length+' 处地图点位，请先预览再应用经营条件。':'独立比铺 · 可直接测算经营数据。核对真实路线需在完整版接入高德。'}</span>
-      {!standAlone&&<button onClick={()=>connectProject(p)}>带入高德核对 <ArrowUpRight size={15}/></button>}
+    {actions&&!p.demo&&<div className="v5-band"><span>{Object.keys(bound).length?'已关联 '+Object.keys(bound).length+' 处地图点位，请先预览再应用经营条件。':'独立比铺 · 可直接测算经营数据。连接高德后可核对步行路线。'}</span>
+      <div className="v5-actions"><button onClick={()=>openDialog('exchange')}><FileArchive size={15}/>实勘包</button>
+      {!standAlone&&<button onClick={()=>location.assign(fieldUrl())}><Smartphone size={15}/>手机实勘</button>}
+      {!standAlone&&<button onClick={()=>connectProject(p)}>带入高德核对 <ArrowUpRight size={15}/></button>}</div>
     </div>}
+    {actions&&Object.keys(bound).length>0&&profitOutdated(p,data)&&<div className="v5-warn">{previousRankingNote} <button className="v5-text" onClick={()=>openDialog('preview','profit')}>重新核对盈利推荐</button></div>}
     {p.applied&&actions&&<div className="v5-applied"><CheckCircle2 size={16}/>已应用筛选 · {p.applied.ids.length} 处通过单店条件　{p.applied.rules.availableOnly?'确认在租　':''}
-      {p.applied.rules.maxPayback?'回本 ≤ '+p.applied.rules.maxPayback+' 个月　':''}{p.applied.rules.maxCapital!=null?'资金 ≤ '+yuan(p.applied.rules.maxCapital):''}</div>}
-    {page==='properties'&&<div className="v5-switch" role="group" aria-label="资料分类">{(['shops','flow','audience'] as const).map((v,i)=>
-      <button key={v} aria-pressed={section===v} onClick={()=>useProjects.setState({section:v})}>{['铺位资料','分时客流','客群画像'][i]}</button>)}</div>}
-    {(page==='desk'||page==='lab')?<Independent p={p} lab={page==='lab'}/>:!rows.length?<Empty p={p}/>:
-     page==='analysis'?<Financials m={current} p={p}/>:page==='report'?<FieldReport p={p}/>:
-     section==='shops'?<Portfolio p={p} rows={rows}/>:<Records key={section} p={p} section={section}/>}
+      {p.applied.rules.maxPayback?'回本 ≤ '+p.applied.rules.maxPayback+' 个月　':''}{p.applied.rules.maxCapital!=null?(p.applied.rules.fullCapital?'完整开店资金':'启动资金')+' ≤ '+yuan(p.applied.rules.maxCapital):''}</div>}
+    {page==='properties'&&section==='shops'&&!evidence&&(profit?<ProfitSummary {...profit}/>:data.settings.strategy==='profit'&&Object.keys(bound).length>0&&!profitOutdated(p,data)?<ProfitSummary map plans={data.result.plans} reason={data.result.profitReason} checked={data.result.checked}/>:null)}
+    {page==='analysis'&&!!rows.length&&<div className="v5-switch" role="group" aria-label="经营功能">
+      {['单店经营','现金流与分流','压力测试','经营复盘'].map((x,i)=><button key={x} aria-pressed={analysis===i} onClick={()=>choose(i)}>{x}</button>)}
+    </div>}
+    {page==='properties'&&<div className="v5-switch" role="group" aria-label="资料分类">{(['shops','flow','audience','surveys','markets'] as const).map((v,i)=>
+      <button key={v} aria-pressed={!evidence&&section===v} onClick={()=>{display(false);useProjects.setState({section:v})}}>{['铺位资料','分时客流','客群画像','竞品调查','商圈数据'][i]}</button>)}
+       <button aria-pressed={evidence} onClick={()=>display(true)}>实勘与报价</button></div>}
+    {guiding===p.id&&page==='properties'&&section==='shops'&&!evidence&&<NextStep rows={rows} goals={p.goals}/>}
+    {(page==='desk'||page==='lab')?<Independent p={p} lab={page==='lab'}/>:page==='properties'&&!evidence&&section==='markets'?<MarketPanel p={p}/>:!rows.length?<Empty p={p}/>:
+     page==='analysis'?<Suspense fallback={<p role="status">正在打开经营数据…</p>}>
+       {analysis===1?<CashPlan key={current.shop.id} p={p} s={current.shop} data={data}/>:analysis===2?<StressPlan key={current.shop.id} p={p} s={current.shop}/>:analysis===3?<Review key={current.shop.id} p={p} s={current.shop}/>:<Financials m={current} p={p}/>}
+     </Suspense>:page==='report'?<FieldReport p={p}/>:
+     evidence?<Evidence p={p}/>:section==='surveys'?<Competition p={p} d={data}/>:section==='flow'||section==='audience'?<Records key={section} p={p} section={section}/>:<Portfolio p={p} rows={rows}/>}
     <div className="v5-footer"><span>路线覆盖、门前人次与订单分别计算。请用实际经营资料核对预估值。</span>
        {actions&&<button className="v5-text" onClick={()=>go('report')}>查看决策报告 <ArrowRight size={16}/></button>}</div>
  </div></main>

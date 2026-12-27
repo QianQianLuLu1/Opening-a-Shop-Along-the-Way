@@ -1,11 +1,27 @@
 export type Industry='coffee'|'tea'|'convenience'|'restaurant'|'fastfood'|'bakery'|'pharmacy'|'fruit'
-export type Strategy='coverage'|'balanced'
+export type Strategy='coverage'|'balanced'|'profit'
+export const strategyName={coverage:'覆盖优先',balanced:'综合权衡',profit:'盈利优先'}
+export type Stress={rentRise:number,from:number,labor:number,unitRise:number,tax:number}
+export type Projection={loss:number,curve:number[],stress?:Stress}
+export type Earnings={monthly:number,revenue:number,needed:number|null,gap:number|null,payback:number|null}
 export type Indoor={cpid:string,floor?:number,truefloor?:string}
 export type Point={id:string,name:string,lng:number,lat:number,rent:number,poiId?:string|null,address?:string|null,category?:string|null,group?:string,brand?:string,rating?:number,hours?:string,observed?:boolean,sampledBy?:string[],indoor?:Indoor,anchor?:'entrance'|'exit'|'poi'|'stop'}
 export type OnlineOptions={radius:number,exits:number,offices:number,candidates:number,competitors:number,rent:number,qps:number,maxRequests:number}
 export const defaultOnlineOptions:OnlineOptions={radius:1500,exits:4,offices:12,candidates:8,competitors:25,rent:25000,qps:3,maxRequests:60}
 export type InitialSites={stores:Point[],candidates:Point[],supplementCandidates:boolean}
-export type AnalysisTarget={city:string,area:string,centerPoiId?:string,industry:Industry}
+export const originTitles={metro:'地铁出口',bus:'公交站',mixed:'地铁出口与公交站'}
+export const destinationOptions=['写字楼','购物中心','电影院','住宅小区','商务园区','医院','菜市场','商业街','商业广场']
+export const amenityOptions=['公交站','商务园区','便利店','购物中心','咖啡','餐厅','休闲娱乐','社区服务','快递站','诊所','医院','菜市场']
+export type CustomProfile={name:string,origin:keyof typeof originTitles,rival:string,destinations:string[],amenities:string[],priorities:Priorities}
+export type BusinessProfile={industry:Industry,customProfile?:CustomProfile}
+export function samplingKey({industry,customProfile:p}:BusinessProfile){
+ return p?JSON.stringify([industry,p.name,p.origin,p.rival,p.destinations,p.amenities]):industry
+}
+export function profileFor({industry,customProfile:p}:BusinessProfile){
+ const base=profiles[industry]
+ return p?{...base,name:p.name,store:p.name,icon:'店',scene:'自定义业态',from:originTitles[p.origin],to:p.destinations.join('与'),rival:p.rival}:base
+}
+export type AnalysisTarget={customProfile?:CustomProfile,city:string,area:string,centerPoiId?:string,industry:Industry}
 export type ProjectDefaults=Pick<Settings,'count'|'budget'|'limit'|'price'|'variable'|'fixed'|'days'|'orders'>
 export type OnlineInput=AnalysisTarget&{projectDefaults?:ProjectDefaults,webKey?:string,jsKey?:string,securityCode?:string,options:OnlineOptions,sites?:InitialSites}
 export type PlaceItem={poiId:string,name:string,city:string,address:string,category:string,lng:number,lat:number}
@@ -14,22 +30,23 @@ export type PlaceDetail={name:string,address:string,city:string,category:string,
 export type Priorities={coverage:number,amenities:number,competition:number}
 export type RouteReview={exit:string,site:string,office:string,direct:number,first:number,second:number,coords:string}
 export type ShopBudget={
- availability?:'available'|'unavailable'|'unknown',price?:number|null,variable?:number|null,fixed?:number|null,
+ projection?:Projection,
+ availability?:'available'|'unavailable'|'unknown'|'leased'|'expired',price?:number|null,variable?:number|null,fixed?:number|null,
  orders?:number|null,days?:number|null,renovation?:number|null,equipment?:number|null,franchise?:number|null,
- transfer?:number|null,deposit?:number|null
+ transfer?:number|null,deposit?:number|null,stock?:number|null,prepaid?:number|null,reserve?:number|null,promotion?:number|null
 }
-export type InvestmentLimits={availableOnly?:boolean,maxPayback?:number|null,maxCapital?:number|null}
-export type Investment={investment:number|null,capital:number|null,payback:(number|null)[],annualRoi:(number|null)[]}
+export type InvestmentLimits={maxNeeded?:number|null,fullCapital?:boolean,availableOnly?:boolean,maxPayback?:number|null,maxCapital?:number|null}
+export type Investment={fullCash:number|null,investment:number|null,capital:number|null,payback:(number|null)[],annualRoi:(number|null)[]}
 export type Settings={
  business?:Record<string,ShopBudget>, limits?:InvestmentLimits,
  strategy:Strategy,priorities:Priorities,budget:number,count:number,limit:number,closed:string[],exclude:string[],
  rents:Record<string,number>,weights:Record<string,number>,price:number,variable:number,fixed:number,days:number,orders:number,
  waitSeconds?:Record<string,number>,reviews?:RouteReview[],fieldNotes?:Record<string,string>,observedSites?:string[]
 }
-export type Network={industry:Industry,center?:[number,number]|null,centerPoiId?:string|null,amenities:Point[],sampled:Record<string,string[]>,clipped?:Record<string,string[]>,measured:Record<string,string>,calls:number,stopReason?:'auth'|'budget'|'quota'|'rate',source:'live'|'demo',city:string,area:string,exits:Point[],offices:Point[],candidates:Point[],stores:Point[],competitors:Point[],times:Record<string,Record<string,number|null>>,tools:string[],historyTools?:string[],warnings:string[]}
+export type Network={customProfile?:CustomProfile,industry:Industry,center?:[number,number]|null,centerPoiId?:string|null,amenities:Point[],sampled:Record<string,string[]>,clipped?:Record<string,string[]>,measured:Record<string,string>,calls:number,stopReason?:'auth'|'budget'|'quota'|'rate',source:'live'|'demo',city:string,area:string,exits:Point[],offices:Point[],candidates:Point[],stores:Point[],competitors:Point[],times:Record<string,Record<string,number|null>>,tools:string[],historyTools?:string[],warnings:string[]}
 export type SiteContext={counts:Record<string,number|null>,amenities:number|null,rivals:number|null,nearest:number|null,competition:number|null,walking:number|null,factor:number}
-export type Context={sites:Record<string,SiteContext>,notes:string[],weights:number[],coverageValue:number,balancedValue:number}
-export type Plan={ids:string[],gain:number,upper:number,weight:number,detour:number,overlap:number,duplicate:number,rent:number,covered:string[]}
+export type Context={sites:Record<string,SiteContext>,notes:string[],weights:number[],coverageValue:number,balancedValue:number,profitValue?:number}
+export type Plan={earnings?:Earnings,ids:string[],gain:number,upper:number,weight:number,detour:number,overlap:number,duplicate:number,rent:number,covered:string[]}
 export type Route={id:string,exit:string,office:string,direct:number,weight:number,old:boolean,unknown:boolean,
  via:Record<string,number|null>,walkVia:Record<string,number|null>,reviewed:string[]}
 export type Inspection={exit:string,site:string,office:string,routeId:string,walk:number|null,wait:number,
@@ -39,7 +56,7 @@ export type Gap = {
  options:{id:string,covered:string[],weight:number,rent:number,extraBudget:number,extraSlots:number}[]
 }
 export type Finance=Partial<Investment>&{id:string,rent:number,threshold:number|null,breakEven:number|null,maxRent:number,conservative:number,base:number,optimistic:number}
-export type Result={best:Plan,balanced:Plan,context:Context,gap:Gap,inspections:Inspection[],second:Plan|null,baseline:Plan,singles:Plan[],plans:Plan[],total:number,existing:number,checked:number,uncertain:number,routes:Route[],finance:Finance[],stability:{label:string,ids:string[],gain:number,weight:number}[],methods:{label:string,ids:string[],gain:number,rent:number}[],warnings:string[],
+export type Result={profit:Plan,profitReason:string,best:Plan,balanced:Plan,context:Context,gap:Gap,inspections:Inspection[],second:Plan|null,baseline:Plan,singles:Plan[],plans:Plan[],total:number,existing:number,checked:number,uncertain:number,routes:Route[],finance:Finance[],stability:{label:string,ids:string[],gain:number,weight:number}[],methods:{label:string,ids:string[],gain:number,rent:number}[],warnings:string[],
   alternatives?:{runnerUp:Plan|null,bySite:Record<string,string[]>}}
 export type Data={network:Network,settings:Settings,result:Result}
 export type ModelInput={apiKey:string,baseUrl:string,model:string}
@@ -53,7 +70,7 @@ export type Footfall={day:string,times:string[],counts:Record<string,(number|nul
 export type Message={q:string,a:string,error?:boolean}
 export type TipKind='info'|'success'|'warning'|'error'
 export const allPoints=(n:Network)=>[...n.candidates,...n.exits,...n.offices,...n.stores,...n.competitors,...n.amenities]
-export const currentPlan=(d:Data)=>d.settings.strategy==='balanced'?d.result.balanced:d.result.best
+export const currentPlan=(d:Data)=>d.settings.strategy==='profit'?d.result.profit:d.settings.strategy==='balanced'?d.result.balanced:d.result.best
 export const existingSummary=(r:Result)=>
  '已有门店覆盖 '+r.existing+' / '+r.total+' 条路线，新增覆盖 0 条，新增月租 0 元。'
 // A lost existing-store route may become a new-store gain even as total

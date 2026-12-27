@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react'
 import {ArrowRight,Check,Clock3,Grid2X2} from 'lucide-react'
 import {useApp,compactLayout,ui} from './store'
-import {label} from './types'
+import {label,strategyName} from './types'
 import {useIndicator} from './motion'
 import {Spinner} from './Feedback'
 import type {Data} from './types'
@@ -52,7 +52,7 @@ export function OfferPanel({data,initial,locked}:{data:Data,initial:string,locke
       <select value={site} onChange={e=>{setTable(undefined);setSite(e.target.value)}} disabled={locked}>
         {options.map(p=><option key={p.id} value={p.id}>{p.id}　{p.name}</option>)}
       </select>
-    </label><span>{s.strategy==='balanced'?'综合权衡':'覆盖优先'} · {n.source==='demo'?'合成样本':'本轮样本'}</span></div>
+    </label><span>{strategyName[s.strategy]} · {n.source==='demo'?'合成样本':'本轮样本'}</span></div>
     {error?<p role="alert">无法完成本轮比较。可切换候选店，或关闭后重试。</p>:!table||!chosen?
       <div role="status" className="offer-progress"><Spinner/>正在用当前样本重算 9 组条件…</div>:<>
       <div className="offer-key"><strong>{site} 店入选 {count} / 9 格</strong><span><i/>入选</span><span><i/>未选</span></div>

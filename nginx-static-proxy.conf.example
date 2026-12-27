@@ -2,6 +2,7 @@
 # 保留现有首页配置。替换这两条路径的旧代理规则，不与整站模板叠加。
 # proxy_pass 末尾不加斜杠，以保留 /api/ 和 /_AMapService/ 路径前缀。
 location ^~ /api/ {
+    client_max_body_size 64m;
     proxy_pass http://localhost:8000;
     proxy_http_version 1.1;
     proxy_set_header Connection "";

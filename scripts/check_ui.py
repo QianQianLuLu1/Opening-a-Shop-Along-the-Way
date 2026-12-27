@@ -146,7 +146,7 @@ if __name__=="__main__":
     with sync_playwright() as pw:
         b=pw.chromium.launch(channel="msedge",headless=True)
         if opts.standalone:
-            verify(b,(Path(__file__).resolve().parents[1]/'deliverables/V5/顺路开店-V5-浏览器演示.html').as_uri())
+            verify(b,(Path(__file__).resolve().parents[1]/'deliverables/V6/顺路开店-V6-浏览器演示.html').as_uri())
         else:
             verify(b,opts.url)
         b.close()

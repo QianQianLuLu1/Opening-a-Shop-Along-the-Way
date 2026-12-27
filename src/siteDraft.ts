@@ -1,6 +1,6 @@
 import {create} from 'zustand'
 import Papa from 'papaparse'
-import type {AnalysisTarget,InitialSites,Point} from './types'
+import {samplingKey,type AnalysisTarget,type InitialSites,type Point} from './types'
 
 export type SiteKind='stores'|'candidates'
 export type SiteRow={name:string,lng:string,lat:string,rent:string}
@@ -13,7 +13,7 @@ export const emptySites:SiteDraft={stores:[],candidates:[],supplementCandidates:
 // Keep only editable cell text in this tab. A failed analysis closes the dialog
 // before the map has been verified, so component state alone would lose the rows.
 const drafts=create<Record<string,SiteDraft>>(()=>({}))
-export const siteKey=(t:AnalysisTarget)=>JSON.stringify([t.city.trim(),t.area.trim(),t.centerPoiId,t.industry])
+export const siteKey=(t:AnalysisTarget)=>JSON.stringify([t.city.trim(),t.area.trim(),t.centerPoiId,samplingKey(t)])
 export function useSiteDraft(key:string){
   return drafts(state=>state[key]??emptySites)
 }

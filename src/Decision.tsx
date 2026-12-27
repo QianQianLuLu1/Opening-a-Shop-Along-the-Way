@@ -1,21 +1,26 @@
 import {ArrowRight, Check, Target, SlidersHorizontal, Navigation, ChartNoAxesCombined, MapPin, ChevronRight} from 'lucide-react'
+import {openDialog,useProject} from './projectStore'
+import {yuan,profitOutdated} from './project'
 import {ui,useApp} from './store'
 import {Segments} from './Feedback'
-import {currentPlan, distance, duration, existingSummary, label, money, profiles} from './types'
+import {currentPlan, distance, duration, existingSummary, label, money, profileFor, profiles} from './types'
 import type {Data,Industry,Point,Strategy} from './types'
 import './decision.css'
 
 export function IndustrySwitch(){
  const {data,busy,pending,checking,switchIndustry}=useApp()
- return <select aria-label="开店业态" className="v5-industry" value={data!.network.industry} disabled={busy||pending||checking}
-    onChange={e=>switchIndustry(e.target.value as Industry)}>
+ return <select aria-label="开店业态" className="v5-industry" value={data!.network.customProfile?'current':data!.network.industry} disabled={busy||pending||checking}
+    onChange={e=>e.target.value==='custom'?openDialog('create','custom'):switchIndustry(e.target.value as Industry)}>
+   {data!.network.customProfile&&<option value="current" disabled>{data!.network.customProfile.name}</option>}
    {Object.entries(profiles).map(([k,p])=><option key={k} value={k}>{p.name}</option>)}
+   <option value="custom">自定义业态…</option>
  </select>
 }
 export function StrategySwitch(){
  const {data,draft,show,busy:working,pending,change,tour}=useApp()
  const busy=working||!!tour
  const {settings:s,result:r}=data!
+ const stale=profitOutdated(useProject(data!),data!)
  const same=label(r.best)===label(r.balanced)
  const cost=r.balanced.rent-r.best.rent
  const gain=r.balanced.gain-r.best.gain
@@ -31,9 +36,15 @@ export function StrategySwitch(){
     </button>
    })}
   </div>
+  <button type="button" disabled={busy||pending} aria-pressed={s.strategy==='profit'} className="strategy-profit" onClick={()=>openDialog('preview','profit')}>
+    <span>盈利优先</span><strong>{stale?'重新核对':r.profit.earnings?label(r.profit):'核对收支'}</strong>
+    <small>{stale?'假设已更改':r.profit.earnings?'月余 '+yuan(r.profit.earnings.monthly):'按月结余选店'}</small><ChevronRight size={14}/>
+  </button>
+  {stale?<p className="warn">上次盈利排名按原假设计算，请重新核对。</p>:s.strategy==='profit'?<p className={r.profit.earnings?'strategy-note':'warn'}>{r.profit.earnings?
+   '预计月营收 '+yuan(r.profit.earnings.revenue)+' · 建议备款 '+yuan(r.profit.earnings.needed):r.profitReason}</p>:
   <button type="button" className="strategy-note" onClick={()=>ui({deltaAgainst:same?'baseline':'other',topic:'delta',panel:'map',focus:undefined})}>
    {same?'两套方案一致，查看与单店排名的差异':('综合方案'+(gain?'覆盖'+(gain>0?'多 ':'少 ')+Math.abs(gain)+' 条':'覆盖条数相同')+'，'+(cost?'月租'+(cost>0?'增加 ':'节省 ')+Math.abs(cost).toLocaleString('zh-CN')+' 元':'月租相同'))}
-   <ArrowRight size={13}/></button>
+   <ArrowRight size={13}/></button>}
   {r.context.notes.length>0&&<p className="warn">{r.context.notes.join('')}</p>}
  </div>
 }
@@ -52,7 +63,7 @@ export function QuickEvidence({data}:{data:Data}){
  return <section className="quick-evidence">
    <button type="button" onClick={()=>ui({deltaAgainst:'baseline',topic:'delta',panel:'map',focus:undefined})}><ChartNoAxesCombined size={15}/>与单店排名对照<ChevronRight size={14}/></button>
    <div><span>新获得 <b>+{added}</b></span><span>未保留 <b>−{lost}</b></span><span>净变化 <b>{added-lost>0?'+':''}{added-lost}</b></span></div>
-   <p>{profiles[n.industry].from} → {profiles[n.industry].to} · 共 {r.total} 条样本</p>
+   <p>{profileFor(n).from} → {profileFor(n).to} · 共 {r.total} 条样本</p>
  </section>
 }
 export function SiteEvidence({data,point}:{data:Data,point:Point}){
@@ -96,8 +107,11 @@ export function ComparisonTable({data}:{data:Data}){
  const {result:r}=data
  return <div className="compare-grid"><table><thead><tr><th>策略</th><th>组合</th><th>新增</th><th>月租</th><th>综合值</th></tr></thead>
  <tbody>{[r.best,r.balanced].map((p,i)=><tr key={i}><td>{i?'综合权衡':'覆盖优先'}</td><td>{label(p)}</td><td>{p.gain} 条</td><td>{money(p.rent)}</td>
- <td>{(i?r.context.balancedValue:r.context.coverageValue).toFixed(2)}</td></tr>)}</tbody></table>
- {data.settings.count===0?<p>开店上限为 0 家，两种策略都仅评估已有覆盖。{existingSummary(r)}</p>:
+ <td>{(i?r.context.balancedValue:r.context.coverageValue).toFixed(2)}</td></tr>)}
+ {r.profit.earnings&&<tr><td>盈利优先</td><td>{label(r.profit)}</td><td>{r.profit.gain} 条</td><td>{money(r.profit.rent)}</td><td>{r.context.profitValue?.toFixed(2)}</td></tr>}
+ </tbody></table>
+ {r.profit.earnings&&<p>盈利优先按分流后稳定月结余排序，首选组合预计每月结余 {yuan(r.profit.earnings.monthly)}。</p>}
+ {data.settings.count===0?<p>开店上限为 0 家，各策略仅评估已有覆盖。{existingSummary(r)}</p>:
  <p>每条新增路线只计一次，取可服务门店的最高综合系数乘以路线权重后求和。有效权重比为 {r.context.weights.join(' / ')}（覆盖、配套、竞争）。</p>}
  {r.context.notes.map(note=><p key={note}>{note}</p>)}</div>
 }

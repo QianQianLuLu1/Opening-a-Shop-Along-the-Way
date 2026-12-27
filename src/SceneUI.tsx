@@ -3,7 +3,7 @@ import {ArrowLeftRight,ArrowUpRight,BarChart3,Check,ChevronDown,Flame,Landmark,M
 import {ui,useApp,type Topic} from './store'
 import {TimeSlots} from './Footfall'
 import {Reveal,Segments} from './Feedback'
-import {duration,label,profiles,type Data} from './types'
+import {duration,label,profileFor,type Data} from './types'
 import {colors,heatRadius,ring,type Coordinate,type Difference,type HeatScope,type Pair,type Scene} from './mapScene'
 
 const topics=[
@@ -179,7 +179,7 @@ export function SceneLegend({scene,data,scope,setScope,against,fallback,short}:P
       {focus?.group&&<button onClick={()=>choose(target.id)}>看全部</button>}</p>
     </>}
     {topic==='flow'&&<>
-      <div className="legend-title"><b>{profiles[n.industry].from} → {profiles[n.industry].to}</b>
+      <div className="legend-title"><b>{profileFor(n).from} → {profileFor(n).to}</b>
         <button disabled={!flows.length} aria-expanded={detail==='rows'} onClick={()=>toggle('rows')}>{flows.length} 条新增 <ChevronDown size={13}/></button></div>
       <p>弧线表示需求联系，点击明细复核经店步行路径。</p></>}
     {topic==='delta'&&<>

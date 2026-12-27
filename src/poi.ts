@@ -1,4 +1,4 @@
-import {allPoints,distance,profiles,samePlace,type Network,type PlaceDetail,type Point} from './types'
+import {allPoints,distance,profileFor,samePlace,type Network,type PlaceDetail,type Point} from './types'
 import {coord,pointAt,type Coordinate,type Pair} from './mapScene'
 import {OnlineError,type AMapSession} from './amap'
 import {asMapData} from './amapLayers'
@@ -94,7 +94,7 @@ function normalise(raw:any,q:Query,index:number):Item|null{
   exit:xy(raw.navi?.exit_location??raw.exit_location??raw.exit)}
 }
 function localPage(n:Network,q:Query):Results{
- const profile=profiles[n.industry]
+ const profile=profileFor(n)
  function classify(p:Point):[string,string]{
    if(n.candidates.includes(p))return ['120000','候选点位']
    if(n.exits.includes(p))return ['150000',profile.from]

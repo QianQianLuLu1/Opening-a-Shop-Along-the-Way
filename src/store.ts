@@ -1,7 +1,7 @@
 import {create} from 'zustand'
 import {beforeLocalWork,presentation} from './timing'
 import type {Data,Settings,Network,View,Module,Point,Message,Config,TipKind,OnlineInput,Industry,Footfall,RouteReview,Inspection,ModelConfig,ModelInput} from './types'
-import {profiles,currentPlan,label} from './types'
+import {profiles,samplingKey,currentPlan,label} from './types'
 import {pointSignature,scenarioSettings,pruneEvidence,scenarioSummary} from './scenarios'
 import {changeTrace} from './changeTrace'
 import {OnlineError,testMap} from './amap'
@@ -67,7 +67,7 @@ export async function api<T>(path:string,body?:unknown,signal?:AbortSignal):Prom
 // Keep short-lived requests (route, POI, trip) bound to their original session.
 export async function onlineApi<T>(path:string,body:unknown,signal?:AbortSignal):Promise<T>{
   const {config,mapEpoch}=useApp.getState()
-  if(standAlone)throw new Error('离线版本仅支持合成演示。')
+  if(standAlone)throw new Error('离线时地图仅支持合成演示。')
   try{
     const data=await readJSON<T>(path,{method:'POST',headers:headers(config),body:JSON.stringify(body),signal})
     signal?.throwIfAborted()
@@ -358,7 +358,7 @@ export const useApp=create<State>((set,get)=>({
   },
   async switchIndustry(industry){
     const {data,busy,pending,checking,tour}=get()
-    if(!data||busy||pending||checking||tour||data.network.industry===industry)return false
+    if(!data||busy||pending||checking||tour||(!data.network.customProfile&&data.network.industry===industry))return false
     const {network,settings}=data
     if(network.source==='live'){
       set({industryChoice:industry})
@@ -383,7 +383,7 @@ export const useApp=create<State>((set,get)=>({
   },
   returnDemo(){backToDemo()},
   async manageModel(action,input,signal){
-    if(standAlone)throw new Error('离线版本仅支持本地分析。')
+    if(standAlone)throw new Error('离线时仅支持本地分析。')
     // Do not replace the map config or interrupt a pending POI / walking request.
     const isTest=action==='test'
     try{
@@ -540,7 +540,7 @@ export const useApp=create<State>((set,get)=>({
       if(!config.live||!config.jsKey)throw new OnlineError('请补全高德 Web 服务 Key、JS API Key 和安全密钥。','config')
       if(start){
         set({checking:false})
-        return get().run({source:'city',target:{city,area,centerPoiId,industry:input.industry},sites:input.sites,projectDefaults:input.projectDefaults})
+        return get().run({source:'city',target:{city,area,centerPoiId,industry:input.industry,customProfile:input.customProfile},sites:input.sites,projectDefaults:input.projectDefaults})
       }
       await onlineApi('amap/test',{city,area},signal)
       signal.throwIfAborted()
@@ -567,7 +567,7 @@ export const useApp=create<State>((set,get)=>({
     const checks={...state.checks,js:checkedAt()}
     if(!opened){set({checks});return}
     if(state.onlineTarget)discardSiteDraft(state.onlineTarget)
-    set({...clearSelection,...clearScenario,data:opened,opening:undefined,topic:"overview",preview:undefined,focus:undefined,industryChoice:undefined,defaults:defaultsFor(opened.network.industry,state.defaults),messages:[],progress:'',...activity(),
+    set({...clearSelection,...clearScenario,data:opened,opening:undefined,topic:"overview",preview:undefined,focus:undefined,industryChoice:undefined,defaults:opened.network.customProfile?opened.settings:defaultsFor(opened.network.industry,state.defaults),messages:[],progress:'',...activity(),
       onlineError:'',checks:verified(checks,opened.network)})
     const mcpWarning=opened.network.warnings.find(item=>item.includes('MCP')&&item.includes('改用'))
     if(mcpWarning)get().toast('已进入在线演示。'+mcpWarning,'warning')
@@ -616,7 +616,14 @@ export const useApp=create<State>((set,get)=>({
     if(live&&data.network.source==='demo')lastDemo=saveDemo(data,get())
     const signal=begin()
     const kind=job.source==='city'?job.target.industry:job.network.industry
-    const settings=network?pruneEvidence(data,network):{...data.settings,...(kind!==data.network.industry?{...profiles[kind].finance,days:30}:{}),...(job.source==='city'?job.projectDefaults:{}),closed:[],exclude:[],rents:{},weights:{},business:undefined,limits:undefined,waitSeconds:{},reviews:[],fieldNotes:{},observedSites:[]}
+    const newTarget=job.source==='city'?job.target:undefined
+    const switched=newTarget&&samplingKey(newTarget)!==samplingKey(data.network)
+    const settings=network?pruneEvidence(data,network):{...data.settings,
+      ...(switched?{...profiles[kind].finance,days:30,priorities:{coverage:60,amenities:20,competition:20}}:{}),
+      ...(job.source==='city'?job.projectDefaults:{}),
+      ...(newTarget?.customProfile?{priorities:newTarget.customProfile.priorities}:{}),
+      strategy:data.settings.strategy==='profit'?'coverage' as const:data.settings.strategy,
+      closed:[],exclude:[],rents:{},weights:{},business:undefined,limits:undefined,waitSeconds:{},reviews:[],fieldNotes:{},observedSites:[]}
     const source=job.source==='anchor'?'move':job.source
     const reveal=presentation(source==='city'?320:220,signal)
     const progress={city:'正在准备商圈分析',import:'正在导入门店并重算',add:'正在计算新候选点的覆盖范围',move:'正在更新点位和步行路径'}[source]
@@ -820,7 +827,7 @@ export const useApp=create<State>((set,get)=>({
     const profile=q.match(/(?:切换|改成|换成|改为|换到|想开|切到)(?:到|为)?\s*(咖啡|茶饮|奶茶|便利店|正餐|快餐|烘焙|药店|水果店)/)
     if(profile){
       const id=(Object.keys(profiles) as Industry[]).find(k=>profiles[k].name===profile[1])??'tea'
-      if(id!==data.network.industry)return get().switchIndustry(id)
+      if(data.network.customProfile||id!==data.network.industry)return get().switchIndustry(id)
     }
     const signal=begin()
     const reveal=presentation(200,signal)

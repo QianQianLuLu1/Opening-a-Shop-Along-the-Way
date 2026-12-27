@@ -1,0 +1,81 @@
+import {useState} from 'react'
+import {FileUp,Plus,Download,PenLine,Trash2} from 'lucide-react'
+import {amount,csvFile,insertRow,today,yuan,type Survey,type Project} from './project'
+import {selectSite,useBound,openDialog,useProjects,saveProject,say} from './projectStore'
+import {distance,type Data} from './types'
+import {download} from './projectReport'
+
+export function SurveyFields({site,row,demo=false}:{site?:string,row?:Survey|Record<string,string>,demo?:boolean}){
+ return <>
+  {site&&<input type="hidden" name="id" value={site}/>}
+  {row&&<input type="hidden" name="key" value={row.key}/>}
+  <label>竞品名称<input name="name" aria-label="竞品名称" maxLength={100} required defaultValue={row?.name}/></label>
+  <div className="v5-grid">
+    <label>品牌<input name="brand" maxLength={100} defaultValue={row?.brand}/></label>
+    <label>距离（米）<input name="distance" type="number" min={0} step={1} defaultValue={row?.distance}/></label>
+    <label>评分（0–5）<input name="rating" type="number" min={0} max={5} step={.01} defaultValue={row?.rating}/></label>
+    <label>营业时间<input name="hours" maxLength={120} defaultValue={row?.hours} placeholder="例如 08:00–20:00"/></label>
+    <label>价格（元）<input aria-label="价格" name="price" type="number" min={0} step={.01} defaultValue={row?.price}/></label>
+    <label>排队人数<input name="queue" type="number" min={0} step={1} defaultValue={row?.queue}/></label>
+    <label>销量（单）<input name="sales" type="number" min={0} step={1} defaultValue={row?.sales}/></label>
+    <label>统计时段<input name="period" maxLength={100} defaultValue={row?.period} placeholder="如 8:00–9:00"/></label>
+    <label>调查日期<input name="date" type="date" required defaultValue={row?.date??today()}/></label>
+    <label>调查来源<input name="source" maxLength={100} required defaultValue={row?.source??(demo?'合成演练':'现场观察')}/></label>
+  </div>
+  <label>调查备注<input name="note" maxLength={160} defaultValue={row?.note} placeholder="主推单品、评价摘要、促销等"/></label>
+  <p>只填写可核实或有授权的销量，并注明统计时段。缺少数据请留空。</p>
+ </>
+}
+export function SurveyDialog({p,id}:{p:Project,id?:string}){
+ const row=p.surveys.find(x=>x.key===id)
+ const selected=useProjects(s=>s.selected)
+ const [error,fail]=useState('')
+ return <form onSubmit={e=>{
+   e.preventDefault()
+   try{
+     const values=Object.fromEntries(new FormData(e.currentTarget))
+     const next=insertRow({...p,surveys:p.surveys.filter(x=>x!==row)},'surveys',values)
+     saveProject(next);selectSite(String(values.id));openDialog();say('竞品调查已保存')
+   }catch(e){fail((e as Error).message)}
+ }}>
+   <label>关联铺位<select name="id" defaultValue={row?.id??selected}>{p.shops.map(x=><option key={x.id} value={x.id}>{x.id} · {x.name}</option>)}</select></label>
+   <SurveyFields row={row} demo={p.demo}/>
+   {error&&<p className="v5-warn" role="alert">{error}</p>}
+   <div className="v5-cta"><button type="button" onClick={()=>openDialog()}>取消</button><button className="v5-btn main">保存竞品</button></div>
+ </form>
+}
+export function Competition({p,d}:{p:Project,d:Data}){
+ const links=useBound(p,d)
+ const site=useProjects(s=>s.selected)
+ const current=p.shops.find(s=>s.id===site)??p.shops[0]
+ const rows=p.surveys.filter(x=>x.id===current?.id).sort((a,b)=>b.date.localeCompare(a.date))
+ const centre=d.network.candidates.find(s=>s.id===links[current?.id])
+ const nearby=centre?d.network.competitors.map(x=>({...x,meters:distance(centre,x)})).filter(x=>x.meters<=500).sort((a,b)=>a.meters-b.meters):[]
+ const prices=rows.flatMap(x=>x.price??[])
+ const queues=rows.flatMap(x=>x.queue??[])
+ return <section className="v5-panel">
+   <div className="v5-line"><div><h2>周边竞品</h2><p>分开查看地图采样与自行调查，价格和销量按各自记录展示。</p></div>
+    <div className="v5-actions">
+      <select aria-label="查看竞品的铺位" value={current?.id} onChange={e=>selectSite(e.target.value)}>{p.shops.map(x=><option key={x.id} value={x.id}>{x.id} · {x.name}</option>)}</select>
+      <button className="v5-btn" onClick={()=>openDialog('import',undefined,'surveys')}><FileUp size={15}/>导入表格</button>
+      <button className="v5-btn" onClick={()=>download('竞品记录.csv',csvFile(p,'surveys'))}><Download size={15}/>导出全部</button>
+      <button className="v5-btn main" onClick={()=>openDialog('survey')}><Plus size={16}/>记录竞品</button>
+    </div>
+   </div>
+   <div className="v5-note">调查 {rows.length} 条　价格区间 {prices.length?yuan(Math.min(...prices))+' – '+yuan(Math.max(...prices)):'待调查'}　最长排队 {queues.length?Math.max(...queues)+' 人':'待调查'}</div>
+   {!!rows.length?<div className="v5-scroll"><table><thead><tr>{['竞品与品牌','调查来源','距离 / 评分','营业时间','价格','排队','时段与销量','操作'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>
+     {rows.map(r=><tr key={r.key}>
+       <td><b>{r.name}</b> {r.brand}<br/><small>{r.note}</small></td>
+       <td>{r.source} · {r.date}</td><td>{r.distance==null?'—':r.distance+' 米'} / {r.rating??'—'}</td><td>{r.hours??'待核'}</td>
+       <td>{yuan(r.price)}</td><td>{r.queue==null?'待核':r.queue+' 人'}</td><td>{r.period} {r.sales==null?'销量待核':amount(r.sales)+' 单'}</td>
+       <td><button className="v5-text" onClick={()=>openDialog('survey',r.key)}><PenLine size={14}/>编辑</button>
+       <button className="v5-icon" aria-label={'删除调查 '+r.name} onClick={()=>openDialog('remove',r.key,'surveys')}><Trash2 size={15}/></button></td>
+     </tr>)}
+   </tbody></table></div>:<p>还没有这处铺位的现场调查记录。</p>}
+   <h3 className="v6-subhead">{p.demo?'合成地图':centre?'高德地图':'地图待关联'} · 500 米范围</h3>
+   {nearby.length?<div className="v5-scroll"><table><thead><tr>{['地点','品牌','直线距离','评分','营业时间'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>
+     {nearby.map(x=><tr key={x.id}><td>{x.name}</td><td>{x.brand??'—'}</td><td>{x.meters} 米</td><td>{x.rating??'—'}</td><td>{x.hours??'—'}</td></tr>)}
+   </tbody></table></div>:<p>{centre?'暂无可展示的同业样本，不能据此认定没有竞品。':'关联地图后，可在此核对周边同业。'}</p>}
+   <p className="v5-endnote">地图样本仅供核对，不自动转为调查记录。现场实测、手工估算和合成示例请分别注明来源。</p>
+ </section>
+}

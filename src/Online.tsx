@@ -10,7 +10,7 @@ import {initialSites,siteErrors,siteKey,useSiteDraft} from './siteDraft'
 import {onlineApi,standAlone,ui,useApp} from './store'
 import {useProjects} from './projectStore'
 import {inspectIndoor} from './amapLayers'
-import {defaultOnlineOptions,distance,profiles,type Industry,type OnlineOptions,type PlaceItem,type PlaceDetail,type Point} from './types'
+import {defaultOnlineOptions,distance,profiles,profileFor,type Industry,type OnlineOptions,type PlaceItem,type PlaceDetail,type Point} from './types'
 import {anchorLabels,placeInfo,walkAnchors,xy,type Item,type WalkAnchor} from './poi'
 import {pointAt,type Pair} from './mapScene'
 import './online.css'
@@ -142,7 +142,7 @@ export function Online(props:Props){
       <MapPin size={19}/>杭州 · 钱江新城 <small>恢复合成案例</small><ChevronRight size={16}/>
     </button>
     <div>
-      <p>浏览器版可录入真实铺位并在本机比铺和测算。地图采用合成案例，真实路线请在完整版授权高德后复核。</p>
+      <p>可在本机录入真实铺位并比铺和测算。当前地图使用合成案例，核对真实路线需要连接网站并授权高德。</p>
       <button className="primary" disabled>联网分析</button>
     </div>
   </section>
@@ -183,7 +183,14 @@ function MapSettings({state,closing,active}:Props&{active:boolean}){
  const locked=busy||pending||checking||closing||reading
  const [online,setOnline]=useState(true)
  const target=state.onlineTarget
- const [industry,setIndustry]=useState<Industry>(state.industryChoice??(!place&&target?target.industry:n.industry))
+ const sourceProject=useProjects(s=>s.readyForMap&&s.readyForMap===s.active?s.projects[s.readyForMap]?.value:undefined)
+ const templates=useProjects(s=>s.templates)
+ const current=sourceProject??(!place&&target?target:n)
+ const [choice,choose]=useState<string>(current.customProfile&&(sourceProject||!state.industryChoice)?'current':state.industryChoice??current.industry)
+ const template=templates.find(t=>'template/'+t.customProfile.name===choice)
+ const industry=template?.industry??(choice==='current'?current.industry:choice as Industry)
+ const customProfile=template?.customProfile??(choice==='current'?current.customProfile:undefined)
+ const profile=profileFor({industry,customProfile})
  const [city,setCity]=useState((place?.city||target?.city||n.city).slice(0,80))
  const [area,setArea]=useState((place?.area||target?.area||n.area).slice(0,80))
  const [selected,setSelected]=useState<Selection|undefined>(()=>!place&&target?.centerPoiId?
@@ -191,10 +198,10 @@ function MapSettings({state,closing,active}:Props&{active:boolean}){
  const [keys,setKeys]=useState(emptyKeys)
  const [edit,setEdit]=useState(false)
  const [params,setParams]=useState(config?.amap?.options??defaultOnlineOptions)
- const scope=siteKey({city,area,centerPoiId:selected?.poiId,industry})
+ const scope=siteKey({city,area,centerPoiId:selected?.poiId,industry,customProfile})
  const draft=useSiteDraft(scope)
- const sourceProject=useProjects(s=>s.readyForMap&&s.readyForMap===s.active?s.projects[s.readyForMap]?.value:undefined)
  const project=sourceProject&&siteKey(sourceProject)===scope&&draft.candidates.length?sourceProject:undefined
+ const assumptions=project??template
  const errors=siteErrors(draft)
  const invalidRows=errors.stores.some(Boolean)||errors.candidates.some(Boolean)
  const own=draft.candidates.length
@@ -232,9 +239,9 @@ function MapSettings({state,closing,active}:Props&{active:boolean}){
    if(dirty)setEdit(true)
    setAction(start?'save':'test')
    const ok=await state.connect({
-     industry,city:city.trim(),area:area.trim(),centerPoiId:selected?.poiId,options:params,
+     industry,customProfile,city:city.trim(),area:area.trim(),centerPoiId:selected?.poiId,options:params,
      sites:start?initialSites(draft,params.rent):undefined,
-     projectDefaults:project?{...project.ops,count:project.count,budget:project.budget,limit:project.limit}:undefined,
+     projectDefaults:assumptions?{...assumptions.ops,count:assumptions.count,budget:assumptions.budget,limit:assumptions.limit}:undefined,
      ...(dirty?{webKey:keys.webKey.trim(),jsKey:keys.jsKey.trim(),securityCode:keys.securityCode.trim()}:{}),
    },start)
    if(ok)resetKeys()
@@ -294,7 +301,12 @@ function MapSettings({state,closing,active}:Props&{active:boolean}){
     </div>
     <div className="quick">{[['上海','陆家嘴'],['深圳','科技园'],['北京','国贸']].map(([c,a])=><button key={c} type="button"
      aria-pressed={city.trim()===c&&area.trim()===a} onClick={()=>{setCity(c);setLocation(a)}}>{c} · {a}</button>)}</div>
-    <label>分析业态<select value={industry} aria-label="分析业态" onChange={e=>setIndustry(e.target.value as Industry)}>{Object.entries(profiles).map(([k,p])=><option key={k} value={k}>{p.name}</option>)}</select></label>
+    <label>分析业态<select value={choice} aria-label="分析业态" onChange={e=>choose(e.target.value)}>
+      {current.customProfile&&<option value="current">{current.customProfile.name} · 当前业态</option>}
+      {templates.map(t=><option key={t.customProfile.name} value={'template/'+t.customProfile.name}>{t.customProfile.name} · 本机模板</option>)}
+      {Object.entries(profiles).map(([k,p])=><option key={k} value={k}>{p.name}</option>)}
+    </select></label>
+    {customProfile&&<p>出发点为{profile.from}，目标为{profile.to}。查找“{profile.rival}”同业与{customProfile.amenities.join('、')}配套，默认权重为覆盖 {customProfile.priorities.coverage}、配套 {customProfile.priorities.amenities}、竞争 {customProfile.priorities.competition}。</p>}
     {project&&<p>已带入「{project.name}」的 {own} 处铺位，最多 {project.count} 家，月租合计不超过 {project.budget.toLocaleString('zh-CN')} 元，绕行上限 {project.limit} 秒。客流和回本限制需另行预览。</p>}
     <InitialSites key={scope} scope={scope} draft={draft} errors={errors} target={candidateCount}
       rent={params.rent} invalid={invalidRows} reading={reading} onReading={setReading}/>
@@ -321,7 +333,7 @@ function MapSettings({state,closing,active}:Props&{active:boolean}){
      <summary>连接状态 <small>{dirty?'更换后需重新测试':checksDone.length?'已核验 '+checksDone.length+' / '+services.length+' 项':'待验证'}</small></summary>
      {services.map(([key,title])=><div className="d-row" key={key}><span>{title}</span><b>{dirty?'待验证':checks[key]||'待验证'}</b></div>)}
     </details>}
-    <p>在线检索{profiles[industry].from}、{profiles[industry].to}和竞品。使用 {draft.stores.length} 家已有店和 {own} 个自有候选点{candidateCount>own?'，高德最多补充 '+(candidateCount-own)+' 个候选点':''}。未报价时默认月租 {Number.isFinite(params.rent)?params.rent.toLocaleString('zh-CN'):'—'} 元。新分析会替换原点位。</p>
+    <p>在线检索{profile.from}、{profile.to}和竞品。使用 {draft.stores.length} 家已有店和 {own} 个自有候选点{candidateCount>own?'，高德最多补充 '+(candidateCount-own)+' 个候选点':''}。未报价时默认月租 {Number.isFinite(params.rent)?params.rent.toLocaleString('zh-CN'):'—'} 元。新分析会替换原点位。</p>
     <KeyStorageSettings state={state} locked={locked}/>
     <small className="online-private">测试和分析会消耗高德配额。JS Key 用于浏览器加载地图，Web 服务 Key 和安全密钥不会回显。{storageNote(state,'amap',edit)}</small>
     {onlineError&&<div className="notice" id="online-failure" role="alert" ref={alert}>{onlineError}</div>}

@@ -261,10 +261,13 @@ def shop_finance(site, rent, s):
                maxRent=(contribution - fixed) / 100, conservative=profits[0] / 100,
                base=profits[1] / 100, optimistic=profits[2] / 100)
     if own is not None:
-        items = [own.renovation, own.equipment, own.franchise, own.transfer]
+        items = [own.renovation, own.equipment, own.franchise, own.transfer, own.promotion or 0]
         cost = None if None in items else sum(round(v * 100) for v in items)
         cash = None if cost is None or own.deposit is None else cost + round(own.deposit * 100)
-        out.update(investment=cost / 100 if cost is not None else None,
+        extra = (own.stock, own.prepaid, own.reserve)
+        full = None if cash is None or None in extra or own.promotion is None else cash + sum(round(v * 100) for v in extra)
+        out.update(fullCash=full / 100 if full is not None else None,
+                   investment=cost / 100 if cost is not None else None,
                    capital=cash / 100 if cash is not None else None,
                    payback=[_ratio(cost, p) if cost is not None and p > 0 else None for p in profits],
                    annualRoi=[_ratio(p * 1200, cost) if cost else None for p in profits])
@@ -282,9 +285,10 @@ def investment_window(site, s):
     f = shop_finance(site, 0, s)
     cash, ceiling = 0, None
     if limits.maxCapital is not None:
-        if f.get("capital") is None:
+        value = f.get("fullCash" if limits.fullCapital else "capital")
+        if value is None:
             return None, None
-        cash = round(f["capital"] * 100)
+        cash = round(value * 100)
     if limits.maxPayback is not None:
         if f.get("investment") is None:
             return None, None
@@ -347,7 +351,66 @@ def _adjusted_values(scores: _Scores, quality, count: int):
     return np.rint(adjusted * scores.confirmed * scores.data.weights * 1e8).sum(axis=1) / 1e8
 
 
-def _wait_trials(scores: _Scores, order: list[int], totals, quality, s: Settings):
+def _earnings(scores, s):
+    # Calculate each shop once, then combine integer cents for every feasible set.
+    rows = []
+    for point, rent in zip(scores.data.candidates, scores.data.rents):
+        own = s.business.get(point.id)
+        if not own or not own.projection or own.availability == "unavailable":
+            rows.append(None)
+            continue
+        f = shop_finance(point.id, float(rent), s)
+        def get(key):
+            return getattr(s, key) if getattr(own, key) is None else getattr(own, key)
+        projection = own.projection
+        price, variable, fixed = (round(get(key) * 100) for key in ("price", "variable", "fixed"))
+        rent = round(rent * 100)
+        volume = get("orders") * get("days") * (10000 - round(projection.loss * 100))
+
+        stress = projection.stress
+        def portion(amount, rate):
+            return (amount * rate + 5000) // 10000
+        if stress:
+            fixed += round(stress.labor * 100)
+            variable = portion(variable, 10000 + round(stress.unitRise * 100))
+
+        def month(rate, number):
+            units = volume * round(rate * 100)
+            revenue, cost = ((units * amount + 50000000) // 100000000 for amount in (price, variable))
+            lease = portion(rent, 10000 + round(stress.rentRise * 100)) if stress and number >= stress.start_month else rent
+            tax = portion(revenue, round(stress.tax * 100)) if stress else 0
+            return revenue, cost, revenue - cost - lease - fixed - tax, lease
+
+        revenue, _, profit, _ = month(100, 12)
+        gap = needed = None
+        if f["fullCash"] is not None:
+            stock, prepaid, balance = (round(v * 100) for v in (own.stock, own.prepaid, own.reserve))
+            gap = 0
+            for i, rate in enumerate(projection.curve, 1):
+                _, cost, net, lease = month(rate, i)
+                used, paid = min(stock, cost), min(prepaid, lease)
+                stock -= used
+                prepaid -= paid
+                balance += net + used + paid
+                gap = max(gap, -balance)
+            needed = round(f["fullCash"] * 100) + gap
+        investment = round(f["investment"] * 100) if f["investment"] is not None else None
+        rows.append((revenue, profit, gap, needed, investment))
+
+    def summarize(index):
+        entries = [rows[j] for j in scores.options[index]]
+        if not entries or None in entries:
+            return None
+        # Each store holds its own working capital. Do not silently pool negative balances.
+        revenue, monthly, gap, needed, cost = [None if None in col else sum(col) for col in zip(*entries)]
+        return dict(revenue=revenue / 100, monthly=monthly / 100,
+                    gap=None if gap is None else gap / 100, needed=None if needed is None else needed / 100,
+                    payback=_ratio(cost, monthly) if cost is not None and monthly > 0 else None)
+
+    return summarize
+
+
+def _wait_trials(scores: _Scores, order: list[int], totals, quality, s: Settings, profit_key):
     """Rescore just the portfolios that can win after increasing one queue.
 
     Longer waits cannot add coverage, improve quality or shorten a covered
@@ -370,7 +433,7 @@ def _wait_trials(scores: _Scores, order: list[int], totals, quality, s: Settings
         # Sweep its thresholds once. Only tied leaders need a new average
         # detour. For arbitrary decimal weights retain the full sum order to
         # avoid changing an 8-digit rounding tie by subtracting in stages.
-        if len(ix) < 12 or not np.all(weights * 1024 == np.rint(weights * 1024)):
+        if s.strategy == "profit" or len(ix) < 12 or not np.all(weights * 1024 == np.rint(weights * 1024)):
             return lambda wait: ix
         routes = np.flatnonzero(scores.confirmed[j] & (weights > 0))
         walk = scores.data.walk_detour[j, routes]
@@ -420,6 +483,8 @@ def _wait_trials(scores: _Scores, order: list[int], totals, quality, s: Settings
         if eligible and s.strategy == "balanced":
             values = _adjusted_values(tested, quality, s.count)
             selected = min(eligible, key=lambda i: -values[i])
+        if eligible and s.strategy == "profit":
+            selected = min(eligible, key=lambda i: profit_key(scores.index[tested.options[i]]))
         return tested.plan(selected)
 
     return trial
@@ -457,7 +522,7 @@ def solve(net: Network, settings: Settings) -> dict:
         i, _ = model.best(s)
         methods.append({"label": label, "ids": scores.ids(i),
                         "gain": int(scores.gain[i]), "rent": float(scores.rent[i])})
-    methods.append({"label": "通勤绕行" if net.industry=="coffee" else "顺路绕行", "ids": scores.ids(best),
+    methods.append({"label": "通勤绕行" if not net.customProfile and net.industry=="coffee" else "顺路绕行", "ids": scores.ids(best),
                     "gain": int(scores.gain[best]), "rent": float(scores.rent[best])})
     context = evidence(net, settings, data.candidates)
     quality = np.array([context["sites"][p.id]["factor"] for p in data.candidates])
@@ -466,12 +531,39 @@ def solve(net: Network, settings: Settings) -> dict:
     context.update(coverageValue=float(totals[best]), balancedValue=float(totals[balanced]))
     routes = scores.routes()
     preferred, alternative = scores.plan(best), scores.plan(balanced)
-    active = alternative if s.strategy == "balanced" else preferred
+    summarize = _earnings(scores, s)
+    metrics = {i: m for i in ranked if (m := summarize(i))}
+    def profit_key(i):
+        row = metrics[i]
+        return (-row["monthly"], *(row[key] if row[key] is not None else float("inf") for key in ("gap", "payback")))
+
+    ceiling = s.limits.maxNeeded if s.limits else None
+    within = [i for i, m in metrics.items() if ceiling is None or
+              (m["needed"] is not None and m["needed"] <= ceiling)]
+    profitable = sorted((i for i in within if metrics[i]["monthly"] > 0), key=profit_key)
+    reason = "" if profitable else (
+        "开店数量为 0，仅评估已有门店。" if not s.count else
+        "没有满足条件且能新增覆盖的组合。" if not ranked else
+        "请先确认候选铺位的经营参数，并检查出租状态。" if not metrics else
+        "建议备款超出上限或开店费用未填全。" if not within else
+        "分流后没有月结余为正的可行组合，建议暂缓开店。")
+    if reason and s.strategy == "profit" and ranked:
+        warnings.append(reason)
+    def profit_plan(i):
+        return {**scores.plan(i), "earnings": metrics[i]}
+    profit = profit_plan(profitable[0]) if profitable else scores.plan(scores.index[()])
+    if profitable:
+        context["profitValue"] = float(totals[profitable[0]])
+    active = profit if s.strategy == "profit" else alternative if s.strategy == "balanced" else preferred
+    if s.strategy == "profit":
+        plans = [profit_plan(i) for i in profitable[:10]]
     second = plans[1] if len(plans) >= 2 else None
     # These alternatives use the active objective and every feasible row.
     # A rejected shop's best portfolio can fall well outside the top ten.
     order = sorted(ranked, key=lambda i: -totals[i]) if s.strategy == "balanced" else ranked
-    runner_up = scores.plan(order[1]) if len(order) > 1 else None
+    if s.strategy == "profit":
+        order = profitable
+    runner_up = (profit_plan if s.strategy == "profit" else scores.plan)(order[1]) if len(order) > 1 else None
     challengers = {}
     for j, p in enumerate(data.candidates):
         selected = p.id in active["ids"]
@@ -483,12 +575,22 @@ def solve(net: Network, settings: Settings) -> dict:
         cash = {p.id: investment_window(p.id, s)[0] or 0 for p in data.candidates}
         remaining = round(s.limits.maxCapital * 100) - sum(cash[k] for k in active["ids"])
         extras = [p for p in eligible if cash[p["ids"][0]] <= remaining]
+    if s.strategy == "profit":
+        viable = {k for i in order for k in scores.ids(i)}
+        eligible = [v for v in eligible if v["ids"][0] in viable]
+        extras = [v for v in extras if v["ids"][0] in viable]
+        if ceiling is not None and profitable:
+            # The site may fit alone but not on top of the chosen portfolio.
+            remaining = round(ceiling * 100) - round(profit["earnings"]["needed"] * 100)
+            needs = {p.id: summarize(scores.index[(i,)]) for i,p in enumerate(data.candidates)}
+            extras = [v for v in extras if (m := needs[v["ids"][0]]) is not None
+                      and m["needed"] is not None and round(m["needed"] * 100) <= remaining]
     gap = coverage_gap(routes, active, extras, s)
     checks = inspections(routes, active, runner_up, eligible, net.stores, s,
-                         _wait_trials(scores, order, totals, quality, s))
+                         _wait_trials(scores, order, totals, quality, s, profit_key))
     return {
         "alternatives": {"runnerUp": runner_up, "bySite": challengers},
-        "balanced": alternative, "context": context, "gap": gap, "inspections": checks,
+        "profit": profit, "profitReason": reason, "balanced": alternative, "context": context, "gap": gap, "inspections": checks,
         "best": preferred, "second": second,
         "baseline": scores.plan(scores.baseline(s)), "singles": singles, "plans": plans,
         "total": len(data.pairs), "existing": int(scores.old.sum()),

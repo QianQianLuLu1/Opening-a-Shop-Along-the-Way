@@ -45,7 +45,8 @@ def prepare():
         from dotenv import dotenv_values
 
         values = dotenv_values(env_file, encoding="utf-8-sig", interpolate=False)
-        for key in ("PORT", "AMAP_QPS", "AMAP_MAX_REQUESTS", "MAX_REMOTE_CALLS_PER_MINUTE"):
+        for key in ("PORT", "AMAP_QPS", "AMAP_MAX_REQUESTS", "MAX_REMOTE_CALLS_PER_MINUTE",
+                    "SHUNLU_TEAM", "SHUNLU_DATA_DIR", "SHUNLU_SIGNUP_CODE"):
             if values.get(key) is not None:
                 os.environ.setdefault(key, values[key])
     port = os.environ.get("PORT", "8000").strip()

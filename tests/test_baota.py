@@ -190,15 +190,18 @@ def test_deployment_zip_has_only_public_runtime_files(tmp_path):
             "宝塔部署说明.md", "requirements.txt",
             ".env.example", "THIRD_PARTY_NOTICES.txt",
         }
-        assert {"shunlu/server/main.py", "shunlu/dist/index.html", "shunlu/dist/amap.html"} <= names
+        assert {"shunlu/server/main.py","shunlu/server/team.py","shunlu/server/webdav.py",
+                "shunlu/dist/index.html", "shunlu/dist/amap.html","shunlu/dist/field-sw.js"} <= names
         assert all(name.endswith(".py") for name in names if name.startswith("shunlu/server/"))
         assert all(item.external_attr >> 16 & 0o004 for item in archive.infolist())
         dependencies = archive.read("shunlu/requirements.txt").decode("utf-8-sig").split()
         assert "python-dotenv==1.2.4" in dependencies
         assert all("==" in dep for dep in dependencies)
         settings = archive.read("shunlu/.env.example").decode()
+        assert "SHUNLU_TEAM" in settings
         assert "PORT=8000" in settings and "KEY" not in settings and "SECURITY_CODE" not in settings
         proxy = archive.read("shunlu/nginx.conf.example").decode()
+        assert "client_max_body_size 64m" in proxy
         assert proxy.count("server localhost:8000;") == 1
         assert proxy.count("proxy_pass http://shunlu_backend;") == 3
         assert "proxy_set_header Host $http_host;" in proxy and "proxy_set_header X-Forwarded-Proto $scheme;" in proxy

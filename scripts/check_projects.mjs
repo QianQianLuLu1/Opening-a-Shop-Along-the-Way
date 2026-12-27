@@ -17,6 +17,22 @@ assert.throws(()=>mod.readShop({id:'P02',name:'坏数据',lng:11}))
 assert.throws(()=>mod.readShop({id:'__proto__',name:'坏数据'}))
 console.log('项目独立比铺与缺失数据通过')
 
+assert.deepEqual(mod.missingCosts(b,{}),[])
+assert.deepEqual(mod.missingCosts({...a,transfer:0,deposit:undefined},{maxPayback:12}),[])
+assert.deepEqual(mod.missingCosts({...a,transfer:0,deposit:undefined},{maxCapital:0}),['可退押金'])
+assert.deepEqual(mod.missingCosts(a,{fullCapital:true}),[])
+assert.deepEqual(mod.missingCosts(a,{maxCapital:200000,fullCapital:true}),['首批进货','预付租金','开业推广','周转储备'])
+assert.deepEqual(mod.missingCosts({...a,stock:0,promotion:0,reserve:0},{profit:true,maxNeeded:200000}),['预付租金'])
+for(const availability of ['leased','unavailable','expired']){
+ const trial=mod.trialRent({...a,availability},15000)
+ assert.equal(trial.availability,availability)
+ assert.equal(mod.unavailable(trial),true)
+}
+assert.equal(mod.trialRent({...a,validUntil:'2020-01-01'},10000).availability,'expired')
+assert.equal(mod.trialRent(a,10000).availability,'unknown')
+assert.deepEqual(mod.trialRent(a,a.rent),a)
+console.log('按筛选条件补齐费用与试算租金时保留不可租状态通过')
+
 const extra=mod.parseImport(project,'shops','编号,铺位名称,月租,出租状态\nP03,东店,12000,确认在租')
 assert.equal(extra.shops.at(-1).id,'P03')
 assert.equal(project.shops.length,2)
@@ -74,6 +90,9 @@ console.log('零投入、无回本、缺失押金及分币边界通过')
 const dir = new URL('../docs/templates/',import.meta.url)
 const writeTemplates=process.argv.includes('--write-templates')
 if(writeTemplates)mkdirSync(dir,{recursive:true})
+const listing=new URL('招租导入模板.csv',dir)
+if(writeTemplates)writeFileSync(listing,mod.listingTemplate())
+assert.equal(readFileSync(listing,'utf8').replace(/\r?\n/g,'\n'),mod.listingTemplate().replace(/\r?\n/g,'\n'))
 for(const kind of Object.keys(mod.csvColumns)){
  const name=mod.sectionTitles[kind]+'导入模板.csv'
  const file=new URL(name,dir)
@@ -87,7 +106,7 @@ for(const kind of Object.keys(mod.csvColumns)){
 }
 assert.match(mod.financialAnswer(project,'A 店回本？',{P01:'A'}),/P01（地图 A）.*12 个月/)
 assert.doesNotMatch(mod.financialAnswer(project,'A 店回本？',{P01:'A'}),/P02/)
-console.log('三个下载模板、往返导入与经营助手映射通过')
+console.log((Object.keys(mod.csvColumns).length+1)+' 个下载模板、往返导入与经营助手映射通过')
 
 const header='类型,编号,日期,时段,人次,来源'
 const bulk=[header]

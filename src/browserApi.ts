@@ -1,6 +1,6 @@
 import {solve,refreshDemo} from './browserEngine'
 import {localRequest,inspectionText,explainEdit,fieldReport,applyOffers,applyLimit,normalize} from './agent'
-import {Data,Settings,Network,label,Industry,currentPlan,profiles,gapSummary,existingSummary} from './types'
+import {Data,Settings,Network,label,Industry,currentPlan,strategyName,profiles,gapSummary,existingSummary} from './types'
 import {decisionReason} from './scenarios'
 
 const seed=(industry:Industry='coffee')=>(window as unknown as {__SHUNLU_CASE__:Record<Industry,{network:Network,settings:Settings}>}).__SHUNLU_CASE__[industry]
@@ -9,7 +9,8 @@ function parse(text:string, settings:Settings, n:Network){
  const q=text.replace(/\s+/g,'').replace(/[零一二两三四五六七八九]/g,k=>String('零一二三四五六七八九'.indexOf(k==='两'?'二':k)))
  if(/重置|恢复默认/.test(q))return structuredClone(seed(n.industry).settings)
  if(/切换|换成|改用|采用|查看|使用|选择/.test(q)){
-   if(/综合/.test(q))s.strategy='balanced'
+   if(/盈利优先/.test(q)&&Object.values(s.business??{}).some(x=>x.projection))s.strategy='profit'
+   else if(/综合/.test(q))s.strategy='balanced'
    else if(/覆盖优先/.test(q))s.strategy='coverage'
  }
  const count=q.match(/(?:开|选|留|最多|只要|只做|不超过|调回|改为|改成|^)(?:至多|最多)?(\d+)家/)
@@ -44,13 +45,18 @@ function parse(text:string, settings:Settings, n:Network){
 function invested(f:Data['result']['finance'][number]){
  if(f.investment==null)return f.id+' 店待补充装修、设备、加盟与转让费用。'
  const months=f.payback?.[1],roi=f.annualRoi?.[1]
- return f.id+' 店启动资金 '+(f.capital==null?'待补充押金':f.capital.toLocaleString('zh-CN')+' 元')+
+ return f.id+' 店基础启动资金 '+(f.capital==null?'待补充押金':f.capital.toLocaleString('zh-CN')+' 元')+
+   '，完整开店资金 '+(f.fullCash==null?'待补充':f.fullCash.toLocaleString('zh-CN')+' 元')+
    '，基准月结余 '+f.base+' 元，回本期 '+(months==null?'无法回本':months+' 个月')+
    '，静态年回报率 '+(roi==null?'不适用':roi+'%')+'。'+(f.conservative<0?'订单减少 20% 后亏损。':'')
 }
 function explanation(q:string,data:Data,focusSite?:string){
  const {settings:s,result:r,network:n}=data
  const b=currentPlan(data),alt=r.alternatives?r.alternatives.runnerUp:label(b)===label(r.best)?r.second:r.best
+ if(/盈利优先|最赚钱|盈利推荐/.test(q)){
+   const e=r.profit.earnings
+   return !e?r.profitReason:'盈利优先选 '+label(r.profit)+'，分流后稳定月结余 '+e.monthly.toLocaleString('zh-CN')+' 元。'
+ }
  if(/回本|投资回报|启动资金|经营风险|对比铺位|比较铺位/.test(q)){
    const ids=q.toUpperCase().match(/(?<![A-Z0-9])[A-T](?![A-Z0-9]|口)/g)??b.ids
    return r.finance.filter(f=>!ids.length||ids.includes(f.id)).map(invested).join('')||'请先在铺位对比中补充经营资料。'
@@ -94,7 +100,7 @@ function explanation(q:string,data:Data,focusSite?:string){
 }
 function printout(data:Data){
  const {result:r,settings:s}=data
- return ['# 顺路开店 · 扩店决策书','杭州钱江新城 · 浏览器合成案例，不能用于签约。','业态为'+profiles[data.network.industry].name+'，当前采用'+(s.strategy==='balanced'?'综合权衡':'覆盖优先')+'。','## 双方案对照',explanation('双方案',data),explanation('配套',data),'## 比选结果',
+ return ['# 顺路开店 · 扩店决策书','杭州钱江新城 · 浏览器合成案例，不能用于签约。','业态为'+profiles[data.network.industry].name+'，当前采用'+strategyName[s.strategy]+'。',...(s.strategy==='profit'?[explanation('盈利优先',data)]:[]),'## 双方案对照',explanation('双方案',data),explanation('配套',data),'## 比选结果',
  '预算 '+s.budget+' 元，最多开 '+s.count+' 家，允许额外绕行 '+s.limit+' 秒。已有门店覆盖 '+r.existing+'/'+r.total+' 条。',explanation('次选',data),
  '## 未覆盖路线与扩店假设',gapSummary(data),
  '## 比选方法', ...r.methods.map(m=>'- '+m.label+'，'+(m.ids.join(' + ')||'暂缓开店')+'，新增 '+m.gain+' 条。'),
@@ -114,7 +120,7 @@ export function offline(path:string,body:unknown){
    const data=structuredClone(seed((new URLSearchParams(path.split('?')[1]).get('industry')||'coffee') as Industry))
    return {...data,result:solve(data.network,data.settings)}
  }
- if(!req?.network||req.network.source!=='demo')throw Error('此版本仅计算合成案例')
+ if(!req?.network||req.network.source!=='demo')throw Error('离线时地图仅计算合成案例')
  const n=path==='analyze'?refreshDemo(req.network):req.network
  const intent=path==='chat'?localRequest(req.text!,req.settings,n,parse,req.focusSite):undefined
  const s=intent?.settings??req.settings
@@ -135,6 +141,6 @@ export function offline(path:string,body:unknown){
  }
  if(path==='report')return {markdown:printout(data)}
  if(path==='analyze')return data
- throw Error('请在完整版中连接高德')
+ throw Error('请联网访问网站后连接高德')
 }
 

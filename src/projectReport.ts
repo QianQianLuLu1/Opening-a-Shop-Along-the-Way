@@ -1,6 +1,7 @@
-import {profiles} from './types'
+import {profileFor} from './types'
+import {projectYear,reviewFor} from './forecast'
 import {funding} from './businessMath'
-import {amount,availabilityLabels,costFields,demographicLabels,groups,ages,mean,metrics,periodText,ratioText,weekend,yuan,type Project} from './project'
+import {compareFlow,assessmentText,independentRanking,amount,availabilityLabels,costFields,demographicLabels,groups,ages,mean,metrics,periodText,ratioText,weekend,yuan,type Project} from './project'
 
 export function download(file:string,content:string){
  const ext=file.split('.').at(-1)
@@ -15,7 +16,8 @@ const safe=(v:string)=>v.replace(/[|<>\r\n\\\[\]*\x60]/g,' ')
 export function projectReport(p:Project,append=false){
  const rows=metrics(p)
  const lines=[(append?'## 项目经营附录 · ':'# 选址经营决策书 · ')+safe(p.name),
-    safe(p.city)+' · '+safe(p.area)+' · '+profiles[p.industry].name+' · '+(p.demo?'合成演示，金额与客流仅供试算。':'用户录入资料，签约前请核实。'),
+    safe(p.city)+' · '+safe(p.area)+' · '+safe(profileFor(p).name)+' · '+(p.demo?'合成演示，金额与客流仅供试算。':'用户录入资料，签约前请核实。'),
+    ...(p.customProfile?['自定义业态 · '+profileFor(p).from+' → '+profileFor(p).to+'，竞品关键词 '+safe(p.customProfile.rival)+'，周边配套 '+p.customProfile.amenities.join('、')+'。默认权重为覆盖 '+p.customProfile.priorities.coverage+'、配套 '+p.customProfile.priorities.amenities+'、竞争 '+p.customProfile.priorities.competition+'。']:[]),
     '月租预算 '+yuan(p.budget)+'，最多开 '+p.count+' 家。'+(p.summary?'上次路线测算 '+safe(p.summary)+'。':'尚未核对步行路线。'),
     '经营目标 · 回本期 '+(p.goals.months??'未设')+' 个月，资金上限 '+(p.goals.cash==null?'未设':yuan(p.goals.cash))+'，最低客流 '+(p.goals.minFlow??'未设')+' 人次 / 15 分钟，同业上限 '+(p.goals.maxRivals??'未设')+' 家。',
     '## 开店资金与静态回本',
@@ -24,10 +26,25 @@ export function projectReport(p:Project,append=false){
  for(const {shop:s,finance:f} of rows){
    lines.push('|'+[s.id+' '+safe(s.name),yuan(s.rent),yuan(funding(s).investment),yuan(funding(s).capital),f?f.breakEven??'无法保本':'待核',yuan(f?.base),periodText(f),ratioText(f?.annualRoi?.[1])].join('|')+'|')
  }
+ if(p.markets.length){
+    lines.push('## 商圈数据','各项按记录中的统计范围解读，不直接折算为订单。')
+    for(const m of p.markets)lines.push('- '+safe(m.scope)+' · '+m.date+' · '+safe(m.source)+'　常住人口 '+amount(m.residents)+'，办公人口 '+amount(m.workers)+'，均次消费 '+yuan(m.spend)+'，客流 '+amount(m.people)+(m.period?'（'+safe(m.period)+'）':''))
+ }
+ if(!append&&p.applied?.rules.profit){
+   const {plans,reason}=independentRanking(p,p.applied.rules)
+   lines.push('## 盈利优先 · 独立比铺',reason||'未核实真实路线，按分流后稳定月结余排序。')
+   for(const {ids,earnings:e} of plans.slice(0,3))lines.push('- '+ids.join(' + ')+'　预计月营收 '+yuan(e.revenue)+'，月结余 '+yuan(e.monthly)+'，首年缺口 '+yuan(e.gap)+'，建议备款 '+yuan(e.needed)+'，静态回本（月） '+amount(e.payback))
+ }
  if(p.applied){
    const {rules:r,at,ids}=p.applied
    lines.push('已采用筛选 · '+at+' · 单店通过 '+(ids.join('、')||'无')+'。组合另受店数与总预算限制。',
-      [r.availableOnly?'仅确认在租':'不限出租状态',r.maxPayback==null?'不限回本期':'回本期不超过 '+r.maxPayback+' 个月',r.maxCapital==null?'不限启动资金':'启动资金合计不超过 '+yuan(r.maxCapital),r.weighted?'按起点共同时段客流加权':'未采用客流加权'].join('，')+'。')
+      [r.availableOnly?'仅确认在租':'排除不可租、已出租及失效的铺位',...(r.profit&&r.maxNeeded!=null?['建议备款合计不超过 '+yuan(r.maxNeeded)]:[]),r.maxPayback==null?'不限回本期':'回本期不超过 '+r.maxPayback+' 个月',r.maxCapital==null?'不限启动资金':(r.fullCapital?'完整开店资金':'基础启动资金')+'合计不超过 '+yuan(r.maxCapital),r.weighted?'按起点共同时段客流加权':'未采用客流加权'].join('，')+'。')
+ }
+ if(p.shops.length>=2&&p.flow.some(x=>x.kind==='shop')){
+   const fair=compareFlow(p.flow,p.shops.map(x=>x.id))
+   lines.push('## 门前客流 · 共同时段对比',fair.common.length?'按工作日、周末分别匹配 15 分钟起始时段，各时段均值等权计算。共同采样 '+fair.common.length+' 个时段。':'没有共同时段，请先补采。未记录的时段不按零人次计算。')
+   for(const row of fair.rows)lines.push('- '+row.id+' · '+(row.value==null?'待补采':amount(row.value)+' 人次 / 15 分钟')+
+     '，可比 '+row.count+' / '+row.observed+' 次，'+row.dates.length+' 天。'+(row.missing.length?'待补采 '+row.missing.slice(0,8).join('、')+(row.missing.length>8?' 等 '+row.missing.length+' 个时段':'')+'。':''))
  }
  const origins=p.flow.filter(x=>x.kind==='origin')
  if(origins.length)lines.push('## 起点采样','共 '+origins.length+' 条起点记录，仅同日同时段的可比记录用于加权。未采集的时段不计为零。',
@@ -42,6 +59,10 @@ export function projectReport(p:Project,append=false){
      '报价来源 '+safe(s.source??'待核实')+' · '+(s.date??'日期待补充')+' · 建筑面积 '+amount(s.area)+' ㎡ · 租期 '+amount(s.lease)+' 个月。',
      Object.entries(costFields).map(([k,label])=>label+' '+yuan(s[k as keyof typeof costFields])).join('，')+'。',
      '预计每日 '+(s.orders??p.ops.orders)+' 单，客单价 '+yuan(s.price??p.ops.price)+'，单均变动成本 '+yuan(s.variable??p.ops.variable)+'，其他月固定支出 '+yuan(s.fixed??p.ops.fixed)+'，营业 '+(s.days??p.ops.days)+' 天。')
+    if(s.validUntil||s.sourceUrl)lines.push('报价有效期 '+(s.validUntil??'未注明')+'，原始链接 '+safe(s.sourceUrl??'未提供')+'。')
+    const history=p.quotes.filter(x=>x.id===s.id)
+    if(history.length)lines.push('### 报价历史',...history.map(q=>'- '+(q.date??'日期待核')+' · '+safe(q.source??'来源待核')+' · '+yuan(q.rent)+' '+(q.availability?availabilityLabels[q.availability]:'')+
+       (q.payment?' · '+safe(q.payment):'')+(q.validUntil?' · 有效至 '+q.validUntil:'')+(q.sourceUrl?' · '+safe(q.sourceUrl):'')))
     if(f)lines.push('保守 / 基准 / 乐观月结余 '+[f.conservative,f.base,f.optimistic].map(yuan).join(' / ')+'。回本期 '+[0,1,2].map(i=>periodText(f,i)).join(' / ')+'。年回报率 '+[0,1,2].map(i=>ratioText(f.annualRoi?.[i])).join(' / ')+'。')
     const list=p.flow.filter(x=>x.kind==='shop'&&x.id===s.id)
     const dates=[...new Set(list.map(x=>x.date))].sort()
@@ -50,10 +71,25 @@ export function projectReport(p:Project,append=false){
         '日均趋势（最近 14 个采样日） · '+dates.slice(-14).map(day=>day+' '+amount(mean(list.filter(x=>x.date===day)))).join('，'))
     }
     if(audience)lines.push('画像来源 '+safe(audience.source)+' · '+audience.date+' · 均次消费 '+yuan(audience.spend)+'。'+[...ages,...groups].filter(k=>audience[k]!=null).map(k=>demographicLabels[k]+ratioText(audience[k])).join('，'))
+    const year=projectYear(s,p.ops),review=reviewFor(p,s.id)
+    lines.push('资金细项 · 首批进货 '+yuan(s.stock)+'，预付租金 '+yuan(s.prepaid)+'，开业推广 '+yuan(s.promotion)+'，周转储备 '+yuan(s.reserve)+'。',
+       '完整开店资金 '+yuan(funding(s).fullCash)+'，首年额外缺口 '+yuan(year.gap)+'，建议备款 '+yuan(year.needed)+'。',
+       '自定分流 '+(s.loss??0)+'%，稳定月结余 '+yuan(year.stable?.profit)+'。')
+    if(s.stress)lines.push('已采用压力假设 · 第 '+s.stress.from+' 月涨租 '+s.stress.rentRise+'%，月新增人工 '+yuan(s.stress.labor)+'，单均成本涨幅 '+s.stress.unitRise+'%，税费占营收 '+s.stress.tax+'%。')
+    if(year.needed!=null)lines.push('前 12 个月订单达成率（%） '+year.input.curve.join(' / ')+'。','每月净现金流（元） '+year.months.map(m=>amount(m.net)).join(' / ')+'。')
+    if(review.launch||review.rows.length){
+       lines.push('### 经营复盘','开业预测 '+(review.launch?.start??'未保存')+'，开业后累计利润 '+(review.launch?yuan(review.total):'待核')+'，回本进度 '+ratioText(review.progress)+'。'+(review.missed?'缺 '+review.missed+' 个月，累计值只包含已录入记录。':''))
+       for(const {actual:a,forecast:pred,diff} of review.rows)lines.push('- '+a.month+'　'+a.orders+' 单，营业额 '+yuan(a.revenue)+'，总成本 '+yuan(a.cost)+'，实际利润 '+yuan(a.profit)+'，预测 '+yuan(pred?.profit)+'，差额 '+yuan(diff)+'。')
+    }
+    lines.push('押付方式 '+safe(s.payment??'待核')+'，到店实勘 '+p.visits.filter(v=>v.id===s.id).length+' 次。')
+    for(const v of p.visits.filter(v=>v.id===s.id))for(const row of v.assessments??[]){
+       lines.push('- '+v.date+' '+v.time+' '+safe(v.source)+' · '+safe(assessmentText(row)))
+    }
+    for(const x of p.surveys.filter(a=>a.id===s.id))lines.push('- 竞品 '+safe(x.name)+' · '+x.date+' '+safe(x.source)+'，价格 '+yuan(x.price)+'，排队 '+amount(x.queue)+' 人，'+(x.sales==null?'销量待核':safe(x.period!)+' '+x.sales+' 单')+'。')
     if(s.note)lines.push('现场备注 · '+safe(s.note))
     for(const x of risks)lines.push('- '+x.level+' · '+x.title+'。'+x.text)
  }
- lines.push('## 签约前复核','- 核实招租、产权、转让费、物业费和押金返还条件。','- 在高峰和低峰重复观察门前客流、入口与排队。','- 以上为静态假设，未计开业爬坡、融资成本及税费变化。人次与样本路线均不能直接推算订单。')
+ lines.push('## 签约前复核','- 核实招租、产权、转让费、物业费和押金返还条件。','- 在高峰和低峰重复观察门前客流、入口与排队。','- 静态回本采用稳定单量。现金流另计自定达成率、分流和预付抵扣，未计融资，税费仅按填写的比例估算。人次与样本路线均不能直接推算订单。')
  return lines.join('\n\n').replace(/\|\n\n\|/g,'|\n|')
 }
 

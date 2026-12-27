@@ -6,11 +6,11 @@ import httpx
 from playwright.sync_api import expect, sync_playwright
 
 from scripts.check_initial_sites import places
-from scripts.check_online_ui import SDK, LOCA, local_service, providers
+from scripts.check_online_ui import SDK, LOCA, local_service, providers, llm_transport
 from scripts.check_v5 import check
 
 
-def check_link(browser, origin):
+def check_link(browser, origin, custom=False):
     page = browser.new_page(locale='zh-CN', reduced_motion='reduce', service_workers='block',
                             viewport={"width": 1440, "height": 900})
     page.set_default_timeout(7500)
@@ -43,7 +43,16 @@ def check_link(browser, origin):
     field('项目名称').fill('联调实勘')
     field('城市').fill('杭州')
     field('商圈').fill('联调广场')
+    if custom:
+        btn('自定义业态').click()
+        field('业态名称').fill('宠物护理')
+        field('竞品关键词').fill('宠物店')
+        field('周边配套一').select_option(label='诊所')
+        field('覆盖权重').fill('45')
+        field('竞争权重').fill('35')
     btn('下一步').click()
+    if custom:
+        field('预计日订单').fill('164')
     field('总月租预算').fill('31000')
     field('最多开店数').fill('1')
     field('绕行上限（秒）').fill('145')
@@ -62,6 +71,8 @@ def check_link(browser, origin):
     expect(cell('A 名称')).to_have_value('北门铺')
     expect(cell('B 月租（元）')).to_have_value('25000')
     expect(cell('用高德自动补充候选点')).not_to_be_checked()
+    if form.get_by_role('button',name='更换密钥').count():
+        form.get_by_role('button',name='更换密钥').click()
     cell('Web 服务 Key').fill('web-ok')
     cell('JS API Key').fill('js1')
     cell('JS 安全密钥').fill('security-js1')
@@ -84,6 +95,14 @@ def check_link(browser, origin):
     assert all(s not in json.dumps(first,ensure_ascii=False) for s in ('web-ok','security-js1','联调实勘','待核地块','内部记录'))
     assert [first['settings'][k] for k in ('count','budget','limit')] == [1,31000,145], first['settings']
     assert not first['settings'].get('limits') and not first['settings'].get('business')
+    if custom:
+        assert first['customProfile']['name']=='宠物护理'
+        assert first['customProfile']['amenities']==['诊所','公交站']
+        assert first['settings']['orders']==164
+        assert first['settings']['priorities']==dict(coverage=45,amenities=20,competition=35)
+        expect(page.locator('.brief-line').first).to_contain_text('宠物护理')
+    else:
+        assert not first.get('customProfile')
     btn('铺位对比').click()
     expect(output).to_contain_text('已关联 2 处地图点位')
     expect(output).to_contain_text('联调实勘')
@@ -106,14 +125,64 @@ def check_link(browser, origin):
     project = dl.value.path().read_text('utf8')
     assert all(s not in project for s in ('js1','web-ok','联调大厦','联调站','"network"','"route"','"times"','"securityCode"'))
     assert len(json.loads(project)['project']['shops']) == 3
+    if custom:
+        assert json.loads(project)['project']['customProfile']==first['customProfile']
+        btn('关闭窗口').click()
+        btn('预览推荐条件').click()
+        page.locator('.v5-dialog').get_by_role('button',name='盈利优先',exact=True).click()
+        field('确认经营假设').check()
+        btn('查看预览').click()
+        expect(page.locator('.v5-dialog .earning-summary')).to_be_visible()
+        assert simulations[-1]['network']['customProfile']==first['customProfile']
+        assert simulations[-1]['settings']['business']['A']['projection']['loss']==0
+        assert '内部记录' not in json.dumps(simulations[-1],ensure_ascii=False)
+        btn('确认应用').click()
+        output.get_by_role('button',name='经营参数',exact=True).click()
+        field('竞品关键词').fill('宠物美容')
+        btn('保存参数').click()
+        expect(output).to_contain_text('独立比铺')
+        expect(output).not_to_contain_text('已关联 2 处地图点位')
     page.reload()
     expect(output).to_contain_text('联调实勘')
     expect(output).to_contain_text('独立比铺')
     btn('决策报告').click()
     expect(output).to_contain_text('北门铺')
     expect(output).not_to_contain_text('钱江新城')
+    if custom:
+        check_photo(page,origin)
     assert len(requests) == 2 and not errors, errors
     page.close()
+
+
+def check_photo(page,origin):
+    """The browser compresses locally and our actual API sends a single in-memory JPEG."""
+    received=[]
+    async def capture(base,key,payload):
+        assert base=="https://photos.example.org/v1" and key=="synthetic-test-key"
+        content=payload["messages"][1]["content"]
+        assert len(content)==2 and content[1]["image_url"]["url"].startswith("data:image/jpeg;base64,/9j/")
+        assert not any(s in json.dumps(payload,ensure_ascii=False) for s in ("联调实勘","北门铺","内部记录"))
+        received.append(payload["model"])
+        answer=dict(visibility="照片不足",sign="待核查",obstructions="树木",access="看不清",
+                    frontage="无法判断",retake="从正面补拍")
+        return httpx.Response(200,json={"choices":[{"message":{"content":json.dumps(answer)}}]})
+    with patch.object(llm_transport,"post_chat",capture):
+        current=page.request.get(origin+"/api/status").json()["llmConfig"]
+        response=page.request.post(origin+"/api/llm/config",headers={"X-LLM-Revision":current["revision"]},
+            data=dict(apiKey="synthetic-test-key",baseUrl="https://photos.example.org/v1",model="local-test",storage="browser"))
+        assert response.ok
+        btn=lambda text: page.get_by_role("button",name=text,exact=True)
+        btn("铺位对比").click()
+        btn("实勘与报价").click()
+        page.get_by_label("添加并核查照片").set_input_files(dict(name="test.png",mimeType="image/png",buffer=page.screenshot()))
+        btn("AI 辅助核查").click()
+        expect(page.locator(".photo-consent")).to_contain_text("photos.example.org")
+        assert not received
+        btn("确认发送这张照片").click()
+        expect(page.get_by_label("补拍与核实建议",exact=True)).to_have_value("从正面补拍")
+        assert received==["local-test"]
+        btn("已核对，采用记录").click()
+        expect(page.locator(".photo-note")).to_contain_text("从正面补拍")
 
 
 if __name__ == '__main__':
@@ -122,7 +191,8 @@ if __name__ == '__main__':
         browser = pw.chromium.launch(channel="msedge", headless=True)
         try:
             check_link(browser, url)
+            check_link(browser, url, custom=True)
             check(browser, url)
         finally:
             browser.close()
-    print('V5 完整版项目创建、地图关联、条件试算、撤销、离线恢复和资料隔离通过')
+    print('项目创建、自定义业态、地图关联、条件试算、撤销、离线恢复、单张照片与资料隔离通过')

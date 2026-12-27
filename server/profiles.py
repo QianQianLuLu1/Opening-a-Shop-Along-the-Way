@@ -1,5 +1,5 @@
 """Business scenarios. Financial defaults are user-editable teaching assumptions."""
-from .models import Industry, Settings
+from .models import Industry, Settings, CustomProfile
 
 # AMap's published POI classification table (V1.06), grouped by our query
 # vocabulary. A parent code ending in 00 includes its more specific subtypes.
@@ -40,6 +40,12 @@ PROFILES = {
                         amenities=("社区服务", "快递站"),
                         finance=dict(price=25, variable=18, fixed=18000, orders=230)),
 }
+
+
+def profile_for(industry: Industry, custom: CustomProfile | None = None) -> dict:
+    if custom is None:
+        return PROFILES[industry]
+    return {**custom.model_dump(), "target": "与".join(custom.destinations)}
 
 
 def defaults(industry: Industry) -> Settings:

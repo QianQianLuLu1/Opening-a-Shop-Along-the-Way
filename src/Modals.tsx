@@ -7,7 +7,7 @@ import {parseSiteCSV,siteId} from './siteDraft'
 import {Check, X,ArrowRight,ClipboardEdit,CircleAlert} from 'lucide-react'
 import {useApp,standAlone} from './store'
 import {ComparisonTable,SiteEvidence} from './Decision'
-import {allPoints,profiles,label,money,duration,Point,Settings} from './types'
+import {allPoints,profileFor,label,money,duration,Point,Settings} from './types'
 import './dialogs.css'
 import {Online,PlaceDetails} from './Online'
 import {FootfallEditor} from './Footfall'
@@ -126,7 +126,7 @@ function ModalBody({state,closing}:{state:ReturnType<typeof useApp.getState>,clo
  else if(modal==='footfall')content=<FootfallEditor network={n} disabled={locked}/>
  else if(modal==='trace')content=<>
   <p>{n.city} · {n.area}　{n.source==='demo'?'合成街区':'高德开放平台在线检索'}</p>
-  {line(profiles[n.industry].from+'与'+profiles[n.industry].to,n.exits.length+' × '+n.offices.length)}
+  {line(profileFor(n).from+'与'+profileFor(n).to,n.exits.length+' × '+n.offices.length)}
   {line('直达不超过 15 分钟的样本',r.total+' 条')}
   {line('已有门店与候选位置',n.stores.length+' 家 · '+n.candidates.length+' 处')}
   {line('可行开店组合',r.checked+' 组')}
@@ -204,7 +204,7 @@ function ModalBody({state,closing}:{state:ReturnType<typeof useApp.getState>,clo
     <p>以上为本轮测算。更改租金后点击应用查看新结果。</p>{submit('应用报价并重算')}</form>
     <button className="secondary" disabled={locked} onClick={()=>state.openReview(id)}><ClipboardEdit size={15}/>记录等待与报价</button>
     <button className="secondary" disabled={locked} onClick={()=>{change({exclude:excluded?s.exclude.filter(v=>v!==id):[...s.exclude,id]},excluded?'已恢复此点并复算':'已排除此点并复算');show()}}>{excluded?'重新纳入选址':'排除此点并重算'}</button>
-    </>:<>{line('点位类型',n.exits.includes(point)?profiles[n.industry].from:n.stores.includes(point)?'已有门店':n.offices.includes(point)?profiles[n.industry].to:n.amenities.includes(point)?point.group:point.observed?'观察名单':'竞品门店')}
+    </>:<>{line('点位类型',n.exits.includes(point)?profileFor(n).from:n.stores.includes(point)?'已有门店':n.offices.includes(point)?profileFor(n).to:n.amenities.includes(point)?point.group:point.observed?'观察名单':'竞品门店')}
     {n.source==='demo'&&<>{point.hours&&line('营业时间',point.hours)}{point.rating!=null&&line('评分',point.rating)}</>}
     {n.stores.includes(point)&&<>
       {(s.waitSeconds?.[id]!=null||s.observedSites?.includes(id))&&

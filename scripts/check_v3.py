@@ -303,7 +303,7 @@ if __name__=="__main__":
     parser.add_argument("--standalone",action="store_true")
     args=parser.parse_args()
     if args.standalone:
-        args.url=(Path(__file__).resolve().parents[1]/'deliverables/V5/顺路开店-V5-浏览器演示.html').as_uri()
+        args.url=(Path(__file__).resolve().parents[1]/'deliverables/V6/顺路开店-V6-浏览器演示.html').as_uri()
     with sync_playwright() as pw:
         browser=pw.chromium.launch(channel="msedge",headless=True)
         verify(browser,args.url)

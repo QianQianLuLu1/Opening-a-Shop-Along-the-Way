@@ -68,8 +68,45 @@ class Point(_FiniteModel):
         return _currency(value)
 
 
+class Priorities(_FiniteModel):
+    coverage: int = Field(default=60, ge=0, le=100)
+    amenities: int = Field(default=20, ge=0, le=100)
+    competition: int = Field(default=20, ge=0, le=100)
+
+
+class TemplateWeights(Priorities):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+Destination = Literal["写字楼","购物中心","电影院","住宅小区","商务园区","医院","菜市场","商业街","商业广场"]
+Amenity = Literal["公交站","商务园区","便利店","购物中心","咖啡","餐厅","休闲娱乐","社区服务","快递站","诊所","医院","菜市场"]
+
+
+class CustomProfile(_FiniteModel):
+    """A project's sampling rules. Financial assumptions stay in project settings."""
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    name: str = Field(min_length=1,max_length=24,pattern=r"^[\p{L}\p{N}·＆&（）() +_-]+$")
+    rival: str = Field(min_length=1,max_length=32,pattern=r"^[\p{L}\p{N}·＆&（）() +_-]+$")
+    origin: Literal["metro","bus","mixed"]
+    destinations: list[Destination] = Field(min_length=1,max_length=2)
+    amenities: list[Amenity] = Field(min_length=1,max_length=2)
+    priorities: TemplateWeights
+
+    @model_validator(mode="after")
+    def validate_rules(self):
+        if any(len(set(items))!=len(items) for items in (self.destinations,self.amenities)):
+            raise ValueError("同一组的检索类别不能重复")
+        if self.priorities.model_fields_set!={"coverage","amenities","competition"} or not any(self.priorities.model_dump().values()):
+            raise ValueError("请填写三项权重，至少一项大于 0")
+        for label,limit in [(self.name,24),(self.rival,32)]:
+            if not any(c.isalnum() for c in label) or len(label.encode("utf-16-le"))>limit*2:
+                raise ValueError("请检查业态名称与竞品关键词")
+        return self
+
+
 class Network(_FiniteModel):
     industry: Industry = "coffee"
+    customProfile: CustomProfile | None = Field(default=None, exclude_if=lambda v: v is None)
     center: tuple[float, float] | None = None
     centerPoiId: str | None = Field(default=None, pattern=POI_ID_PATTERN)
     amenities: list[Point] = Field(default_factory=list, max_length=1000)
@@ -94,18 +131,14 @@ class Network(_FiniteModel):
 
     @model_validator(mode='after')
     def check_network(self):
+        if self.customProfile and self.source != "live":
+            raise ValueError("自定义业态需要对应的高德样本，不能套用合成案例")
         ids = [p.id for p in self.exits + self.offices + self.stores + self.candidates + self.amenities + self.competitors]
         if len(ids) != len(set(ids)):
             raise ValueError("站口、楼宇、门店和候选点的标识须彼此不同")
         if any(t is not None and not 0 <= t <= 86400 for row in self.times.values() for t in row.values()):
             raise ValueError("步行用时需为有效秒数，未知用 null")
         return self
-
-
-class Priorities(_FiniteModel):
-    coverage: int = Field(default=60, ge=0, le=100)
-    amenities: int = Field(default=20, ge=0, le=100)
-    competition: int = Field(default=20, ge=0, le=100)
 
 
 class RouteReview(_FiniteModel):
@@ -119,9 +152,43 @@ class RouteReview(_FiniteModel):
     coords: str = Field(min_length=1, max_length=96)
 
 
+class Stress(_FiniteModel):
+    model_config = ConfigDict(extra="forbid", serialize_by_alias=True)
+    rentRise: float = Field(ge=0, le=300)
+    start_month: int = Field(alias="from", ge=1, le=12)
+    labor: float = Field(ge=0, le=1e9)
+    unitRise: float = Field(ge=0, le=300)
+    tax: float = Field(ge=0, le=100)
+
+    @field_validator("rentRise", "labor", "unitRise", "tax")
+    @classmethod
+    def rounded(cls, value):
+        return _currency(value)
+
+
+class Projection(_FiniteModel):
+    """Presence means that the operator adopted these assumptions for ranking."""
+    model_config = ConfigDict(extra="forbid")
+    stress: Stress | None = Field(default=None, exclude_if=lambda v: v is None)
+    loss: float = Field(default=0, ge=0, le=100)
+    curve: list[Annotated[float, Field(ge=0, le=300)]] = Field(default_factory=lambda: [100] * 12,
+                                                               min_length=12, max_length=12)
+
+    @field_validator("curve")
+    @classmethod
+    def curve_rates(cls, rates):
+        return [_currency(x) for x in rates]
+
+    @field_validator("loss")
+    @classmethod
+    def rate(cls, value):
+        return _currency(value)
+
+
 class ShopBudget(_FiniteModel):
     """Only assumptions adopted for a calculation. Personal field data stays local."""
     model_config = ConfigDict(extra="forbid")
+    projection: Projection | None = Field(default=None, exclude_if=lambda v: v is None)
     availability: Literal["available", "unknown", "unavailable"] = "unknown"
     price: float | None = Field(default=None, ge=0, le=1e6)
     variable: float | None = Field(default=None, ge=0, le=1e6)
@@ -134,7 +201,13 @@ class ShopBudget(_FiniteModel):
     transfer: float | None = Field(default=None, ge=0, le=1e9)
     deposit: float | None = Field(default=None, ge=0, le=1e9)
 
-    @field_validator("price", "variable", "fixed", "renovation", "equipment", "franchise", "transfer", "deposit")
+    stock: float | None = Field(default=None, ge=0, le=1e9)
+    prepaid: float | None = Field(default=None, ge=0, le=1e9)
+    reserve: float | None = Field(default=None, ge=0, le=1e9)
+    promotion: float | None = Field(default=None, ge=0, le=1e9)
+
+    @field_validator("price", "variable", "fixed", "renovation", "equipment", "franchise", "transfer",
+                     "deposit", "stock", "prepaid", "reserve", "promotion")
     @classmethod
     def amount(cls, value):
         return None if value is None else _currency(value)
@@ -143,10 +216,13 @@ class ShopBudget(_FiniteModel):
 class InvestmentLimits(_FiniteModel):
     model_config = ConfigDict(extra="forbid")
     availableOnly: bool = False
+    fullCapital: bool = False
     maxPayback: int | None = Field(default=None, ge=1, le=1200)
     maxCapital: float | None = Field(default=None, ge=0, le=2e10)
 
-    @field_validator("maxCapital")
+    maxNeeded: float | None = Field(default=None, ge=0, le=1e15, exclude_if=lambda v: v is None)
+
+    @field_validator("maxCapital", "maxNeeded")
     @classmethod
     def amount(cls, value):
         return None if value is None else _currency(value)
@@ -156,7 +232,7 @@ class Settings(_FiniteModel):
     business: dict[str, ShopBudget] = Field(default_factory=dict, max_length=20, exclude_if=lambda v: not v)
     limits: InvestmentLimits | None = Field(default=None, exclude_if=lambda v: v is None)
     priorities: Priorities = Field(default_factory=Priorities)
-    strategy: Literal["coverage", "balanced"] = "coverage"
+    strategy: Literal["coverage", "balanced", "profit"] = "coverage"
     budget: float = Field(default=60000, ge=0, le=1e9)
     count: int = Field(default=2, ge=0, le=4)
     limit: int = Field(default=180, ge=0, le=3600)

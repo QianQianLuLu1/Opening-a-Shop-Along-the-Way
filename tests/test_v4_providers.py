@@ -304,3 +304,40 @@ def test_missing_names_can_use_precise_local_category_without_inventing_a_point(
                                         centerPoiId="CENTER"))
     assert [p.name for p in net.exits + net.offices + net.candidates] == ["南一口", "甲楼", "乙商场"]
     assert any("分类码" in note for note in net.warnings)
+
+
+def test_custom_profile_controls_traffic_targets_rivals_and_amenities(monkeypatch):
+    from server.models import CustomProfile, Settings
+    from server.context import evidence
+    from server.advisor import report
+    from server.engine import solve
+    custom=CustomProfile(name="宠物护理", origin="bus", destinations=["住宅小区","商业街"],
+                         rival="宠物店",amenities=["社区服务"],priorities=dict(coverage=50,amenities=35,competition=15))
+    calls=[]
+    def upstream(request):
+        q = request.url.params
+        if request.url.path == "/v5/place/detail":
+            return ok(pois=[dict(name="地标",id="CENTER",cityname="杭州",location="120,30")])
+        if request.url.path == "/v3/distance":
+            return ok(results=[dict(origin_id=i,duration=30+i) for i,_ in enumerate(q["origins"].split("|"),1)])
+        assert request.url.path=="/v5/place/around"
+        key=q["keywords"]
+        calls.append((key,q["radius"]))
+        if key=="宠物店":
+            assert "types" not in q
+            return ok(pois=[dict(name="宠物店西门",id="PET",location="120.0024,30",typecode="072100")])
+        assert "types" in q
+        pos={"公交站":"120.0001","住宅小区":"120.003","商业街":"120.005","社区服务":"120.0034"}
+        return ok(pois=[dict(name=key,location=pos[key]+",30")])
+
+    transport(monkeypatch, upstream)
+    net=asyncio.run(providers.discover("杭州","地标",[],[point("A",2,rent=10000)],idle,
+                                       centerPoiId="CENTER",custom_profile=custom,preview=idle))
+    assert net.customProfile == custom and [x.id for x in net.exits]==["T1"]
+    assert {x.name for x in net.offices}=={"商业街","住宅小区"}
+    assert calls==[("公交站","1500"),("住宅小区","1500"),("商业街","1500"),("宠物店","500"),("社区服务","500")]
+    settings=Settings(priorities=custom.priorities)
+    data=evidence(net,settings,net.candidates)
+    assert data["weights"]==[50,35,15] and data["sites"]["A"]["counts"]=={"社区服务":1}
+    assert data["sites"]["A"]["rivals"]==1
+    assert "宠物护理" in report(net, settings, solve(net,settings))

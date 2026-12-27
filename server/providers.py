@@ -15,8 +15,8 @@ import httpx
 from . import llm_transport
 from .llm_config import ModelConfig
 from .amap import AMap, AuthError, BudgetError, NetworkError, ProviderError, Throttled, remaining_calls
-from .models import POI_ID_PATTERN, Network, OnlineOptions, Point, Settings, Industry
-from .profiles import POI_TYPES, PROFILES
+from .models import POI_ID_PATTERN, Network, OnlineOptions, Point, Settings, Industry, CustomProfile
+from .profiles import POI_TYPES, profile_for
 from .amap_config import current
 
 Progress = Callable[[str], Awaitable[None]]
@@ -106,7 +106,7 @@ def _wrong_city(row: dict, city: str) -> bool:
 def _matches_type(row: dict, keyword: str) -> bool:
     # Providers sometimes omit typecode, particularly for station children.
     codes = re.findall(r"(?<![0-9])[0-9]{6}(?![0-9])", _text(row.get("typecode")))
-    if not codes:
+    if not codes or keyword not in POI_TYPES:
         return True
     for group in POI_TYPES[keyword].split("|"):
         prefix = group[:2] if group.endswith("0000") else group[:4] if group.endswith("00") else group
@@ -351,7 +351,8 @@ async def _around(api: AMap, city: str, center: Coord, keyword: str, radius: int
                   *, types_only: bool = False) -> list[dict]:
     fields = "navi,indoor,children" if keyword == "地铁站" else "navi,indoor,business"
     response = await api.rest("v5/place/around", location=_xy(center), region=city, city_limit="true",
-                              types=POI_TYPES[keyword], radius=radius, sortrule="distance",
+                              **({"types": POI_TYPES[keyword]} if keyword in POI_TYPES else {}),
+                              radius=radius, sortrule="distance",
                               page_num=1, page_size=25, show_fields=fields,
                               **({} if types_only else {"keywords": keyword}))
     if (not isinstance(response.get("pois"), list)
@@ -540,11 +541,12 @@ async def _matrix(api: AMap, net: Network, progress: Progress) -> Network:
 async def discover(city: str, area: str, stores: list[Point], candidates: list[Point], progress: Progress,
                    options: OnlineOptions | None = None, centerPoiId: str | None = None,
                    industry: Industry = "coffee", preview: Callable | None = None,
-                   supplement_candidates: bool = False) -> Network:
+                   supplement_candidates: bool = False, custom_profile: CustomProfile | None = None) -> Network:
     """Resolve a district and acquire a single scoped sample, without persistence."""
     city, area = _query(city, area)
     options = options or OnlineOptions()
-    profile = PROFILES[industry]
+    profile = profile_for(industry, custom_profile)
+    origin = custom_profile.origin if custom_profile else ("metro" if industry=="coffee" else "mixed")
     warnings = ["商圈 POI 为抽样，路线代表步行情景，不能解释为真实人数、订单或市场份额。"]
     async with _client() as client:
         api = AMap(client)
@@ -563,11 +565,13 @@ async def discover(city: str, area: str, stores: list[Point], candidates: list[P
             return await _nearby(api, city, center, keyword, options.radius, warnings, types_only=types_only)
 
         await progress(f"检索 {options.radius} 米内的出发点和{profile['target']}")
-        exits = _sample(_entrances(await nearby("地铁站"), city), "M", options.exits, center, options, warnings)
-        if not exits:
-            exits = _sample(_entrances(await nearby("地铁出入口", types_only=True), city),
-                            "M", options.exits, center, options, warnings)
-        if industry != "coffee":
+        exits = []
+        if origin != "bus":
+            exits = _sample(_entrances(await nearby("地铁站"), city), "M", options.exits, center, options, warnings)
+            if not exits:
+                exits = _sample(_entrances(await nearby("地铁出入口", types_only=True), city),
+                                "M", options.exits, center, options, warnings)
+        if origin != "metro":
             # Allocate space to both modes, backfilling a shortfall from the other.
             stops = _sample(await nearby("公交站"), "T", options.exits, center, options, warnings, exclude=exits)
             metro = min(len(exits), max(1, options.exits // 2, options.exits - len(stops)))
@@ -623,7 +627,7 @@ async def discover(city: str, area: str, stores: list[Point], candidates: list[P
         warnings.append(counts)
         warnings.append(f"首屏按同城和类别筛选后取 {len(exits)} 个起点、{len(offices)} 个目的地。"
                         "地铁出口按站轮取，目的地和自动候选按方位轮取，同类相距不足 15 米合并。")
-        net = Network(city=city, area=area, source="live", industry=industry, center=center, centerPoiId=centerPoiId,
+        net = Network(city=city, area=area, source="live", industry=industry, customProfile=custom_profile, center=center, centerPoiId=centerPoiId,
                       exits=exits, offices=offices,
                       stores=stores, candidates=candidates, competitors=competitors, warnings=warnings)
         net = await _matrix(api, net, progress)
@@ -656,7 +660,7 @@ async def _surroundings(api: AMap, net: Network, progress: Progress) -> Network:
     Keep only the projected attributes required by the current UI. The union of the
     observed sample is shared by all sites to make overlapping circles consistent.
     """
-    profile = PROFILES[net.industry]
+    profile = profile_for(net.industry, net.customProfile)
     limit = current().options.competitors
     checks = [("competition", profile["rival"])] + [(k,k) for k in profile["amenities"]]
     sampled = {p.id:list(net.sampled.get(p.id, [])) for p in net.candidates}
