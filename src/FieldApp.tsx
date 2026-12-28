@@ -5,13 +5,15 @@ import {profiles,type Industry} from './types'
 import {compareFlow,availabilityLabels,editSite,insertRow,newProject,nextCode,today,uniqueId,yuan,type Project,type Pin,type Shop,type Assessment} from './project'
 import {useProjects,startLibrary,persistPack,localWrite,localRead,selectFieldProject} from './projectStore'
 import {SurveyFields} from './Competition'
+import {OpeningChecks} from './OpeningTools'
+import {ListChecks} from 'lucide-react'
 import {Exchange} from './Exchange'
 import SyncStatus from './SyncStatus'
 
-const tabs=[['count','客流计数',Users],['visit','现场记录',ClipboardList],['rival','竞品调查',Store],['pack','实勘包',PackageOpen]] as const
+const tabs=[['count','客流计数',Users],['visit','现场记录',ClipboardList],['rival','竞品调查',Store],['checks','开店核查',ListChecks],['pack','实勘包',PackageOpen]] as const
 type Tab=(typeof tabs)[number][0]
 type Draft={
- people:number,start?:number,manual?:boolean,date?:string,time?:string,waiting?:string,queued?:number,
+ checks?:Shop['checks'],people:number,start?:number,manual?:boolean,date?:string,time?:string,waiting?:string,queued?:number,
  assessments?:Assessment[],photos:{key:string,blob:Blob}[],position?:Pin,visit:Record<string,string>,rival:Record<string,string>
 }
 const empty=():Draft=>({people:0,photos:[],visit:{},rival:{}})
@@ -250,6 +252,8 @@ function Recorder({p,site,onOpen}:{p:Project,site:Shop,onOpen:(p:Project)=>void}
      <h2>附近同业</h2><SurveyFields site={site.id} row={d.rival}/>
      <button className="v5-btn main field-save" disabled={busy}>保存竞品</button>
    </form>}
+   {tab==='checks'&&<OpeningChecks p={p} site={site} busy={busy} draft={d.checks} onDraft={checks=>update({checks})}
+     onSave={next=>void run(()=>commit(next,{checks:undefined},'已保存开店核查'))}/>}
    {tab==='pack'&&<Exchange p={p} phone onOpen={onOpen}/>}
    {error&&<p role="alert" className="v5-warn">{error}</p>}
    {note&&<p role="status" className="field-saved"><Check size={16}/>{note}</p>}

@@ -1,3 +1,4 @@
+import Planner from './Planner'
 import {ReportSupplement} from './ProjectPages'
 import {printText,projectReport} from './projectReport'
 import {useProject,openDialog} from './projectStore'
@@ -553,6 +554,7 @@ export default function Insights(props: Props) {
         <p>{network.city} · {network.area}　/　最多 {settings.count} 家　/　总月租 ≤ {fmt(settings.budget)} 元　/　额外绕行 ≤ {settings.limit} 秒</p>
         {status==='error'&&!lab&&<p className="in-alert" role="alert">未能生成报告，请检查连接后重试。</p>}
       </header>
+      {!lab&&<Planner p={project} data={props.data}/>}
       {lab ? <Lab {...props}/> : <Report key={JSON.stringify([network.city,network.area,network.source,network.candidates,props.data.settings.strategy,currentPlan(props.data).ids])} {...props}/>}
     </div>
   </div>

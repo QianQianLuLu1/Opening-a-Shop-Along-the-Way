@@ -14,8 +14,8 @@ from typing import Iterator
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "6.0.0"
-OUTPUT = ROOT / "deliverables" / "V6"
+VERSION = "7.0.0"
+OUTPUT = ROOT / "deliverables" / "V7"
 HEX_KEY = re.compile(rb"(?<![a-fA-F0-9])[a-fA-F0-9]{32}(?![a-fA-F0-9])")
 PRIVATE_KEY = re.compile(rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----|(?<![\w-])sk-[\w-]{16,}")
 
@@ -84,7 +84,7 @@ def check_web_build(picked: dict[str, Path]) -> None:
     if (f'<meta name="application-version" content="{VERSION}">' not in page
             or not worker or not worker.is_file() or b"shunlu-field-" not in worker.read_bytes()
             or b"waitSeconds" not in code or b"inspections" not in code or b"shunlu-projects-v1" not in code):
-        raise SystemExit("缺少 V6 离线采集、网页入口、本机项目、等待试算或核验功能。请执行 npm run build 并重新打包。")
+        raise SystemExit("缺少 V7 离线采集、网页入口、本机项目、等待试算或核验功能。请执行 npm run build 并重新打包。")
 
 
 def check_web_snapshot(picked: dict[str, Path], expected: dict[str, str]) -> None:
@@ -129,9 +129,10 @@ def files(wheels: Path | None, *, dist: Path | None = None) -> dict[str, Path]:
         "docs/宝塔部署说明.md", "scripts/package_baota.py",
         "scripts/check_public_ui.py", "tests/conftest.py", "scripts/check_project_online.py",
         "scripts/check_appearance.py", "scripts/check_checklist_storage.py", "scripts/check_checklist_storage.mjs",
+        "docs/V7使用指南.md", "scripts/check_v7.py", "scripts/check_v7.mjs", "scripts/public_cities.py",
         "docs/V6使用指南.md", "docs/templates/竞品导入模板.csv", "docs/templates/月报导入模板.csv",
         "scripts/check_v6.py", "scripts/check_v6.mjs", "docs/V5使用指南.md", "docs/templates/铺位导入模板.csv", "docs/templates/客流导入模板.csv",
-        "docs/templates/客群导入模板.csv", "docs/templates/商圈导入模板.csv", "docs/templates/招租导入模板.csv",
+        "docs/templates/客群导入模板.csv", "docs/templates/商圈导入模板.csv", "docs/templates/招租导入模板.csv", "docs/templates/招租线索导入模板.csv",
         "scripts/check_improvements.py",
         "scripts/check_v5.py", "scripts/check_projects.mjs", "scripts/verify_engine.py", "docs/Windows免安装.md", "docs/V4验收与演示.md",
         "docs/高德接入.md", "docs/validation.md", "scripts/online_check.py", "scripts/check_motion.py",
@@ -169,7 +170,7 @@ def files(wheels: Path | None, *, dist: Path | None = None) -> dict[str, Path]:
     package = json.loads(picked["package.json"].read_bytes())
     lock = json.loads(picked["package-lock.json"].read_bytes())
     if {package["version"], lock["version"], lock["packages"][""]["version"]} != {VERSION}:
-        raise SystemExit("项目版本与 V6 发布版本不一致，请核对 package.json 和 package-lock.json。")
+        raise SystemExit("项目版本与 V7 发布版本不一致，请核对 package.json 和 package-lock.json。")
     check_web_snapshot(picked, current_web_hashes())
     for line in picked[".env.example"].read_text(encoding="utf-8-sig").splitlines():
         key, _, value = line.partition("=")
@@ -183,7 +184,11 @@ def files(wheels: Path | None, *, dist: Path | None = None) -> dict[str, Path]:
 def web_notices() -> bytes:
     """Preserve npm notices in the offline page and both ZIP editions."""
     packages = json.loads((ROOT / "package-lock.json").read_bytes())["packages"]
-    lines = ["顺路开店 · 前端组件和许可"]
+    lines = ["顺路开店 · 数据和前端组件许可", "",
+             "城市参考数据来自 GeoNames（https://www.geonames.org/）。",
+             "来源 https://download.geonames.org/export/dump/cities15000.zip",
+             "依据 CC BY 4.0（https://creativecommons.org/licenses/by/4.0/）筛选、整理并转换为城市索引。",
+             "更新日为条目修改日，人口口径仅作城市背景参考。"]
     modules = (ROOT / "node_modules").resolve()
     for folder, info in sorted(packages.items()):
         if not folder or info.get("dev"):
@@ -222,10 +227,10 @@ def app_payload(picked: dict[str, Path]) -> dict[str, bytes]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="打包顺路开店 V6 源码和预构建网页。")
+    parser = argparse.ArgumentParser(description="打包顺路开店 V7 源码和预构建网页。")
     parser.add_argument("--dist", type=Path, help="指定当前源码的前端构建目录，默认为 dist")
     parser.add_argument("--wheels", type=Path, help="可选的 Python 3.12 Windows x64 离线依赖目录")
-    parser.add_argument("--output", type=Path, default=OUTPUT / "顺路开店-V6-源码与预构建网页.zip")
+    parser.add_argument("--output", type=Path, default=OUTPUT / "顺路开店-V7-源码与预构建网页.zip")
     parser.add_argument("--check", action="store_true", help="只检查文件清单，不写入 ZIP")
     args = parser.parse_args()
     picked = files(args.wheels, dist=args.dist)

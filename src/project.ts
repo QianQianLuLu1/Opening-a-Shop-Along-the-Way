@@ -2,15 +2,19 @@
 import {combine,earningOrder,flatYear,profitReason,projectionFor,withinCash} from './earnings'
 import type {Earnings} from './types'
 import Papa from 'papaparse'
+import {checkNames,checkStates,reviewState,type CheckKey,type Checks} from './opening'
 import {projectYear,readStress,readCurve,readActual,readLaunch,reviewFor,freezeLaunch,type Launch,type Actual} from './forecast'
 import {profiles,profileFor,samplingKey,originTitles,destinationOptions,amenityOptions,type CustomProfile, type Industry, type Settings, type Data, type ShopBudget,type Stress, type InvestmentLimits, type Finance, currentPlan} from './types'
 import {cents, funding, shopFinance, investmentWindow, type Operations} from './businessMath'
 
 export type Shop=ShopBudget & {
+ checks?:Checks,passers?:number,delivery?:number,targetNet?:number,rentMonths?:number,
  id:string,name:string,address?:string,area?:number,rent?:number,lease?:number,lng?:number,lat?:number,
  source?:string,date?:string,validUntil?:string,sourceUrl?:string,note?:string,rivals?:number,waiting?:number,contact?:string,phone?:string,payment?:string,loss?:number,curve?:number[],stress?:Stress
 }
-export type Market={id:string,scope:string,date:string,source:string,period?:string,residents?:number,workers?:number,spend?:number,people?:number}
+export type Indicator={name:string,unit:string,value:number}
+export type Listing=Pick<Shop,'id'|'name'|'address'|'rent'|'lease'|'payment'|'area'|'availability'|'validUntil'|'sourceUrl'> & {city:string,district:string,source:string,date:string}
+export type Market={extra?:Indicator[],sourceUrl?:string,verified?:boolean,amenities?:string,id:string,scope:string,date:string,source:string,period?:string,residents?:number,workers?:number,spend?:number,people?:number}
 export type Flow={kind:'shop'|'origin',id:string,date:string,time:string,people:number,source:string}
 export const ages=['young','adult','middle','senior'] as const
 export const groups=['office','resident','student','visitor'] as const
@@ -25,22 +29,22 @@ export function assessmentText(row:Assessment){
 }
 export type Visit={assessments?:Assessment[],key:string,id:string,date:string,time:string,source:string,photos:string[],position?:Pin,note?:string,waiting?:number}
 export type Quote={id:string,rent:number,availability?:Shop['availability'],date?:string,source?:string,payment?:string,sourceUrl?:string,validUntil?:string}
-export type Survey={key:string,id:string,date:string,source:string,name:string,brand?:string,rating?:number,
+export type Survey={product?:string,review?:string,key:string,id:string,date:string,source:string,name:string,brand?:string,rating?:number,
  hours?:string,price?:number,queue?:number,sales?:number,period?:string,note?:string,distance?:number}
 export type Goals={months?:number,cash?:number,minFlow?:number,maxRivals?:number}
 export type Rules=InvestmentLimits&{weighted?:boolean,profit?:boolean}
 export type Filters={rules:Rules,ids:string[],at:string}
-type RouteBase={weights?:Record<string,number>,excluded:string[]}
+type RouteBase={weights?:Record<string,number>,excluded:string[],blocked?:string[]}
 export type Project={
  id:string,name:string,city:string,area:string,industry:Industry,customProfile?:CustomProfile,demo:boolean,updated:number,ops:Operations,
- budget:number,count:number,limit:number,goals:Goals,shops:Shop[],flow:Flow[],audience:Audience[],markets:Market[],
+ budget:number,count:number,limit:number,goals:Goals,listings?:Listing[],shops:Shop[],flow:Flow[],audience:Audience[],markets:Market[],
  visits:Visit[],surveys:Survey[],quotes:Quote[],launches:Launch[],actuals:Actual[],
  reviewDays?:number,applied?:Filters,summary?:string,route?:RouteInputs,routeBase?:RouteBase
 }
 export type RouteInputs=Pick<Settings,'budget'|'limit'|'count'|'strategy'|'priorities'|'closed'|'exclude'|'weights'|'rents'|'waitSeconds'|'observedSites'|'fieldNotes'|'business'|'limits'|keyof Operations>
 export type Severity='高风险'|'需关注'|'待核实'|'正常'
 export type Risk={level:Severity,title:string,text:string}
-export type Measurement={shop:Shop,needed:number|null,finance:Finance|null,average:number|null,risks:Risk[],audience?:Audience,level:Severity}
+export type Measurement={shop:Shop,failed:CheckKey[],needed:number|null,finance:Finance|null,average:number|null,risks:Risk[],audience?:Audience,level:Severity}
 export const severity:Severity[]=['高风险','需关注','待核实','正常']
 export const amount=(x?:number|null)=>x==null?'待补充':x.toLocaleString('zh-CN',{maximumFractionDigits:2})
 export const yuan=(x?:number|null)=>x==null?'待补充':'¥'+amount(x)
@@ -135,6 +139,17 @@ export function readShop(raw:Raw):Shop{
  for(const [key,label] of Object.entries(shopNumbers)){
    if(!isEmpty(raw[key]))Object.assign(s,{[key]:numeric(raw[key],label,...(constraints[key]??[1e9,0,2] as const))})
  }
+ for(const [key,label,max,min,digits] of [['passers','全天门前客流',1e9,0,0],['delivery','日均外卖单量',1e6,0,0],['targetNet','目标月结余',1e12,0,2],['rentMonths','谈租回本期限',1200,1,0]] as const){
+   if(!isEmpty(raw[key]))s[key]=numeric(raw[key],label,max,min,digits)
+ }
+ if(raw.checks!=null){
+   if(typeof raw.checks!=='object'||Array.isArray(raw.checks))throw Error('铺位核查格式不正确')
+   s.checks={}
+   for(const [key,x] of Object.entries(raw.checks)){
+     if(!Object.hasOwn(checkNames,key)||!x||typeof x.status!=='string'||!Object.hasOwn(checkStates,x.status))throw Error('请核对开店条件和状态')
+     s.checks[key as CheckKey]={status:x.status,date:dateOf(x.date),...(!isEmpty(x.note)?{note:required(x.note,'核查依据',160)}:{})}
+   }
+ }
  if(!isEmpty(raw.loss))s.loss=numeric(raw.loss,'订单分流',100)
  if(raw.curve!=null)s.curve=readCurve(raw.curve)
  if(raw.stress!=null)s.stress=readStress(raw.stress)
@@ -143,6 +158,13 @@ export function readShop(raw:Raw):Shop{
  if(!isEmpty(raw.date))s.date=dateOf(raw.date)
  for(const k of ['contact','phone','payment'] as const)if(!isEmpty(raw[k]))s[k]=required(raw[k],{contact:'联系人',phone:'联系方式',payment:'押付方式'}[k],64)
  return s
+}
+export function withOpeningChecks(p:Project,id:string,checks:Checks):Project{
+ const site=p.shops.find(s=>s.id===id)
+ if(!site)throw Error('未找到铺位 '+id)
+ const updated=readShop({...site,checks})
+ const changed=reviewState(p,site).failed.join()!==reviewState(p,updated).failed.join()
+ return {...p,shops:p.shops.map(s=>s===site?updated:s),...(changed?{applied:undefined,summary:undefined}:{})}
 }
 export function recordQuote(quotes:Quote[],s:Shop):Quote[]{
  if(s.rent==null)return quotes
@@ -193,7 +215,7 @@ function readVisit(x:Visit):Visit{
 export function readSurvey(raw:Raw):Survey{
  const item:Survey={key:isEmpty(raw.key)?uniqueId():token(raw.key),id:idOf(raw.id),date:dateOf(raw.date),
     source:required(raw.source,'调查来源'),name:required(raw.name,'竞品名称')}
- for(const k of ['brand','period','hours','note'] as const)if(!isEmpty(raw[k]))item[k]=required(raw[k],'调查内容',160)
+ for(const k of ['brand','period','hours','note','product','review'] as const)if(!isEmpty(raw[k]))item[k]=required(raw[k],'调查内容',160)
  for(const k of ['price','sales','queue','rating','distance'] as const){
    if(!isEmpty(raw[k]))item[k]=numeric(raw[k],{price:'价格',sales:'销量',queue:'排队人数',rating:'评分',distance:'距离'}[k],
     k==='rating'?5:1e8,0,k==='price'||k==='rating'?2:0)
@@ -249,6 +271,9 @@ export function metrics(p:Project):Measurement[]{
    const plan=projectYear(shop,p.ops)
    const flags:Risk[]=[]
    function add(level:Severity,title:string,text:string){flags.push({level,title,text})}
+   const {failed,pending}=reviewState(p,shop)
+   if(failed.length)add('高风险','开店条件不符合',failed.map(k=>checkNames[k]).join('、')+'。该铺位已排除，请复核后更新。')
+   if(pending.length)add('待核实','开店核查',pending.length+' 项待核实，包括'+pending.slice(0,3).map(k=>checkNames[k]).join('、')+'。')
    const warning=quoteWarning(shop,p.reviewDays)
    if(unavailable(shop))add('高风险','不可租',warning+'。暂停谈租，重新核实可租日期。')
    else if(shop.availability!=='available'||!shop.date||!shop.source)add('待核实','租赁状态','补齐在租确认、报价来源和核实日期。')
@@ -281,10 +306,30 @@ export function metrics(p:Project):Measurement[]{
    else if(audience.spend!=null&&audience.spend<(shop.price??p.ops.price))add('需关注','定价高于消费水平','调查均次消费为 '+yuan(audience.spend)+'，请复核定价。')
    if(!flags.length)add('正常','已录入指标未触发预警','签约前仍请核实租约、客流与报价。')
    flags.sort((a,b)=>severity.indexOf(a.level)-severity.indexOf(b.level))
-   return {shop,needed:plan.needed,finance,average,risks:flags,level:flags[0].level,audience}
+   return {shop,failed,needed:plan.needed,finance,average,risks:flags,level:flags[0].level,audience}
  })
 }
 
+export function readLead(raw:Raw):Listing{
+ const {id,name,address,area,rent,lease,payment,availability,sourceUrl,validUntil}=readShop(raw)
+ return {id,name,address,area,rent,lease,payment,availability,sourceUrl,validUntil,source:required(raw.source,'公告来源'),
+   date:dateOf(raw.date),city:required(raw.city,'城市',80),district:required(raw.district,'区域',100)}
+}
+export function readIndicators(v:unknown){
+ if(isEmpty(v))return
+ let list=v
+ if(typeof v==='string'){
+    try{list=JSON.parse(v)}catch{throw Error('自定义指标格式不正确，请使用模板')}
+ }
+ if(!Array.isArray(list)||list.length>20)throw Error('每条记录最多 20 个自定义指标')
+ const names=new Set<string>()
+ return list.map(x=>{
+   const name=required(x?.name,'指标名称',32),unit=required(x?.unit,'指标单位',16)
+   if(names.has(name))throw Error('指标名称重复')
+   names.add(name)
+   return {name,unit,value:numeric(x.value,name,1e12,-1e12,4)}
+ })
+}
 export function readMarket(raw:Raw):Market{
  const row:Market={id:isEmpty(raw.id)?uniqueId().slice(0,20):idOf(raw.id),
    scope:required(raw.scope,'统计范围',100),date:dateOf(raw.date),source:required(raw.source,'来源')}
@@ -292,16 +337,26 @@ export function readMarket(raw:Raw):Market{
  if(!isEmpty(raw.spend))row.spend=numeric(raw.spend,'均次消费',1e6)
  if(!isEmpty(raw.period))row.period=required(raw.period,'统计时段',80)
  if(row.people!=null&&!row.period)throw Error('请注明客流的统计时段')
- if(row.residents==null&&row.workers==null&&row.people==null&&row.spend==null)throw Error('请至少填写一项商圈指标')
+ if(!isEmpty(raw.sourceUrl))row.sourceUrl=quoteFields({sourceUrl:raw.sourceUrl}).sourceUrl
+ if(!isEmpty(raw.amenities))row.amenities=required(raw.amenities,'商业配套',300)
+ if(!isEmpty(raw.verified)){
+    if(!['已核实','待核实','true','false'].includes(String(raw.verified)))throw Error('核实状态请填已核实或待核实')
+    row.verified=raw.verified===true||raw.verified==='true'||raw.verified==='已核实'
+ }
+ const extra=readIndicators(raw.extra)
+ if(extra?.length)row.extra=extra
+ if(!row.amenities&&!row.extra?.length&&row.residents==null&&row.workers==null&&row.people==null&&row.spend==null)throw Error('请至少填写一项商圈指标')
  return row
 }
 export const sameMarket=(x:Market,y:Market)=>x.id===y.id||x.scope===y.scope&&x.date===y.date&&x.source===y.source&&x.period===y.period
+export const leadColumns={id:'编号',city:'城市',district:'区域',name:'铺位名称',address:'地址',rent:'月租',area:'面积',availability:'出租状态',source:'来源',date:'资料日期',sourceUrl:'原始链接',validUntil:'报价有效期',lease:'租期月数',payment:'押付方式'}
+export const leadTemplate=()=>'\uFEFF'+Papa.unparse([Object.values(leadColumns)])
 export const csvColumns={
- markets:{id:'记录编号',scope:'范围',date:'日期',source:'来源',residents:'常住人口',workers:'办公人口',spend:'均次消费',people:'客流人次',period:'统计时段'},
- shops:{id:'编号',name:'铺位名称',address:'地址',availability:'出租状态',payment:'押付方式',...shopNumbers,source:'来源',date:'核实日期',validUntil:'报价有效期',sourceUrl:'原始链接',note:'备注'},
+ markets:{id:'记录编号',scope:'范围',date:'日期',source:'来源',residents:'常住人口',workers:'办公人口',spend:'均次消费',people:'客流人次',period:'统计时段',amenities:'商业配套',verified:'核实状态',sourceUrl:'原始链接',extra:'自定义指标'},
+ shops:{id:'编号',name:'铺位名称',address:'地址',availability:'出租状态',payment:'押付方式',...shopNumbers,passers:'全天门前客流',delivery:'日均外卖单量',targetNet:'目标月结余',rentMonths:'谈租回本期限',source:'来源',date:'核实日期',validUntil:'报价有效期',sourceUrl:'原始链接',note:'备注'},
  flow:{kind:'类型',id:'编号',date:'日期',time:'时段',people:'人次',source:'来源'},
  audience:{id:'编号',date:'日期',source:'来源',spend:'均次消费',...demographicLabels},
- surveys:{id:'编号',name:'竞品名称',date:'日期',source:'来源',brand:'品牌',distance:'距离米',rating:'评分',hours:'营业时间',price:'价格',queue:'排队人数',sales:'销量',period:'统计时段',note:'备注',key:'调查编号'},
+ surveys:{id:'编号',name:'竞品名称',date:'日期',source:'来源',brand:'品牌',distance:'距离米',rating:'评分',hours:'营业时间',price:'价格',queue:'排队人数',sales:'销量',period:'统计时段',note:'备注',key:'调查编号',product:'主推产品',review:'评价摘要'},
  actuals:{id:'编号',month:'月份',days:'营业天数',orders:'总订单',revenue:'营业额',cost:'总成本',profit:'实际利润'}
 }
 export type Section=keyof typeof csvColumns
@@ -374,7 +429,7 @@ function insertDetails(p:Project,kind:'markets'|'shops'|'audience'|'surveys'|'ac
 }
 
 // Build the interval index once per import, keeping the original project untouched on error.
-function rowWriter(p:Project,kind:Section){
+export function rowWriter(p:Project,kind:Section){
  if(kind!=='flow')return (raw:Raw)=>p=insertDetails(p,kind,raw)
  const draft={...p,applied:undefined,flow:[...p.flow]}
  const index=new Map<string,Set<number>>()
@@ -429,6 +484,8 @@ export function csvFile(p:Project,kind:Section,empty=false){
    const v=(row as Raw)[k]
    if(k==='availability')return availabilityLabels[v as keyof typeof availabilityLabels]??'待核实'
    if(k==='kind')return v==='origin'?'起点':'铺位'
+   if(k==='extra')return v?JSON.stringify(v):''
+   if(k==='verified')return v==null?'':v?'已核实':'待核实'
    return v??''
  }))
  return '\uFEFF'+Papa.unparse([Object.values(csvColumns[kind]),...rows],{escapeFormulae:true})+'\r\n'
@@ -453,9 +510,10 @@ export function flowWeights(records:Flow[],ids:string[],original:Record<string,n
 }
 export const excludedReasons=(m:Measurement,rules:Rules)=>{
  const {finance:f,shop}=m
- if(!f)return ['缺少月租']
+ const failed=m.failed.map(k=>checkNames[k]+'不符合')
+ if(!f)return ['缺少月租',...failed]
  const w=investmentWindow(f,shopBudget(shop),rules)
- return [...w.reasons,...(!rules.availableOnly&&unavailable(shop)?['不可租']:[]),...(w.ceiling<cents(f.rent)?['超过回本期限或无法回本']:[]),
+ return [...failed,...w.reasons,...(!rules.availableOnly&&unavailable(shop)?['不可租']:[]),...(w.ceiling<cents(f.rent)?['超过回本期限或无法回本']:[]),
      ...(rules.profit&&rules.maxNeeded!=null?(m.needed==null?['建议备款所需费用未填全']:m.needed>rules.maxNeeded?['建议备款超上限']:[]):[]),
      ...(rules.maxCapital!=null&&w.cash>cents(rules.maxCapital)?['启动资金超上限']:[])]
 }
@@ -627,6 +685,11 @@ export function checkedProject(v:Project):Project{
  }
  if(v.markets!=null&&(!Array.isArray(v.markets)||v.markets.length>1000))throw Error('商圈记录格式或数量超限')
  for(const m of v.markets??[])p=insertRow(p,'markets',m)
+ if(v.listings!=null){
+   if(!Array.isArray(v.listings)||v.listings.length>1000)throw Error('招租线索不得超过 1000 条')
+   p.listings=v.listings.map(x=>readLead(x))
+   if(new Set(p.listings.map(x=>x.id)).size!==p.listings.length)throw Error('招租线索编号重复')
+ }
  for(const section of ['shops','flow','audience'] as const){
    const append=rowWriter(p,section)
    for(const row of v[section])p=append(row)
@@ -655,10 +718,10 @@ export function checkedProject(v:Project):Project{
  if(v.summary)p.summary=required(v.summary,'方案摘要',400)
  if(p.demo&&v.route)p.route=routeOnly(v.route)
  if(p.demo&&v.routeBase){
-   const {weights,excluded}=v.routeBase
-   p.routeBase={excluded:excluded.slice(0,20).map(idOf),weights:weights?Object.fromEntries(Object.entries(weights).slice(0,80).map(([k,v])=>[idOf(k),numeric(v,'权重',1000,0,10)])):undefined}
+   const {weights,excluded,blocked}=v.routeBase
+   p.routeBase={excluded:excluded.slice(0,20).map(idOf),blocked:blocked?.slice(0,20).map(idOf).filter(id=>excluded.includes(id)),weights:weights?Object.fromEntries(Object.entries(weights).slice(0,80).map(([k,v])=>[idOf(k),numeric(v,'权重',1000,0,10)])):undefined}
  }
- if(v.applied)p.applied={at:dateOf(v.applied.at),rules:{...readLimits(v.applied.rules),profit:v.applied.rules.profit===true,weighted:v.applied.rules.weighted===true},ids:v.applied.ids.slice(0,20).map(idOf).filter(id=>p.shops.some(x=>x.id===id))}
+ if(v.applied)p.applied={at:dateOf(v.applied.at),rules:{...readLimits(v.applied.rules),profit:v.applied.rules.profit===true,weighted:v.applied.rules.weighted===true},ids:v.applied.ids.slice(0,20).map(idOf).filter(id=>p.shops.some(x=>x.id===id&&!reviewState(p,x).failed.length))}
  return p
 }
 export function linkShops(p:Project,d:Data){
@@ -682,6 +745,32 @@ export function profitOutdated(p:Project,d:Data){
     return id&&d.settings.business?.[id]?.projection&&unavailable(s)
  })
 }
+// Keep the origin of exclusions separate. Correcting a check cannot undo an
+// unrelated manual exclusion, a missing quote or a previously applied filter.
+export function mapCheckUpdate(p:Project,s:Pick<Settings,'exclude'>,bindings:Record<string,string>){
+ const blocked=new Set(p.routeBase?.blocked??[])
+ const excluded=new Set(p.routeBase?.excluded??[])
+ const list=new Set(s.exclude)
+ let changed=false
+ for(const shop of p.shops){
+   const id=bindings[shop.id]
+   if(!id)continue
+   if(reviewState(p,shop).failed.length){
+     if(!list.has(id)){
+       list.add(id)
+       if(!excluded.has(id))blocked.add(id)
+       excluded.add(id)
+       changed=true
+     }
+   }else if(blocked.delete(id)){
+     if(!unavailable(shop)&&shop.rent!=null){list.delete(id);excluded.delete(id)}
+     changed=true
+   }
+ }
+ if(!changed)return null
+ const routeBase:RouteBase={...p.routeBase,excluded:[...excluded],blocked:[...blocked]}
+ return {exclude:[...list],routeBase}
+}
 export function routePreview(p:Project,d:Data,bindings:Record<string,string>,r:Rules){
  const s=d.settings
  const business:Record<string,ShopBudget>={}
@@ -696,10 +785,12 @@ export function routePreview(p:Project,d:Data,bindings:Record<string,string>,r:R
     if(shop.waiting!=null)waitSeconds[key]=shop.waiting
  }
  const {maxCapital,maxPayback,availableOnly,fullCapital,maxNeeded}=r
- const excluded=d.network.candidates.map(c=>c.id).filter(id=>!manual.includes(id)&&!(business[id]&&business[id].availability!=='unavailable'&&p.shops.some(shop=>bindings[shop.id]===id&&shop.rent!=null)))
+ const eligible=p.shops.filter(x=>bindings[x.id]&&x.rent!=null&&!unavailable(x))
+ const blocked=eligible.filter(x=>reviewState(p,x).failed.length).map(x=>bindings[x.id]).filter(id=>!manual.includes(id))
+ const excluded=d.network.candidates.map(c=>c.id).filter(id=>!manual.includes(id)&&(blocked.includes(id)||!eligible.some(x=>bindings[x.id]===id)))
  const original=p.routeBase?.weights??s.weights
  const evidence=flowWeights(p.flow,d.network.exits.map(e=>e.id),original)
- const routeBase:RouteBase={excluded,weights:r.weighted&&evidence.used.length?original:undefined}
+ const routeBase:RouteBase={excluded,blocked,weights:r.weighted&&evidence.used.length?original:undefined}
  const settings:Settings={...s,...p.ops,
   ...(p.customProfile&&JSON.stringify(p.customProfile.priorities)!==JSON.stringify(d.network.customProfile?.priorities)?{priorities:p.customProfile.priorities}:{}),
   budget:p.budget,count:p.count,limit:p.limit,business,rents,waitSeconds,

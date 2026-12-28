@@ -138,7 +138,7 @@ def check_web_files() -> None:
     try:
         check_web_build({"dist/index.html": ROOT / "dist/index.html", "dist/field-sw.js": ROOT / "dist/field-sw.js", **assets})
     except SystemExit as error:
-        raise RuntimeError("网页与 V6 不匹配。请完整解压新包，源码版请运行 npm run build。") from error
+        raise RuntimeError("网页与 V7 不匹配。请完整解压新包，源码版请运行 npm run build。") from error
 
 
 def serve() -> int:

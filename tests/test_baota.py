@@ -191,6 +191,7 @@ def test_deployment_zip_has_only_public_runtime_files(tmp_path):
             ".env.example", "THIRD_PARTY_NOTICES.txt",
         }
         assert {"shunlu/server/main.py","shunlu/server/team.py","shunlu/server/webdav.py",
+                "shunlu/server/data_sources.py","shunlu/server/planning.py",
                 "shunlu/dist/index.html", "shunlu/dist/amap.html","shunlu/dist/field-sw.js"} <= names
         assert all(name.endswith(".py") for name in names if name.startswith("shunlu/server/"))
         assert all(item.external_attr >> 16 & 0o004 for item in archive.infolist())

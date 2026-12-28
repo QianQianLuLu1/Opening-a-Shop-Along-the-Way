@@ -256,9 +256,20 @@ def once(seen,key):
 
 OPS={"orders":(10**6,0,0),"price":(10**6,),"variable":(10**6,),"days":(31,1,0),"fixed":()}
 SHOP_AMOUNTS={**OPS,"area":(10**6,.01),"lease":(1200,1,0),"waiting":(3600,0,0),"rivals":(10000,0,0),
-              "lng":(180,-180,9),"lat":(90,-90,9),"loss":(100,)}
+              "lng":(180,-180,9),"lat":(90,-90,9),"loss":(100,),
+              "passers":(10**9,0,0),"delivery":(10**6,0,0),"targetNet":(10**12,),"rentMonths":(1200,1,0)}
 OPTIONAL_LABELS={"address":160,"payment":64,"contact":64,"phone":64,"source":100,"note":160,
-                 "brand":160,"hours":160,"period":160}
+                 "brand":160,"hours":160,"period":160,"product":160,"review":160}
+
+
+def check_public_link(value):
+    check_text(value,600)
+    try:
+        link=urlsplit(value)
+        if link.scheme not in ("http","https") or not link.hostname or link.username or link.password:
+            invalid()
+    except ValueError:
+        invalid()
 
 
 def validate_rows(p):
@@ -289,21 +300,66 @@ def validate_rows(p):
         if "people" in row or "period" in row:
             check_text(row.get("period"),80)
         once(scopes,(row["scope"],row["date"],row["source"],row.get("period")))
-        if not any(k in row for k in ("people","spend","residents","workers")):
+        if "verified" in row and type(row["verified"]) is not bool:
+            invalid()
+        if "sourceUrl" in row:
+            check_public_link(row["sourceUrl"])
+        if "amenities" in row:
+            check_text(row["amenities"],300)
+        extra=row.get("extra",[])
+        if not isinstance(extra,list) or len(extra)>20:
+            invalid()
+        names=set()
+        for item in extra:
+            fields(item,"name unit value")
+            check_text(item.get("name"),32)
+            once(names,item["name"])
+            check_text(item.get("unit"),16)
+            number(item.get("value"),10**12,-10**12,4)
+        if not extra and not any(k in row for k in ("people","spend","residents","workers","amenities")):
             invalid()
         for key in ("people","residents","workers"):
             if key in row:
                 number(row[key],10**9,0,0)
         if "spend" in row:
             number(row["spend"],10**6)
+    leads=set()
+    for lead in p["listings"]:
+        once(leads,lead["id"])
+        for k,size in (("name",100),("city",80),("district",100),("source",100)):
+            check_text(lead.get(k),size)
+        check_date(lead.get("date"))
+        if "validUntil" in lead:
+            check_date(lead["validUntil"])
+        if "sourceUrl" in lead:
+            check_public_link(lead["sourceUrl"])
+        if lead.get("availability","unknown") not in ("available","unavailable","unknown","leased","expired"):
+            invalid()
+        for k in ("rent","area","lease"):
+            if k in lead:
+                number(lead[k],*SHOP_AMOUNTS.get(k,()))
+        for k in ("address","payment"):
+            if k in lead:
+                check_text(lead[k],OPTIONAL_LABELS[k])
     shops,locations,keys,profiles,launches,months,surveys=set(),set(),set(),set(),set(),set(),set()
     for s in p["shops"]:
         once(shops,s["id"])
+        if "checks" in s:
+            checks=s["checks"]
+            allowed="title use fire license power drain exhaust cold pharmacy".split()
+            fields(checks,"",allowed)
+            for check in checks.values():
+                fields(check,"date status note")
+                if check.get("status") not in ("pending","passed","failed","exempt"):
+                    invalid()
+                check_date(check.get("date"))
+                if "note" in check:
+                    check_text(check["note"],160)
         check_text(s.get("name"))
         if s.get("availability","unknown") not in ("available","unavailable","unknown","leased","expired") or ("lng" in s)!=("lat" in s):
             invalid()
         for k,v in s.items():
-            if k not in OPTIONAL_LABELS and k not in ("id","name","availability","date","curve","stress","validUntil","sourceUrl"):
+            if k not in OPTIONAL_LABELS and k not in ("id","name","availability","date","curve","stress","validUntil","sourceUrl","checks"):
                 number(v,*SHOP_AMOUNTS.get(k,()))
         once(locations,(s["name"],s.get("address"),s.get("lng"),s.get("lat")))
     if "applied" in p:
@@ -348,13 +404,7 @@ def validate_rows(p):
             if "validUntil" in r:
                 check_date(r["validUntil"])
             if "sourceUrl" in r:
-                check_text(r["sourceUrl"],600)
-                try:
-                    link = urlsplit(r["sourceUrl"])
-                    if link.scheme not in ("http","https") or not link.hostname or link.username or link.password:
-                        invalid()
-                except ValueError:
-                    invalid()
+                check_public_link(r["sourceUrl"])
             if "curve" in r:
                 for pct in r["curve"]:
                     number(pct,300)
@@ -434,15 +484,16 @@ def clean(body:Submission):
     p = body.project
     allowed = "id name city area industry demo updated budget count limit summary reviewDays"
     sections={
-        "markets":(1000,"id scope date source period residents workers spend people",()),
+        "markets":(1000,"id scope date source period residents workers spend people amenities verified sourceUrl",("extra",)),
+        "listings":(1000,"id name city district address date source sourceUrl availability rent lease area payment validUntil",()),
         "shops":(20,"id name address availability rent area lease lng lat source date note rivals waiting payment "
                     "contact phone price orders variable days fixed renovation equipment franchise transfer deposit "
-                    "stock prepaid promotion reserve loss validUntil sourceUrl",('curve','stress')),
+                    "stock prepaid promotion reserve loss validUntil sourceUrl passers delivery targetNet rentMonths",('curve','stress','checks')),
         "visits":(2000,"key id date time note source waiting",('photos','position','assessments')),
         "flow":(5000,"kind id date time people source",()),
         "audience":(20,"id spend date source young adult middle senior office resident student visitor",()),
         "quotes":(5000,"id rent date source payment validUntil sourceUrl availability",()),
-        "surveys":(2000,"id key name date source brand distance rating hours price queue sales period note",()),
+        "surveys":(2000,"id key name date source brand distance rating hours price queue sales period note product review",()),
         "actuals":(2400,"id month days orders revenue cost profit",()),
         "launches":(20,"id start rent orders price variable days fixed loss investment",('curve','stress')),
     }

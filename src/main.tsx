@@ -20,13 +20,16 @@ import './pivot.css'
 import './materials.css'
 // The standalone build embeds the document icon as a data URL.
 const brandMark=document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.href
-import {financialAnswer,profitOutdated,previousRankingNote} from './project'
-import {ProjectPages,ProjectEntry,StartActions} from './ProjectPages'
+import {financialAnswer,mapCheckUpdate,profitOutdated,previousRankingNote} from './project'
+const ProjectPages=React.lazy(()=>import('./ProjectPages').then(m=>({default:m.ProjectPages})))
 const ProjectDialogs=React.lazy(()=>import('./ProjectDialogs').then(x=>({default:x.ProjectDialogs})))
-import {useBound,useProject,useProjects,startLibrary,openDialog,useDemo} from './projectStore'
+import {useBound,useProject,useProjects,startLibrary,openDialog,useDemo,saveProject,activeProject} from './projectStore'
 import {Columns3,Wallet} from 'lucide-react'
 import './projects.css'
 import './field.css'
+import Welcome,{ProjectEntry,StartActions} from './Welcome'
+import './v7.css'
+import {solve} from './browserEngine'
 
 const tabs=[['desk','选址工作台',Map],['properties','铺位对比',Columns3],['analysis','经营分析',Wallet],['lab','验证实验室',FlaskConical],['report','决策报告',FileText]] as const
 function Top(){
@@ -36,7 +39,7 @@ function Top(){
  const nav=useIndicator<HTMLElement>(view)
  return <header className="top" data-surface="bar">
   <a className="skip" href="#main-panel">跳至内容</a>
-  <h1><button className="brand" onClick={()=>goto('desk')}><img src={brandMark} alt=""/>顺路开店</button></h1>
+  <h1><button className="brand" title="返回选址首页" onClick={()=>tour?goto('desk'):useProjects.setState({home:true})}><img src={brandMark} alt=""/>顺路开店</button></h1>
   <nav ref={nav} aria-label="主导航">{tabs.map(([id,name,Icon])=><button key={id} data-view={id} disabled={!!opening||taskSource==='city'||!!tour&&['properties','analysis'].includes(id)} aria-current={view===id?'page':undefined} className={view===id?'current':''} onClick={()=>goto(id)}><Icon size={17}/><span>{name}</span></button>)}</nav>
   <div className="right"><ProjectEntry/>{(!real||data!.network.source==='live')&&<SessionTools/>}{!tour&&!real&&<IndustrySwitch/>}<button title={standAlone?'演示模式与外观':'切换演示模式与配置高德地图'} disabled={!!tour} aria-haspopup="dialog" className={'sample '+(data!.network.source==='live'?'connected':'')+(onlineError?' has-warning':'')} onClick={()=>real&&data!.network.source==='demo'?openDialog('library'):show('city')}><i/>{real&&data!.network.source==='demo'?'实勘项目':data!.network.source==='demo'?'合成演示':'在线演示'}<ChevronDown size={13}/></button>
   <button className="help" aria-label="使用帮助" onClick={()=>real?openDialog('guide'):show('help')}><CircleHelp size={20}/></button>
@@ -273,6 +276,22 @@ function LoadedApp({entry}:{entry:NonNullable<ReturnType<typeof useApp.getState>
  const links=useBound(p,entry)
  const opening=useApp(s=>s.opening)
  const projectDialog=useProjects(s=>s.dialog)
+ const home=useProjects(s=>s.home)
+ const ready=useProjects(s=>s.ready)
+ const locked=useApp(s=>s.busy||s.pending||s.checking||!!s.tour)
+ // A map change, restore or manual toggle cannot bring a rejected location back.
+ useLayoutEffect(()=>{
+   if(locked||activeProject()!==p||useApp.getState().data!==entry)return
+   const update=mapCheckUpdate(p,entry.settings,links)
+   if(!update)return
+   const {exclude,routeBase}=update
+   if(JSON.stringify(exclude)!==JSON.stringify(entry.settings.exclude)){
+     const settings={...entry.settings,exclude}
+     ui({data:{...entry,settings,result:solve(entry.network,settings)},draft:undefined,probe:undefined,history:[],focus:undefined,topic:'overview'})
+   }
+   const updated=activeProject()
+   if(updated?.id===p.id)saveProject({...updated,routeBase})
+ },[entry,locked,p,links])
  const detached=!p.demo&&!Object.keys(links).length&&!opening
 
  const {view,panel,data,init,failure,traceRoute,goto,show,modal,tipKind,reviewSite,tour}=useApp()
@@ -280,21 +299,25 @@ function LoadedApp({entry}:{entry:NonNullable<ReturnType<typeof useApp.getState>
    if(next!==panel)ui({panel:next,...(tipKind==='success'?{tip:''}:{})})
  }
  const review=useExit(reviewSite)
+ const welcome=home&&!tour
+ const visited=useRef(false)
+ useLayoutEffect(()=>{if(ready&&!welcome)visited.current=true},[ready,welcome])
  useNavigationMotion(view,panel)
  if(!data)return failure?<WorkspaceFailure message={failure} retry={init}/>:null
- const desk=view==='desk'&&!detached
+ if(!ready)return <div className="v5-wait" role="status">正在打开本机项目…</div>
+ const desk=!welcome&&view==='desk'&&!detached
  return <>
- <Top/>
+ {welcome?<Welcome brand={brandMark}/>:<Top/>}
  {/* Retain the map projection, scroll positions and unfinished question across
      visits. The live SDK also needs the same iframe to preserve authorization. */}
- <main hidden={!desk} id={desk?'main-panel':undefined} tabIndex={-1} className={'workspace tab-'+panel+(tour?' in-tour':'')}>
+ {(!welcome||visited.current)&&<main hidden={!desk} id={desk?'main-panel':undefined} tabIndex={-1} className={'workspace tab-'+panel+(tour?' in-tour':'')}>
   <WorkspacePanels/>
   <div className="mobile-nav" data-surface="bar" role="group" aria-label="工作台面板">{([['chat',MessageCircle,'助手'],['map',Map,'地图'],['result',ChartNoAxesCombined,'方案']] as const).map(([p,I,l])=><button key={p} aria-pressed={p===panel} data-nav={p} className={p===panel?'selected':''} onClick={()=>selectPanel(p)}><I size={18}/>{l}</button>)}</div>
- </main>
- {view==='properties'||view==='analysis'||detached?<ProjectPages data={entry} p={p} key={p.id+'-'+view}/>:view!=='desk'&&<main id="main-panel"  tabIndex={-1} className="insight-body"><AnalysisView key={view} page={view} data={data} onBack={()=>goto('desk')} onSite={id=>{goto('desk');show('site',id)}} onRoute={traceRoute}/></main>}
- <Modals/>
+ </main>}
+ {!welcome&&(view==='properties'||view==='analysis'||detached?<React.Suspense fallback={<div className="v5-wait" role="status">载入项目…</div>}><ProjectPages data={entry} p={p} key={p.id+'-'+view}/></React.Suspense>:view!=='desk'&&<main id="main-panel"  tabIndex={-1} className="insight-body"><AnalysisView key={view} page={view} data={data} onBack={()=>goto('desk')} onSite={id=>{goto('desk');show('site',id)}} onRoute={traceRoute}/></main>)}
+ {!welcome&&<Modals/>}
  {projectDialog&&<React.Suspense fallback={<div className="v5-wait" role="status">载入项目…</div>}><ProjectDialogs data={entry}/></React.Suspense>}
- {review.item&&!modal&&<FieldDialog key={review.item} id={review.item} closing={review.closing}/>}
+ {!welcome&&review.item&&!modal&&<FieldDialog key={review.item} id={review.item} closing={review.closing}/>}
  <Notice/>
  <TaskProgress/>
  </>

@@ -157,7 +157,7 @@ def verify(browser, origin, flat=False, graphics_failure=False):
         errors.append("unexpected external request")
         r.abort()
     page.route("**/*",intercept)
-    page.goto(origin)
+    page.goto(origin + ("&" if "?" in origin else "?") + "workspace=1")
     if flat:
         page.evaluate("window.flatOnly=true")
     if graphics_failure:

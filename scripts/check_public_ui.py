@@ -30,7 +30,7 @@ def verify_public_storage(browser, origin):
         page.set_default_timeout(8000)
         page.route("**/*", intercept)
         page.on("pageerror", lambda error: unexpected.append(str(error)))
-        page.goto(origin)
+        page.goto(origin + ("&" if "?" in origin else "?") + "workspace=1")
         return page
 
     page = visitor()

@@ -24,7 +24,7 @@ def verify(browser, url):
         return route.continue_()
 
     page.route("**/*", protect)
-    page.goto(url)
+    page.goto(url + ("&" if "?" in url else "?") + "workspace=1")
     form = page.get_by_role("dialog", name="实勘记录")
     store = form.locator("select")
     wait = form.get_by_label("等待时间（秒）")

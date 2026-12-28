@@ -1,6 +1,9 @@
 import {lazy,useLayoutEffect,useState,useRef,type FormEvent,type ReactNode} from 'react'
 import {ArrowLeft,ArrowRight,Check,ChevronRight,Copy,Download,FileUp,FolderOpen,History,PenLine,Plus,Save,Trash2,X,UploadCloud,MapPin,Store,MapPinned,Smartphone} from 'lucide-react'
 import {ListingImport} from './MarketData'
+const MarketIndicators=lazy(()=>import('./SourceManager').then(x=>({default:x.MarketIndicators})))
+const LeadEditor=lazy(()=>import('./Listings').then(x=>({default:x.LeadEditor})))
+const SourceManager=lazy(()=>import('./SourceManager'))
 import {Steps} from './Guidance'
 import {IndustryFields,ReuseTemplate,TemplateOption,formProfile,saveTemplateIfSelected} from './IndustryFields'
 import {profiles,profileFor,samplingKey,type Data,type Industry} from './types'
@@ -15,7 +18,7 @@ import {SurveyDialog} from './Competition'
 import {sharedProject} from './fieldPack'
 import {cashFields,editSite,type IndustryTemplate} from './project'
 
-const titles={market:'商圈数据',listing:'导入招租信息',team:'账号与同步',survey:'竞品调查',exchange:'实勘包与备份',create:'新建选址项目',library:'项目管理',shop:'铺位资料',flow:'记录分时客流',audience:'客群画像',rules:'经营参数与目标',preview:'预览推荐条件',history:'项目历史',versions:'项目历史',rename:'重命名项目',delete:'删除项目',import:'导入资料',guide:'从哪里开始',remove:'移除记录',assistant:'经营助手'}
+const titles={sources:'数据来源管理',lead:'招租线索',market:'商圈数据',listing:'导入招租信息',team:'账号与同步',survey:'竞品调查',exchange:'实勘包与备份',create:'新建选址项目',library:'项目管理',shop:'铺位资料',flow:'记录分时客流',audience:'客群画像',rules:'经营参数与目标',preview:'预览推荐条件',history:'项目历史',versions:'项目历史',rename:'重命名项目',delete:'删除项目',import:'导入资料',guide:'从哪里开始',remove:'移除记录',assistant:'经营助手'}
 const stamp=(v:number)=>new Date(v).toLocaleString('zh-CN',{hour12:false})
 const close=()=>openDialog()
 const formValues=(event:FormEvent<HTMLFormElement>)=>{event.preventDefault();return Object.fromEntries(new FormData(event.currentTarget)) as Record<string,string>}
@@ -62,7 +65,7 @@ function Targets({p,brief=false}:{p:Project,brief?:boolean}){
    </div></details>
  </>
 }
-function Wizard({startCustom=false}:{startCustom?:boolean}){
+function Wizard({startCustom=false,find=false}:{startCustom?:boolean,find?:boolean}){
  const [p,change]=useState<Project>()
  const [prior,cache]=useState<Record<string,string>>({})
  const [industry,choose]=useState<Industry>('coffee')
@@ -73,8 +76,8 @@ function Wizard({startCustom=false}:{startCustom?:boolean}){
    const next={...p,...targets(raw),ops:validateOps(raw)}
    await saveTemplateIfSelected(next,raw)
    await loadProject(next)
-   useProjects.setState({guiding:p.id})
-   say('项目已创建，可以添加铺位或导入表格')
+   useProjects.setState({guiding:p.id,propertyTab:find?'listings':undefined})
+   say(find?'项目已创建，可查看招租线索或导入资料':'项目已创建，可以添加铺位或导入表格')
  }} secondary={<button type="button" onClick={()=>{remember(p.customProfile);change(undefined)}}><ArrowLeft size={16}/>上一步</button>}>
     <h3>{p.city} · {p.area}　{profileFor(p).name}</h3>
     <Targets p={p} brief/>
@@ -228,6 +231,7 @@ function ImportData({p,initial}:{p:Project,initial:Section}){
  return <><div className="v5-switch">{(Object.keys(sectionTitles) as Section[]).map(k=>
    <button key={k} aria-pressed={kind===k} onClick={()=>{reset();choose(k)}}>{sectionTitles[k]}表</button>)}</div>
    <p>{kind==='markets'?'填写范围、日期和来源，以及至少一项指标。客流请注明统计时段，记录编号可留空。':kind==='shops'?'铺位名称和唯一编号必填。出租状态可填确认在租、不可租、已出租、已失效或待核实。金额填元。':kind==='flow'?'类型填铺位或起点。编号对应铺位编号或路线起点编号。每行记录 15 分钟的人次，时段填写开始时间。':kind==='actuals'?'按铺位编号和月份填写月报。总成本包含月租，利润可留空自动计算。':kind==='surveys'?'按铺位编号填写竞品名称、日期和来源。统计销量时还需注明时段。调查编号可留空。':'按铺位编号关联。年龄与身份两组百分比各合计 100%，可留空一整组。'}</p>
+   <button className="v5-btn" onClick={()=>openDialog('sources',kind)}>Excel / CSV 自定义列名</button>
    <button className="v5-text" onClick={()=>download(sectionTitles[kind]+'导入模板.csv',csvFile(p,kind,true))}><Download size={16}/>下载{sectionTitles[kind]}模板</button>
    <label className="v5-upload"><UploadCloud size={29}/>{file||'选择 CSV 文件'}<small>UTF-8 · 最大 2 MB</small><input aria-label="上传 CSV" type="file" accept=".csv,text/csv" onChange={e=>{read(e.target.files?.[0]);e.target.value=''}}/></label>
    {error&&<div role="alert" className="v5-warn">{error}</div>}
@@ -289,6 +293,7 @@ function Library({p}:{p:Project}){
   </div>
   <div className="v5-cta">
     <button className="v5-text" disabled={busy} onClick={()=>openDialog('guide')}>新手引导</button>
+    <button className="v5-text" onClick={()=>openDialog('sources','markets')}>数据来源管理</button>
     <button className="v5-btn" disabled={busy} onClick={()=>safe(()=>useDemo())}>返回合成演示</button>
   </div>
  </>
@@ -300,6 +305,8 @@ function DialogBody({p,d}:{p:Project,d:Data}){
  if(dialog==='exchange')return <Exchange p={p}/>
  if(dialog==='survey')return <SurveyDialog p={p} id={subject}/>
  if(dialog==='listing')return <ListingImport p={p} read={fileText}/>
+ if(dialog==='sources')return <SourceManager p={p} initial={subject}/>
+ if(dialog==='lead')return <LeadEditor p={p} lead={p.listings?.find(x=>x.id===subject)}/>
  if(dialog==='market'){
    const existing=p.markets.find(m=>m.id===subject)
    return <Form label="保存商圈数据" submit={raw=>{
@@ -317,10 +324,14 @@ function DialogBody({p,d}:{p:Project,d:Data}){
        <Entry name="people" title="客流人次" step={1} v={existing?.people}/>
      </div>
      <Entry name="period" title="统计时段" kind="text" max={80} v={existing?.period} hint="填写客流时必填，例如 08:00–09:00"/>
+     <Entry name="amenities" title="商业配套" kind="text" max={300} v={existing?.amenities} hint="例如 500 米内的写字楼、商场"/>
+     <Entry name="sourceUrl" title="原始链接" kind="text" max={600} v={existing?.sourceUrl}/>
+     <label>核实状态<select name="verified" defaultValue={existing?.verified?'true':'false'}><option value="false">待核实</option><option value="true">已核实</option></select></label>
+     <MarketIndicators data={existing?.extra}/>
    </Form>
  }
  if(dialog==='library')return <Library p={p}/>
- if(dialog==='create')return <Wizard startCustom={subject==='custom'}/>
+ if(dialog==='create')return <Wizard startCustom={subject==='custom'} find={subject==='find'}/>
  if(dialog==='versions'&&entry)return <>
    <p>恢复后，当前内容也会存为一个历史版本。仅保留最近 20 个手动版本。</p>
    {entry.versions.map((v,i)=><div key={i} className="v5-version"><div><b>{v.name}</b><p>{stamp(v.updated)} · {v.shops.length} 处铺位</p></div><button className="v5-btn" onClick={()=>restoreVersion(entry.value.id,i).catch(e=>say(e.message,'error'))}>恢复此版</button></div>)}

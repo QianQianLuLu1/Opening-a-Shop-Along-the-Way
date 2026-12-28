@@ -130,7 +130,7 @@ def verify(browser, origin):
         }""")
 
     page.route("**/*", intercept)
-    page.goto(origin)
+    page.goto(origin + ("&" if "?" in origin else "?") + "workspace=1")
     page.locator("nav button[data-view=lab]").first.click()
     click("M3-O8 经 C 的绕行证据")
     review = page.locator(".route-workbench")

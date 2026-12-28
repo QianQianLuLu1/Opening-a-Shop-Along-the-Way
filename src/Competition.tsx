@@ -4,6 +4,7 @@ import {amount,csvFile,insertRow,today,yuan,type Survey,type Project} from './pr
 import {selectSite,useBound,openDialog,useProjects,saveProject,say} from './projectStore'
 import {distance,type Data} from './types'
 import {download} from './projectReport'
+import {rivalAnalysis} from './sourceData'
 
 export function SurveyFields({site,row,demo=false}:{site?:string,row?:Survey|Record<string,string>,demo?:boolean}){
  return <>
@@ -22,6 +23,8 @@ export function SurveyFields({site,row,demo=false}:{site?:string,row?:Survey|Rec
     <label>调查日期<input name="date" type="date" required defaultValue={row?.date??today()}/></label>
     <label>调查来源<input name="source" maxLength={100} required defaultValue={row?.source??(demo?'合成演练':'现场观察')}/></label>
   </div>
+  <label>主推产品<input name="product" maxLength={160} defaultValue={row?.product} placeholder="如冰美式、早餐套餐"/></label>
+  <label>评价摘要<input name="review" maxLength={160} defaultValue={row?.review} placeholder="只填有来源的评价，避免收集个人信息"/></label>
   <label>调查备注<input name="note" maxLength={160} defaultValue={row?.note} placeholder="主推单品、评价摘要、促销等"/></label>
   <p>只填写可核实或有授权的销量，并注明统计时段。缺少数据请留空。</p>
  </>
@@ -51,6 +54,7 @@ export function Competition({p,d}:{p:Project,d:Data}){
  const rows=p.surveys.filter(x=>x.id===current?.id).sort((a,b)=>b.date.localeCompare(a.date))
  const centre=d.network.candidates.find(s=>s.id===links[current?.id])
  const nearby=centre?d.network.competitors.map(x=>({...x,meters:distance(centre,x)})).filter(x=>x.meters<=500).sort((a,b)=>a.meters-b.meters):[]
+ const stats=rivalAnalysis(p,current.id)
  const prices=rows.flatMap(x=>x.price??[])
  const queues=rows.flatMap(x=>x.queue??[])
  return <section className="v5-panel">
@@ -63,11 +67,21 @@ export function Competition({p,d}:{p:Project,d:Data}){
     </div>
    </div>
    <div className="v5-note">调查 {rows.length} 条　价格区间 {prices.length?yuan(Math.min(...prices))+' – '+yuan(Math.max(...prices)):'待调查'}　最长排队 {queues.length?Math.max(...queues)+' 人':'待调查'}</div>
-   {!!rows.length?<div className="v5-scroll"><table><thead><tr>{['竞品与品牌','调查来源','距离 / 评分','营业时间','价格','排队','时段与销量','操作'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>
+   {!!rows.length&&<div className="v7-compare">
+     <h3>竞品差异 · {stats.count} 家 / {stats.brands} 个已知品牌</h3>
+     <p>按竞品名称取最近一次记录，缺失值不参与各项中位数。建议按相同商品规格和时段核对。</p>
+     <div className="v7-compare-grid">
+       <div>竞品价格中位数<b>{yuan(stats.median)}</b><small>{stats.priced} 家有报价</small></div>
+       <div>本店假设客单价<b>{yuan(current.price??p.ops.price)}</b><small>{stats.delta==null?'价格待核实':stats.delta===0?'与中位数相同':(stats.delta>0?'高出 ':'低于 ')+yuan(Math.abs(stats.delta))}</small></div>
+       <div>评分中位数<b>{amount(stats.rating)}</b></div><div>排队中位数<b>{stats.queue==null?'待补充':amount(stats.queue)+' 人'}</b></div>
+     </div>
+     <p>{stats.delta==null?'补充同类单品的现场价格后再判断定价。':stats.delta>0?'核对同价位产品的份量、出餐速度和服务，判断顾客是否愿为差异付费。':'核对促销后的单均贡献和对方的营业时段，评估低价策略能否持续。'}</p>
+   </div>}
+   {!!rows.length?<div className="v5-scroll"><table><thead><tr>{['竞品与品牌','调查来源','距离 / 评分','营业时间','价格','主推产品与评价','排队','时段与销量','操作'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>
      {rows.map(r=><tr key={r.key}>
        <td><b>{r.name}</b> {r.brand}<br/><small>{r.note}</small></td>
        <td>{r.source} · {r.date}</td><td>{r.distance==null?'—':r.distance+' 米'} / {r.rating??'—'}</td><td>{r.hours??'待核'}</td>
-       <td>{yuan(r.price)}</td><td>{r.queue==null?'待核':r.queue+' 人'}</td><td>{r.period} {r.sales==null?'销量待核':amount(r.sales)+' 单'}</td>
+       <td>{yuan(r.price)}</td><td className="v7-indicators">{r.product??'产品待核'}<br/><small>{r.review??'暂无评价摘要'}</small></td><td>{r.queue==null?'待核':r.queue+' 人'}</td><td>{r.period} {r.sales==null?'销量待核':amount(r.sales)+' 单'}</td>
        <td><button className="v5-text" onClick={()=>openDialog('survey',r.key)}><PenLine size={14}/>编辑</button>
        <button className="v5-icon" aria-label={'删除调查 '+r.name} onClick={()=>openDialog('remove',r.key,'surveys')}><Trash2 size={15}/></button></td>
      </tr>)}

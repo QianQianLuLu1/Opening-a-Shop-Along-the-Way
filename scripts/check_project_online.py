@@ -34,7 +34,7 @@ def check_link(browser, origin, custom=False):
         route.abort()
 
     page.route('**/*', intercept)
-    page.goto(origin)
+    page.goto(origin + ("&" if "?" in origin else "?") + "workspace=1")
     btn = lambda text: page.get_by_role('button', name=text, exact=True)
     field = lambda text: page.get_by_label(text, exact=True)
     output = page.locator('.v5-page')

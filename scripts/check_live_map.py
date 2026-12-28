@@ -96,7 +96,7 @@ def run() -> int:
                 page.set_default_timeout(20000)
                 errors = []
                 page.on("pageerror", lambda _:errors.append(True))
-                page.goto(origin)
+                page.goto(origin + ("&" if "?" in origin else "?") + "workspace=1")
                 mode = page.locator(".sample")
                 mode.click()
                 stage("杭州钱江新城在线分析")

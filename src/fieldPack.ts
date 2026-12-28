@@ -1,4 +1,5 @@
 import {samplingKey} from './types'
+import {checkNames,checkStates,type CheckKey} from './opening'
 import {sameMarket,checkedProject,decodeProject,editSite,token,flowKey,type Project,type Shop,type Flow,type Survey} from './project'
 
 // A small binary envelope keeps JPEGs out of JSON, version history and route requests.
@@ -96,12 +97,22 @@ export function mergeField(local:Project,incoming:Project,take=new Set<string>()
      updates.validUntil=s.validUntil
      updates.sourceUrl=s.sourceUrl
    }
-   if(!Object.keys(updates).length){duplicates++;continue}
+   if(!Object.keys(updates).length){duplicates++}
+   else {
    const uncertain=prev.name!==s.name
    const label=prev.id+' · '+prev.name+' → '+s.name+'，月租 '+(prev.rent??'待核')+' → '+(s.rent??'待核')+' 元'
    if(replace('shop/'+s.id,label+'，有 '+Object.keys(updates).length+' 项不同'+(uncertain?'。名称不同，勾选前请确认是同一铺位':''))){
       p=editSite(p,{...prev,...updates})
-   }else if(uncertain)skipped.add(s.id)
+   }else if(uncertain){skipped.add(s.id);continue}
+   }
+   for(const k of Object.keys(s.checks??{}) as CheckKey[]){
+     const old=prev.checks?.[k],row=s.checks![k]!
+     if(same(old,row)){duplicates++;continue}
+     if(old&&!replace('check/'+s.id+'/'+k,s.id+' · '+checkNames[k]+' '+checkStates[old.status]+' → '+checkStates[row.status]+' · '+row.date+' '+(row.note??'')))continue
+     if(!old)added++
+     const shop=p.shops.find(x=>x.id===s.id)!
+     shop.checks={...shop.checks,[k]:row}
+   }
  }
  for(const f of remote.flow){
    if(f.kind==='shop'&&skipped.has(f.id))continue
@@ -141,6 +152,13 @@ export function mergeField(local:Project,incoming:Project,take=new Set<string>()
    const local=p.markets[i]
    if(same({...local,id:m.id},m)){duplicates++;continue}
    if(replace('market/'+m.id,'商圈 · '+m.scope+' · '+m.date+' 的统计资料不同'))p.markets[i]={...m,id:local.id}
+ }
+ for(const lead of remote.listings??[]){
+   const rows=p.listings??(p.listings=[])
+   const idx=rows.findIndex(x=>x.id===lead.id)
+   if(idx<0){rows.push(lead);added++;continue}
+   if(same(rows[idx],lead)){duplicates++;continue}
+   if(replace('listing/'+lead.id,lead.id+' · '+lead.name+' 招租线索不同'))rows[idx]=lead
  }
  for(const q of remote.quotes){
    if(skipped.has(q.id))continue

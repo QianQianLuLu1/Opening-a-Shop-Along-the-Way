@@ -30,7 +30,7 @@ def verify(browser, url, shots=None):
             return route.abort()
         return route.continue_()
     page.route("**/*",protect)
-    page.goto(url)
+    page.goto(url + ("&" if "?" in url else "?") + "workspace=1")
     expect(page.locator(".stats")).to_contain_text("+17")
     page.wait_for_function("document.querySelector('.brand img')?.naturalWidth > 0")
     if file:

@@ -48,7 +48,7 @@ def verify(page, origin):
         route.abort()
 
     page.route("**/*",intercept)
-    page.goto(origin)
+    page.goto(origin + ("&" if "?" in origin else "?") + "workspace=1")
     form = page.locator(".online-form")
     open_settings = page.get_by_role("button",name="设置",exact=True)
     start = form.get_by_role("button", name="保存并开始分析")

@@ -27,7 +27,7 @@ if not PUBLIC_MODE:
 
     load_dotenv(ROOT / ".env")
 
-from . import amap_config, llm_config, providers, inspection
+from . import amap_config, llm_config, providers, inspection, data_sources, planning
 from .llm_config import CurrentModel, ModelConfig, ModelInput
 from .amap import AuthError, ConfigError, NetworkError, ProviderError, Throttled
 from .amap_config import AMapConfig, COOKIE, KEY_LABELS
@@ -37,7 +37,7 @@ from .sample import demo_network, refresh_demo
 from .engine import solve
 from .advisor import scenario_intent, scenario_answer, respond, report
 
-app = FastAPI(title="顺路开店", version="6.0")
+app = FastAPI(title="顺路开店", version="7.0.0")
 providers_lock = asyncio.Semaphore(2)
 ledger = deque()
 sessions = amap_config.Sessions[AMapConfig]()
@@ -155,6 +155,8 @@ async def boundaries(request: Request, call_next):
 @app.exception_handler(RequestValidationError)
 async def invalid(request, exc):
     err = exc.errors()[0]
+    if request.url.path.startswith("/api/data/"):
+        return JSONResponse({"code":"data","detail":"请核对数据源参数，使用无查询串的公网 HTTPS 地址。"},422)
     if request.url.path.startswith("/api/team/"):
         return JSONResponse({"code":"data","detail":"请检查提交的项目、账号和连接信息。账号至少 3 个字符，密码至少 8 个字符。"},422)
     if request.url.path.startswith("/api/llm/"):
@@ -322,6 +324,18 @@ class ModelConfigInput(ModelInput):
     storage: Storage = Field(default_factory=_default_storage)
 
 
+@app.post("/api/data/test")
+async def test_source(req: data_sources.SourceRequest):
+    charge()
+    return await data_sources.query(req,True)
+
+
+@app.post("/api/data/query")
+async def read_source(req: data_sources.SourceRequest):
+    charge()
+    return await data_sources.query(req,False)
+
+
 @app.post("/api/llm/config")
 async def configure_model(req: ModelConfigInput, request: Request, response: Response):
     _check_storage(req.storage)
@@ -357,6 +371,24 @@ async def clear_model(request: Request, response: Response):
     result = ModelConfig.defaults(LLM).status()
     result["llmConfig"]["persisted"] = False
     return result
+
+
+@app.get("/api/llm/plan-target")
+async def plan_target(request:Request, response:Response):
+    return inspection.destination(current_model(request,response))
+
+
+@app.post("/api/llm/plan")
+async def plan_advice(digest:planning.PlanDigest, request:Request, response:Response):
+    if request.headers.get("X-Plan-Consent")!="once":
+        raise HTTPException(403,"请单独确认本次规划书摘要")
+    if not request.headers.get("X-LLM-Revision"):
+        raise ModelChanged("请先确认当前模型服务")
+    config=resolve_model(request,response)
+    if not inspection.destination(config)["enabled"]:
+        raise ConfigError("请先配置 HTTPS 模型服务")
+    charge()
+    return await planning.advice(config,digest)
 
 
 @app.get("/api/llm/photo-target")

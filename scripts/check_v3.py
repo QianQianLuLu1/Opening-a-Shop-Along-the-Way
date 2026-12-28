@@ -13,7 +13,7 @@ def verify(browser, url):
     errors=[]
     page.on("pageerror",lambda e:errors.append(str(e)))
     page.on("request", lambda r:errors.append("unexpected network access") if offline and r.url.startswith(("http:","https:")) else None)
-    page.goto(url)
+    page.goto(url + ("&" if "?" in url else "?") + "workspace=1")
     def click(sel):
         page.locator(sel).first.click()
     def press(name):
@@ -303,7 +303,7 @@ if __name__=="__main__":
     parser.add_argument("--standalone",action="store_true")
     args=parser.parse_args()
     if args.standalone:
-        args.url=(Path(__file__).resolve().parents[1]/'deliverables/V6/顺路开店-V6-浏览器演示.html').as_uri()
+        args.url=(Path(__file__).resolve().parents[1]/'deliverables/V7/顺路开店-V7-浏览器演示.html').as_uri()
     with sync_playwright() as pw:
         browser=pw.chromium.launch(channel="msedge",headless=True)
         verify(browser,args.url)

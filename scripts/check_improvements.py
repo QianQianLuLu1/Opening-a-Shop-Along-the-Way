@@ -24,7 +24,7 @@ def run(browser, url, folder=None):
                 page.screenshot(path=folder/f"{name}-{width}.png")
         page.set_viewport_size(dict(width=1440,height=900))
         assert not errors, errors
-    page.goto(url)
+    page.goto(url + ("&" if "?" in url else "?") + "workspace=1")
     expect(page.locator(".stats")).to_contain_text("+17")
     page.get_by_role("button",name="盈利优先").first.click()
     dialog=page.get_by_role("dialog")

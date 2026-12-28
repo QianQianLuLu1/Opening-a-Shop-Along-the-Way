@@ -1,6 +1,8 @@
 import {profileFor} from './types'
 import {projectYear,reviewFor} from './forecast'
 import {funding} from './businessMath'
+import {marketLine,openingLines} from './businessPlan'
+import {checkNames,checkStates,type CheckKey} from './opening'
 import {compareFlow,assessmentText,independentRanking,amount,availabilityLabels,costFields,demographicLabels,groups,ages,mean,metrics,periodText,ratioText,weekend,yuan,type Project} from './project'
 
 export function download(file:string,content:string){
@@ -28,7 +30,7 @@ export function projectReport(p:Project,append=false){
  }
  if(p.markets.length){
     lines.push('## 商圈数据','各项按记录中的统计范围解读，不直接折算为订单。')
-    for(const m of p.markets)lines.push('- '+safe(m.scope)+' · '+m.date+' · '+safe(m.source)+'　常住人口 '+amount(m.residents)+'，办公人口 '+amount(m.workers)+'，均次消费 '+yuan(m.spend)+'，客流 '+amount(m.people)+(m.period?'（'+safe(m.period)+'）':''))
+    for(const m of p.markets)lines.push('- '+marketLine(m))
  }
  if(!append&&p.applied?.rules.profit){
    const {plans,reason}=independentRanking(p,p.applied.rules)
@@ -60,6 +62,11 @@ export function projectReport(p:Project,append=false){
      Object.entries(costFields).map(([k,label])=>label+' '+yuan(s[k as keyof typeof costFields])).join('，')+'。',
      '预计每日 '+(s.orders??p.ops.orders)+' 单，客单价 '+yuan(s.price??p.ops.price)+'，单均变动成本 '+yuan(s.variable??p.ops.variable)+'，其他月固定支出 '+yuan(s.fixed??p.ops.fixed)+'，营业 '+(s.days??p.ops.days)+' 天。')
     if(s.validUntil||s.sourceUrl)lines.push('报价有效期 '+(s.validUntil??'未注明')+'，原始链接 '+safe(s.sourceUrl??'未提供')+'。')
+    lines.push(...openingLines(p,s))
+    for(const k of Object.keys(s.checks??{}) as CheckKey[]){
+      const row=s.checks![k]!
+      lines.push('- '+checkNames[k]+' · '+checkStates[row.status]+' · '+row.date+' '+safe(row.note??''))
+    }
     const history=p.quotes.filter(x=>x.id===s.id)
     if(history.length)lines.push('### 报价历史',...history.map(q=>'- '+(q.date??'日期待核')+' · '+safe(q.source??'来源待核')+' · '+yuan(q.rent)+' '+(q.availability?availabilityLabels[q.availability]:'')+
        (q.payment?' · '+safe(q.payment):'')+(q.validUntil?' · 有效至 '+q.validUntil:'')+(q.sourceUrl?' · '+safe(q.sourceUrl):'')))
@@ -85,7 +92,7 @@ export function projectReport(p:Project,append=false){
     for(const v of p.visits.filter(v=>v.id===s.id))for(const row of v.assessments??[]){
        lines.push('- '+v.date+' '+v.time+' '+safe(v.source)+' · '+safe(assessmentText(row)))
     }
-    for(const x of p.surveys.filter(a=>a.id===s.id))lines.push('- 竞品 '+safe(x.name)+' · '+x.date+' '+safe(x.source)+'，价格 '+yuan(x.price)+'，排队 '+amount(x.queue)+' 人，'+(x.sales==null?'销量待核':safe(x.period!)+' '+x.sales+' 单')+'。')
+    for(const x of p.surveys.filter(a=>a.id===s.id))lines.push('- 竞品 '+safe(x.name)+' · '+x.date+' '+safe(x.source)+' '+safe(x.product??'')+' '+safe(x.review??'')+'，价格 '+yuan(x.price)+'，排队 '+amount(x.queue)+' 人，'+(x.sales==null?'销量待核':safe(x.period!)+' '+x.sales+' 单')+'。')
     if(s.note)lines.push('现场备注 · '+safe(s.note))
     for(const x of risks)lines.push('- '+x.level+' · '+x.title+'。'+x.text)
  }
@@ -100,9 +107,9 @@ export function printText(text:string) {
   frame.style.cssText='position:fixed;width:1px;height:1px;bottom:0;right:0;border:0;'
   document.body.appendChild(frame)
   const doc = frame.contentDocument!
-  doc.title='顺路开店 · 扩店决策书'
+  doc.title=text.split('\n')[0].replace(/^#+\s*/, '')||'顺路开店 · 决策报告'
   const style = doc.createElement('style')
-  style.textContent='@page{size:A4;margin:15mm}body{font:11pt/1.65 "Microsoft YaHei",sans-serif;color:#20342d}h1,h2{color:#087f63;break-after:avoid}h1{font-size:22pt;border-bottom:2px solid;padding-bottom:6mm}h2{font-size:15pt;margin:6mm 0 2mm}p{margin:2mm 0;break-inside:avoid}ul{columns:2;padding-left:16pt;font-size:10pt;column-gap:10mm}li,tr{break-inside:avoid}table{border-collapse:collapse;font-size:10pt;text-align:right;width:100%;margin:3mm 0}th,td{padding:4pt;border-bottom:1px solid #c9d9d1}th:first-child,td:first-child{text-align:left}th{color:#087f63}thead{display:table-header-group}'
+  style.textContent='@page{size:A4;margin:15mm}body{font:11pt/1.65 "Microsoft YaHei",sans-serif;color:#20342d;overflow-wrap:anywhere}h1,h2{color:#087f63;break-after:avoid}h1{font-size:22pt;border-bottom:2px solid;padding-bottom:6mm}h2{font-size:15pt;margin:6mm 0 2mm}p{margin:2mm 0;break-inside:avoid}ul{columns:2;padding-left:16pt;font-size:10pt;column-gap:10mm}li,tr{break-inside:avoid}table{border-collapse:collapse;font-size:10pt;text-align:right;width:100%;margin:3mm 0}th,td{padding:4pt;border-bottom:1px solid #c9d9d1}th:first-child,td:first-child{text-align:left}th{color:#087f63}thead{display:table-header-group}'
   doc.head.appendChild(style)
   let table: HTMLTableElement|null=null, list: HTMLUListElement|null=null
   for (const line of text.split('\n')) {

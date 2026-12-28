@@ -30,7 +30,7 @@ def to_report(page):
 
 
 def open_report(page, url):
-    page.goto(url)
+    page.goto(url + ("&" if "?" in url else "?") + "workspace=1")
     to_report(page)
 
 

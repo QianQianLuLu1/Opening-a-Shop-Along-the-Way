@@ -8,7 +8,7 @@ import {play} from './motion'
 import {InitialSites} from './InitialSites'
 import {initialSites,siteErrors,siteKey,useSiteDraft} from './siteDraft'
 import {onlineApi,standAlone,ui,useApp} from './store'
-import {useProjects} from './projectStore'
+import {useProjects,openDialog} from './projectStore'
 import {inspectIndoor} from './amapLayers'
 import {defaultOnlineOptions,distance,profiles,profileFor,type Industry,type OnlineOptions,type PlaceItem,type PlaceDetail,type Point} from './types'
 import {anchorLabels,placeInfo,walkAnchors,xy,type Item,type WalkAnchor} from './poi'
@@ -135,14 +135,16 @@ export function Online(props:Props){
  useLayoutEffect(()=>{
   if(!closing){setTab(state.settingsTab==='assistant'?1:0);setModelBusy(false)}
  },[closing,state.settingsTab])
+ const sources=<button className="v7-source-link" onClick={()=>{state.show();openDialog('sources','markets')}}><Cloud size={16}/>数据来源管理<ChevronRight size={16}/></button>
  if(standAlone)return <>
+  {sources}
   <AppearanceSettings/>
   <section className="demo-settings" aria-label="演示模式">
     <button className="case-button" disabled={state.task==='restore'} onClick={()=>state.init()}>
       <MapPin size={19}/>杭州 · 钱江新城 <small>恢复合成案例</small><ChevronRight size={16}/>
     </button>
     <div>
-      <p>可在本机录入真实铺位并比铺和测算。当前地图使用合成案例，核对真实路线需要连接网站并授权高德。</p>
+      <p>录入真实铺位后，可在本机比铺和测算。当前地图采用合成案例，核对真实路线需要连接网站并授权高德。</p>
       <button className="primary" disabled>联网分析</button>
     </div>
   </section>
@@ -172,6 +174,7 @@ export function Online(props:Props){
   <div role="tabpanel" hidden={tab!==2} id={id+'-panel-2'} aria-labelledby={id+'-tab-2'}>
    {tab===2&&<AppearanceSettings/>}
   </div>
+  {sources}
  </>
 }
 

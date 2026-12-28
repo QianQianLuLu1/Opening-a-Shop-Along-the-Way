@@ -90,6 +90,9 @@ console.log('零投入、无回本、缺失押金及分币边界通过')
 const dir = new URL('../docs/templates/',import.meta.url)
 const writeTemplates=process.argv.includes('--write-templates')
 if(writeTemplates)mkdirSync(dir,{recursive:true})
+const leads=new URL('招租线索导入模板.csv',dir)
+if(writeTemplates)writeFileSync(leads,mod.leadTemplate())
+assert.equal(readFileSync(leads,'utf8').trimEnd(),mod.leadTemplate().trimEnd())
 const listing=new URL('招租导入模板.csv',dir)
 if(writeTemplates)writeFileSync(listing,mod.listingTemplate())
 assert.equal(readFileSync(listing,'utf8').replace(/\r?\n/g,'\n'),mod.listingTemplate().replace(/\r?\n/g,'\n'))
@@ -106,7 +109,7 @@ for(const kind of Object.keys(mod.csvColumns)){
 }
 assert.match(mod.financialAnswer(project,'A 店回本？',{P01:'A'}),/P01（地图 A）.*12 个月/)
 assert.doesNotMatch(mod.financialAnswer(project,'A 店回本？',{P01:'A'}),/P02/)
-console.log((Object.keys(mod.csvColumns).length+1)+' 个下载模板、往返导入与经营助手映射通过')
+console.log((Object.keys(mod.csvColumns).length+2)+' 个下载模板、往返导入与经营助手映射通过')
 
 const header='类型,编号,日期,时段,人次,来源'
 const bulk=[header]

@@ -227,7 +227,7 @@ def open_workspace(p, url, *, test_retry=False):
             return [...seen]
         }
     }""")
-    p.goto(url)
+    p.goto(url + ("&" if "?" in url else "?") + "workspace=1")
     if test_retry:
         request(p, 'boot')
         expect(p.locator('.workspace')).to_have_count(0)

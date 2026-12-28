@@ -207,7 +207,7 @@ def check_finance(browser,url,shots):
     errors=[]
     page.on("pageerror",lambda e: errors.append(str(e)))
     page.set_default_timeout(6500)
-    page.goto(url)
+    page.goto(url+"?workspace=1")
     button(page,"经营分析").click()
     field(page,"分析铺位").select_option("C")
     button(page,"现金流与分流").click()

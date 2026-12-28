@@ -4,21 +4,63 @@ import {amount,applyListings,availabilityLabels,csvFile,listingPreview,listingTe
 import {openDialog,saveProject,say} from './projectStore'
 import {download} from './projectReport'
 
-export function MarketPanel({p}:{p:Project}){
+import {publicReferences} from './sourceData'
+import {sameMarket,insertRow} from './project'
+import {standAlone} from './store'
+import {useBound} from './projectStore'
+import {type Data,distance} from './types'
+
+export function MarketPanel({p,d}:{p:Project,d:Data}){
+ const references=p.demo?[]:publicReferences(p.city)
+ const links=useBound(p,d)
+ const nearby=p.shops.flatMap(x=>{
+   const center=d.network.candidates.find(c=>c.id===links[x.id])
+   if(!center)return []
+   const sample=d.network.amenities.filter(a=>distance(a,center)<=500)
+   return sample.length?[{shop:x.name,list:sample.map(a=>a.name)}]:[]
+ })
  return <section className="v5-panel market-panel">
   <div className="v5-line"><h2>商圈数据 <small>{p.markets.length} 条</small></h2>
     <div className="v5-actions">
+     <button className="v5-btn" onClick={()=>openDialog('sources','markets')}>数据来源管理</button>
      <button className="v5-btn" onClick={()=>openDialog('import',undefined,'markets')}><FileUp size={16}/>导入商圈表</button>
      <button className="v5-btn" disabled={!p.markets.length} onClick={()=>download('商圈数据.csv',csvFile(p,'markets'))}><Download size={16}/>导出</button>
      <button className="v5-btn main" onClick={()=>openDialog('market')}><Plus size={16}/>添加商圈数据</button>
     </div>
   </div>
   <p>记录商圈内的居住、办公、消费和分时客流情况。请使用授权汇总资料，比较时先核对范围、日期与统计时段。</p>
+  {!p.demo&&<div className="v7-reference">
+    <div className="v7-sources-row">
+      <b>{p.city} · 公开资料</b>
+      {!standAlone&&<>
+        {p.city.replace(/市$/,'')==='杭州'&&<a href="https://data.hangzhou.gov.cn/" target="_blank" rel="noopener noreferrer">杭州市数据开放平台 ↗</a>}
+        <a href="https://www.stats.gov.cn/sj/tjgb/ndtjgb/" target="_blank" rel="noopener noreferrer">国家统计局公报 ↗</a>
+      </>}
+      <small>官方资料可摘录后添加。注明原文和日期，区分全市、街区和门前采样。</small>
+    </div>
+    {references.map(row=>{
+      const added=p.markets.some(x=>sameMarket(row,x))
+      return <div className="v5-line" key={row.id}>
+        <div><b>{row.scope} · 参考人口 {amount(row.extra![0].value)} 人</b>
+         <p>条目更新于 {row.date}，人口统计日期未注明。仅供城市背景参考，不能代表本商圈。</p>
+         <small>来源 <a href={row.sourceUrl} target="_blank" rel="noopener noreferrer">GeoNames</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a> · 中国城市节选</small>
+        </div>
+        <button className="v5-btn" disabled={added} onClick={()=>{
+           try{saveProject(insertRow(p,'markets',row));say('已作为城市参考记录保存')}catch(e){say((e as Error).message,'error')}
+        }}>{added?'已导入':'导入城市参考'}</button>
+      </div>
+    })}
+    {!references.length&&<p>本地公开参考中暂无匹配城市，可通过上方入口补充资料。</p>}
+  </div>}
+  {nearby.length>0&&<details className="v5-fold"><summary>{p.demo?'合成演示':'高德本次查询'} · 各铺位 500 米配套样本</summary>
+    {nearby.map(({shop,list},i)=><p key={i}>{shop} · {list.length} 处　{list.slice(0,10).join('、')}{list.length>10?'…':''}</p>)}
+    <p>受查询范围和返回数量限制，仅用于核实，不计为人流量。</p></details>}
   {p.markets.length===0?<p className="v5-note">暂未录入商圈数据。高德提供地点与步行路线，人口和消费水平需要单独核实。</p>:
-    <div className="v5-scroll"><table><thead><tr>{['统计范围','日期与来源','常住人口','办公人口','均次消费','客流人次','统计时段','操作'].map(x=><th key={x}>{x}</th>)}</tr></thead>
+    <div className="v5-scroll"><table><thead><tr>{['统计范围','日期与来源','常住人口','办公人口','均次消费','客流人次','统计时段','商业配套与自定义指标','操作'].map(x=><th key={x}>{x}</th>)}</tr></thead>
       <tbody>{[...p.markets].sort((a,b)=>b.date.localeCompare(a.date)).map(row=><tr key={row.id}>
-        <td>{row.scope}</td><td>{row.date}<br/>{row.source}</td><td>{amount(row.residents)}</td><td>{amount(row.workers)}</td>
+        <td>{row.scope}<br/><small>{row.verified?'已核实':'待核实'}</small></td><td>{row.date}<br/>{row.source} {row.sourceUrl&&<a href={row.sourceUrl} target="_blank" rel="noopener noreferrer">原文</a>}</td><td>{amount(row.residents)}</td><td>{amount(row.workers)}</td>
         <td>{yuan(row.spend)}</td><td>{amount(row.people)}</td><td>{row.period??'—'}</td>
+        <td className="v7-indicators">{row.amenities}{row.extra?.map(k=><div key={k.name}>{k.name} {k.value.toLocaleString('zh-CN',{maximumFractionDigits:4})} {k.unit}</div>)}{!row.amenities&&!row.extra?.length&&'—'}</td>
         <td><div className="v5-actions"><button className="v5-text" onClick={()=>openDialog('market',row.id)}>编辑</button>
         <button className="v5-text" onClick={()=>openDialog('remove',row.id,'markets')}>移除</button></div></td>
       </tr>)}</tbody></table></div>}

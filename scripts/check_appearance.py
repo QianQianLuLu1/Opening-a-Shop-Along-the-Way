@@ -104,7 +104,7 @@ def verify(browser, url):
         expect(page.locator("dialog")).to_have_count(0)
 
     media()
-    page.goto(url)
+    page.goto(url + ("&" if "?" in url else "?") + "workspace=1")
     expect(root).to_have_attribute("data-material", "natural")
     expect(root).to_have_attribute("data-touch-light", "on")
     expect(bar).to_have_css("backdrop-filter", "blur(16px) saturate(1.35)")
@@ -149,7 +149,7 @@ def verify(browser, url):
         dismiss()
         peer = page.context.new_page()
         peer.route("**/*", intercept)
-        peer.goto(url)
+        peer.goto(url + ("&" if "?" in url else "?") + "workspace=1")
         expect(peer.locator("html")).to_have_attribute("data-material", "soft")
         peer.evaluate("key=>localStorage.removeItem(key)", KEY)
         expect(root).to_have_attribute("data-material", "natural")

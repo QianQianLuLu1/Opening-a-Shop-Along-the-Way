@@ -6,11 +6,11 @@ import {industryTemplate,type IndustryTemplate,recordQuote,linkShops,projectFor,
 import {replaceSiteDraft,siteKey} from './siteDraft'
 
 type RecordSet={value:Project,versions:Project[]}
-export type Dialog='market'|'listing'|'library'|'create'|'rules'|'shop'|'flow'|'audience'|'import'|'preview'|'assistant'|'history'|'versions'|'delete'|'rename'|'remove'|'guide'|'exchange'|'survey'|'team'
+export type Dialog='sources'|'lead'|'market'|'listing'|'library'|'create'|'rules'|'shop'|'flow'|'audience'|'import'|'preview'|'assistant'|'history'|'versions'|'delete'|'rename'|'remove'|'guide'|'exchange'|'survey'|'team'
 type Change={before:Project,after:Project,route?:Data,next?:Data}
 type Catalog={
  templates:IndustryTemplate[],guiding?:string,ready:boolean,projects:Record<string,RecordSet>,active?:string,selected?:string,dialog?:Dialog,subject?:string,
- section:Section,issue:string,saving:number,undo?:Change,links?:Record<string,string>,readyForMap?:string,linkedNetwork?:Data['network']
+ home?:boolean,propertyTab?:'checks'|'listings'|'visits',section:Section,issue:string,saving:number,undo?:Change,links?:Record<string,string>,readyForMap?:string,linkedNetwork?:Data['network']
 }
 export const useProjects=create<Catalog>(()=>({templates:[],ready:false,projects:{},section:'shops',issue:'',saving:0}))
 const set=useProjects.setState
@@ -142,7 +142,10 @@ export async function startLibrary(field=false){
      }
    }
  }catch{set({issue:'浏览器未开放项目存储，可在本页使用并导出项目。'})}
- finally{set({ready:true})}
+ finally{
+   const args=new URLSearchParams(location.search)
+   set({ready:true,home:!field&&!get().active&&!get().dialog&&!args.has('sync')&&args.get('workspace')!=='1'&&!useApp.getState().tour})
+ }
 }
 export type LocalStore='photos'|'drafts'|'outbox'
 function database(){
@@ -230,9 +233,10 @@ export async function loadProject(p:Project,save=true){
  try{
    if(p.demo)await restoreDemo(p.industry,p.route)
    else if(state.data?.network.source==='live')state.returnDemo()
-   set({active:p.id,dialog:undefined,subject:undefined,undo:undefined,section:'shops',
+   set({active:p.id,dialog:undefined,subject:undefined,undo:undefined,home:false,propertyTab:undefined,section:'shops',
      selected:p.shops[0]?.id,links:undefined,linkedNetwork:undefined,readyForMap:undefined})
    if(save)saveProject(p)
+   else if(get().ready)write()
    go('properties')
  }finally{loading=false}
 }
@@ -240,7 +244,7 @@ export async function useDemo(industry:Industry='coffee'){
  loading=true
  try{
    await restoreDemo(industry)
-   set({active:undefined,dialog:undefined,undo:undefined,selected:undefined,links:undefined,linkedNetwork:undefined,readyForMap:undefined,section:'shops'})
+   set({active:undefined,home:false,propertyTab:undefined,dialog:undefined,undo:undefined,selected:undefined,links:undefined,linkedNetwork:undefined,readyForMap:undefined,section:'shops'})
    write()
  }finally{loading=false}
 }
@@ -356,7 +360,9 @@ useApp.subscribe((state,prior)=>{
  const ops={...p.ops}
  for(const k of Object.keys(ops) as (keyof Project['ops'])[])if(s[k]!==prev[k])ops[k]=s[k]
  const weightsChanged=JSON.stringify(s.weights)!==JSON.stringify(prev.weights)
- const routeBase=!s.limits?undefined:weightsChanged&&p.routeBase?{...p.routeBase,weights:undefined}:p.routeBase
+ const blocks=p.routeBase?.blocked?.filter(k=>s.exclude.includes(k))
+ const routeBase=!s.limits?(blocks?.length?{excluded:blocks,blocked:blocks}:undefined)
+   :weightsChanged&&p.routeBase?{...p.routeBase,weights:undefined}:p.routeBase
  const stale=weightsChanged||s.budget!==prev.budget||JSON.stringify(s.exclude)!==JSON.stringify(prev.exclude)||
     JSON.stringify(s.rents)!==JSON.stringify(prev.rents)||JSON.stringify(s.limits)!==JSON.stringify(prev.limits)||
     Object.keys(ops).some(k=>s[k as keyof Project['ops']]!==prev[k as keyof Project['ops']])

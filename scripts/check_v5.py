@@ -20,7 +20,7 @@ def check(browser, url, shots=None):
         else:
             route.continue_()
     page.route('**/*', local)
-    page.goto(url)
+    page.goto(url + ("&" if "?" in url else "?") + "workspace=1")
     btn = lambda text: page.get_by_role("button", name=text, exact=True)
     field = lambda text: page.get_by_label(text, exact=True)
     expect(page.locator('.stats')).to_contain_text('+17')

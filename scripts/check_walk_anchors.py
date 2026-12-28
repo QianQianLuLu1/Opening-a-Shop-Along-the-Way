@@ -71,7 +71,7 @@ def verify(browser, origin):
         return data
 
     page.route("**/*", intercept)
-    page.goto(origin)
+    page.goto(origin + ("&" if "?" in origin else "?") + "workspace=1")
     page.locator(".sample").click()
     form = page.locator(".online-form")
     for label, value in [("Web 服务 Key", "web-ok"), ("JS API Key", "js-map"), ("JS 安全密钥", "security-js-map")]:

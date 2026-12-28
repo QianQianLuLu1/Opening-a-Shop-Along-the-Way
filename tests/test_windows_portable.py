@@ -14,7 +14,7 @@ def test_stale_web_release_stops_packaging(tmp_path):
     with pytest.raises(SystemExit, match="npm run build"):
         package_windows.check_web_build({})
     main, chunk, index = tmp_path / "main.js", tmp_path / "aux.js", tmp_path / "index.html"
-    index.write_text('<meta name="application-version" content="6.0.0"><script src="/assets/main.js"></script>')
+    index.write_text(f'<meta name="application-version" content="{package_windows.VERSION}"><script src="/assets/main.js"></script>')
     main.write_bytes(b"x.waitSeconds")
     chunk.write_bytes(b"x.context")
     assets = {"dist/assets/main.js": main, "dist/assets/aux.js": chunk, "dist/index.html": index}
@@ -34,7 +34,7 @@ def test_stale_web_release_stops_packaging(tmp_path):
     worker.write_bytes(b"shunlu-field-1234")
     assets["dist/field-sw.js"] = worker
     package_windows.check_web_build(assets)
-    index.write_text('<meta name="application-version" content="5.0.0"><script src="/assets/main.js"></script>')
+    index.write_text('<meta name="application-version" content="6.0.0"><script src="/assets/main.js"></script>')
     with pytest.raises(SystemExit, match="npm run build"):
         package_windows.check_web_build(assets)
 
@@ -46,13 +46,13 @@ def test_start_needs_both_web_pages(tmp_path, monkeypatch):
         with pytest.raises(RuntimeError, match=entry):
             launch.check_web_files()
         (tmp_path / "dist" / entry).touch()
-    with pytest.raises(RuntimeError, match="V6"):
+    with pytest.raises(RuntimeError, match="V7"):
         launch.check_web_files()
     (tmp_path / "dist" / "index.html").write_text(
-        '<meta name="application-version" content="6.0.0"><script src="/assets/main.js"></script>')
+        f'<meta name="application-version" content="{package_windows.VERSION}"><script src="/assets/main.js"></script>')
     (tmp_path / "dist" / "assets").mkdir()
     (tmp_path / "dist" / "assets" / "main.js").write_bytes(b"x.waitSeconds + x.inspections shunlu-projects-v1")
-    with pytest.raises(RuntimeError, match="V6"):
+    with pytest.raises(RuntimeError, match="V7"):
         launch.check_web_files()
     (tmp_path / "dist" / "field-sw.js").write_bytes(b"shunlu-field-1234")
     launch.check_web_files()

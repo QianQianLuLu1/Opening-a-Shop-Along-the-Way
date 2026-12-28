@@ -146,7 +146,7 @@ def verify_model_settings(page, url):
     with patch.object(llm_transport, "post_chat", upstream_model):
         page.set_default_timeout(5000)
         page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(url + "/") else r.abort())
-        page.goto(url)
+        page.goto(url + ("&" if "?" in url else "?") + "workspace=1")
         settings = page.get_by_role("button", name="设置", exact=True)
         settings.click()
         expect(page.get_by_role("dialog", name="设置")).to_be_visible()
@@ -245,7 +245,7 @@ def verify(page, url):
     page.route("**/*", intercept)
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.route(url + "/api/status", lambda route: route.fulfill(status=503, json={}), times=1)
-    page.goto(url)
+    page.goto(url + ("&" if "?" in url else "?") + "workspace=1")
     mode = page.locator(".sample")
     form = page.locator(".online-form")
     start = form.locator(".primary")
@@ -387,7 +387,7 @@ def verify_key_storage(page, url):
 
     page.route("**/*", intercept)
     page.on("pageerror", lambda e: errors.append(str(e)))
-    page.goto(url)
+    page.goto(url + ("&" if "?" in url else "?") + "workspace=1")
     settings = page.get_by_role("button", name="设置", exact=True)
     settings.click()
     expect(page.get_by_role("dialog", name="设置")).to_be_visible()
@@ -425,7 +425,7 @@ def verify_key_storage(page, url):
     try:
         other = second.new_page()
         other.route("**/*", sdk_route)
-        other.goto(url)
+        other.goto(url + ("&" if "?" in url else "?") + "workspace=1")
         other.get_by_role("button", name="设置", exact=True).click()
         expect(other.locator(".online-form .online-current")).to_contain_text("本机已保存")
         expect(other.locator(".online-form .primary")).to_be_enabled()
@@ -484,7 +484,7 @@ def verify_key_storage(page, url):
     try:
         fresh = third.new_page()
         fresh.route("**/*", sdk_route)
-        fresh.goto(url)
+        fresh.goto(url + ("&" if "?" in url else "?") + "workspace=1")
         assert fresh.request.get(url + "/api/status").json()["live"] is False
         fresh.get_by_role("button", name="设置", exact=True).click()
         expect(fresh.locator(".online-form .online-current")).to_have_count(0)
@@ -522,7 +522,7 @@ def verify_key_storage(page, url):
     try:
         local_page = fourth.new_page()
         local_page.route("**/*", sdk_route)
-        local_page.goto(url)
+        local_page.goto(url + ("&" if "?" in url else "?") + "workspace=1")
         local_page.get_by_role("button", name="设置", exact=True).click()
         expect(local_page.locator(".online-form .online-current")).to_contain_text("本机已保存")
         expect(local_page.locator(".online-form .primary")).to_be_enabled()
@@ -540,7 +540,7 @@ def verify_key_storage(page, url):
         blocked.add_init_script("Object.defineProperty(window,'localStorage',{get(){throw new DOMException('blocked','SecurityError')}});")
         blocked_page = blocked.new_page()
         blocked_page.route("**/*", sdk_route)
-        blocked_page.goto(url)
+        blocked_page.goto(url + ("&" if "?" in url else "?") + "workspace=1")
         blocked_page.get_by_role("button", name="设置", exact=True).click()
         blocked_form = blocked_page.locator(".online-form")
         blocked_form.get_by_label("Web 服务 Key", exact=True).fill("web-ok")

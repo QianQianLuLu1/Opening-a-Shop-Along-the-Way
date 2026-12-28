@@ -72,7 +72,7 @@ class Receipt:
                     and self.total is not None and self.first is not None and 0 < self.first <= self.total)
         notes = self.notes | ({self.stop} if self.stop else set())
         return dict(date=datetime.now(timezone(timedelta(hours=8))).date().isoformat(),
-                    city="杭州", area="钱江新城", version="6.0.0", ok=complete,
+                    city="杭州", area="钱江新城", version="7.0.0", ok=complete,
                     firstSeconds=self.first, totalSeconds=self.total, webCalls=self.web,
                     jsProxyRequests=self.js, sdkRequests=self.resources, threeD="three" in self.done,
                     analysisCalls=self.analysis_calls, walkCalls=self.walk_calls, handoffCalls=self.handoff_calls,
@@ -221,7 +221,7 @@ def exercise(keys, limit, live: bool) -> Receipt:
                 data=dict(webKey=keys[0], jsKey=keys[1], securityCode=keys[2], options=settings(limit)))
             require(receipt.ok and receipt.json().get("live"), "config")
             receipt.dispose()
-            page.goto(origin)
+            page.goto(origin + ("&" if "?" in origin else "?") + "workspace=1")
             page.get_by_role("button", name="设置", exact=True).click()
             require(not counted["/api/analyze"], "duplicate")
             with page.expect_response(origin + "/api/analyze", timeout=125000) as response:
@@ -340,8 +340,8 @@ def main_cli():
     parser.add_argument("--prompt", action="store_true", help="在本机终端隐藏输入三项测试凭据")
     parser.add_argument("--summary", type=Path, default=ROOT/".artifacts/v5-live-summary.json")
     args=parser.parse_args()
-    if not (ROOT/"dist/index.html").exists() or 'content="6.0.0"' not in (ROOT/"dist/index.html").read_text("utf8"):
-        parser.error("请先构建 V6 网页。")
+    if not (ROOT/"dist/index.html").exists() or 'content="7.0.0"' not in (ROOT/"dist/index.html").read_text("utf8"):
+        parser.error("请先构建 V7 网页。")
     if args.live:
         try:
             settings(args.max_calls)
