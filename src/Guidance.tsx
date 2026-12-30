@@ -1,4 +1,5 @@
 import {useState} from 'react'
+import {segment} from './motion'
 import {ArrowRight,Check,ClipboardList,X} from 'lucide-react'
 import {amount,compareFlow,missingCosts,unavailable,yuan,type Goals,type Measurement,type Project} from './project'
 import {openDialog,selectSite,useProjects} from './projectStore'
@@ -55,7 +56,7 @@ export function ComparableTraffic({p,ids}:{p:Project,ids:string[]}){
    <p>{common.length?'共同采样 '+common.length+' 个时段。工作日与周末分开计算，各时段均值等权平均。':'尚无共同采样时段。请补采相同日期类型、相同起始时间的 15 分钟记录。'}</p>
    {rows.map(row=><div className="traffic-line" key={row.id}>
      <span>{row.id} · {p.shops.find(x=>x.id===row.id)?.name}</span>
-     <div><i style={{width:100*(row.value??0)/peak+'%'}}/></div>
+     <div><i style={segment((row.value??0)/peak)}/></div>
      <b>{row.value==null?'待补采':amount(row.value)+' 人次'}</b>
      <small>可比 {row.count} / {row.observed} 次 · {row.dates.length} 天</small>
    </div>)}

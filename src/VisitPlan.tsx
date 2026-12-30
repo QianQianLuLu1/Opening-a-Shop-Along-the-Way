@@ -8,6 +8,7 @@ import {regionInfo} from './placeNames'
 import {OfficialSources} from './OfficialSources'
 import {download} from './projectReport'
 import {standAlone} from './store'
+import {BusyLabel} from './Feedback'
 
 function directions(from:Anchor,to:Anchor){
  const place=(x:Anchor)=>[x.lng.toFixed(6),x.lat.toFixed(6),encodeURIComponent(x.name.replace(/,/g,'，'))].join(',')
@@ -15,8 +16,8 @@ function directions(from:Anchor,to:Anchor){
 }
 
 type Props={items:Project[],originals:Project[],criteria:Criteria,options?:Option[],receipts?:string[],
- busy:boolean,choose:(area:string,lead?:Listing)=>void,revise:()=>void}
-export default function VisitPlan({items,originals,criteria:c,options,receipts,busy,choose,revise}:Props){
+ saving?:{area:string,lead?:Listing},choose:(area:string,lead?:Listing)=>void,revise:()=>void}
+export default function VisitPlan({items,originals,criteria:c,options,receipts,saving,choose,revise}:Props){
  const reviews=useMemo(()=>evaluateLeads(items,originals),[items,originals])
  const best=selectVisits(reviews)
  const skipped=reviews.filter(r=>r.problems.length)
@@ -56,7 +57,9 @@ export default function VisitPlan({items,originals,criteria:c,options,receipts,b
       <p>日单量为基准的 80%、100%、120% 时，基准月结余依次为 {r.scenarios.map(x=>yuan(x)).join('、')}。稳定月结余另计已填分流与压力条件。</p>
       {r.risk.length>1&&<p>{r.risk.slice(1).join('，')}。</p>}
      </details>
-     <button className="v9-open" disabled={busy} onClick={()=>choose(r.p.area,r.lead)}>{demo?'查看模拟评分':'加入候选并查看'} <ArrowUpRight size={15}/></button>
+     <button className="v9-open" disabled={!!saving} aria-busy={saving?.lead===r.lead} onClick={()=>choose(r.p.area,r.lead)}>
+      <BusyLabel busy={saving?.lead===r.lead} label="保存中…">{demo?'查看模拟评分':'加入候选并查看'} <ArrowUpRight size={15}/></BusyLabel>
+     </button>
    </article>)}</div></>:<p className="v8-note">暂无符合条件的已核实铺位。先按{profile.scene}的场景走一遍，记录在租信息和通行条件。下方地点仅供考察。</p>}
   {skipped.length>0&&<details className="v9-rejected"><summary>有 {skipped.length} 条线索未入选</summary>
    {skipped.slice(0,20).map(r=><p key={r.p.id+r.lead.id}>{r.p.area} · {r.lead.name}　{r.problems.join('，')}</p>)}
@@ -74,6 +77,6 @@ export default function VisitPlan({items,originals,criteria:c,options,receipts,b
    <p>{instructions}</p>
    {!demo&&<OfficialSources city={c.city} area={c.district??(items[0].area==='全市待选片区'?'':items[0].area)} offline={standAlone}/>}
   </details>
-  {!demo&&!best.length&&<button className="v5-text" onClick={revise} disabled={busy}>补充报价或粘贴招租公告</button>}
+  {!demo&&!best.length&&<button className="v5-text" onClick={revise} disabled={!!saving}>补充报价或粘贴招租公告</button>}
  </section>
 }

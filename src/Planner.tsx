@@ -7,6 +7,7 @@ import {api,standAlone,useApp} from './store'
 import {useBound,useProjects} from './projectStore'
 import {currentPlan,profiles,type Data} from './types'
 import {scoreSites,type SiteScore} from './scoreSites'
+import {BusyLabel,PanelMotion,useActivity} from './Feedback'
 
 type Target={enabled:boolean,host:string,model:string,revision:string}
 function Contents({text}:{text:string}){
@@ -27,6 +28,7 @@ function Contents({text}:{text:string}){
 function Draft({p,id,edition,route,scores}:{p:Project,id:string,edition:Edition,route?:RouteInfo,scores:SiteScore[]}){
  const [target,review]=useState<Target>(),[advice,set]=useState<Advice>()
  const [error,fail]=useState(''),[busy,lock]=useState(false)
+ useActivity(busy)
  const controller=useRef<AbortController>()
  useEffect(()=>()=>controller.current?.abort(),[])
  const digest=useMemo(()=>planDigest(p,id,edition),[p,id,edition])
@@ -65,16 +67,18 @@ function Draft({p,id,edition,route,scores}:{p:Project,id:string,edition:Edition,
   <div className="v5-actions v7-plan-actions">
     <button className="v5-btn main" onClick={()=>download(p.name+'-'+id+'-'+editionNames[edition]+'.md',content)}><Download size={15}/>下载规划书</button>
     <button className="v5-btn" onClick={()=>printText(content)}><Printer size={15}/>打印规划书 / PDF</button>
-    {!standAlone&&<button className="v5-btn" disabled={busy||!!target} onClick={()=>void ai()}><Sparkles size={15}/>{busy?'正在请求…':'AI 优化建议'}</button>}
+    {!standAlone&&<button className="v5-btn" aria-busy={busy} disabled={busy||!!target} onClick={()=>void ai()}>
+      <BusyLabel busy={busy} label="正在请求…"><Sparkles size={15}/>AI 优化建议</BusyLabel>
+    </button>}
     {advice&&<button className="v5-text" onClick={()=>set(undefined)}>移除 AI 建议</button>}
   </div>
-  {target&&<div className="v7-consent">
+  {target&&<PanelMotion className="v7-consent" scene={target.revision} enter>
     <b>请核对本次摘要</b>
     <p>{explanation.join(' · ')}</p>
     <p>仅将上述分类发送至 {target.host} 的 {target.model}，服务可能计费。不会发送店名、地址、具体金额、联系方式、照片或自由填写的备注。</p>
     <div className="v5-actions"><button className="v5-btn" onClick={()=>review(undefined)}>取消</button>
       <button className="v5-btn main" onClick={()=>void ai(target)}>确认发送本次摘要</button></div>
-  </div>}
+  </PanelMotion>}
   {error&&<p role="alert" className="v5-warn">{error}</p>}
   <Contents text={content}/>
  </>
@@ -104,6 +108,8 @@ export default function Planner({p,data}:{p:Project,data:Data}){
        <div><b>{editionNames[v]}</b><small>{v==='owner'?'装修采购、招聘培训和开业排期':'备选铺位、现金流和敏感性分析'}</small></div><ArrowRight size={17}/>
      </button>)}
     </div>
-    {edition&&!waiting&&<Draft key={[p.id,p.updated,chosen.id,edition].join('/')} p={p} id={chosen.id} edition={edition} route={route} scores={scores}/>}
+    {edition&&!waiting&&<PanelMotion scene={edition+'/'+chosen.id} order={edition==='owner'?0:1} enter>
+      <Draft key={[p.id,p.updated,chosen.id,edition].join('/')} p={p} id={chosen.id} edition={edition} route={route} scores={scores}/>
+    </PanelMotion>}
  </section>
 }

@@ -1,4 +1,5 @@
 import {useEffect,useState,type FormEvent} from 'react'
+import {BusyLabel,PanelMotion,Segments} from './Feedback'
 import {UserCircle2,Users,Cloud,RefreshCw,ArrowDownToLine,Plus,UploadCloud,FileArchive,ChevronRight,Check,AlertTriangle} from 'lucide-react'
 import {uniqueId,type Project} from './project'
 import {openDialog,persistPack,useProjects} from './projectStore'
@@ -157,13 +158,13 @@ export default function Team({p}:{p:Project}){
  if(!ready)return <p role="status">正在读取本站登录状态…</p>
  return <div className="v6-team">
    {!account?<form onSubmit={authenticate}>
-    <div className="v5-switch"><button type="button" aria-pressed={!registration} onClick={()=>{register(false);fail('')}}>账号登录</button>
-      <button type="button" aria-pressed={registration} onClick={()=>{register(true);fail('')}}>注册账号</button></div>
+    <Segments className="v5-switch" multiline selection={Number(registration)} aria-label="账号操作"><button type="button" aria-pressed={!registration} onClick={()=>{register(false);fail('')}}>账号登录</button>
+      <button type="button" aria-pressed={registration} onClick={()=>{register(true);fail('')}}>注册账号</button></Segments>
     <p>本地选址无需账号。登录后可以选择需要同步的项目，或连接自己的云盘。</p>
     <label>本站账号<input name="username" required minLength={3} maxLength={40} placeholder="3 至 40 个字符" autoComplete="username"/></label>
     <label>登录密码<input name="password" type="password" required minLength={8} maxLength={128} placeholder="至少 8 个字符" autoComplete={registration?'new-password':'current-password'}/></label>
     {registration&&<label>注册邀请码<input name="code" maxLength={128} placeholder="仅管理员要求时填写" autoComplete="off"/></label>}
-    <button className="v5-btn main" disabled={busy}>{registration?'注册并登录':'登录本站'}</button>
+    <button className="v5-btn main" disabled={busy} aria-busy={busy}><BusyLabel busy={busy} label="正在处理…">{registration?'注册并登录':'登录本站'}</BusyLabel></button>
    </form>:<>
     <div className="v5-line"><b><UserCircle2 size={17}/> {account}</b>
       <button className="v5-text" disabled={busy} onClick={()=>run(async()=>{
@@ -172,10 +173,11 @@ export default function Team({p}:{p:Project}){
         useSync.setState({drive:undefined,task:undefined,conflict:undefined});return '已退出登录，本机项目仍保存在此浏览器'
       })}>退出登录</button>
     </div>
-    <div className="v5-switch">
+    <Segments className="v5-switch" multiline selection={Number(cloud)} aria-label="同步方式">
       <button aria-pressed={!cloud} onClick={()=>{tab(false);tell('');fail('')}}><Users size={16}/>本站协作</button>
       <button aria-pressed={cloud} onClick={()=>{tab(true);tell('');fail('')}}><Cloud size={16}/>自定义云盘</button>
-    </div>
+    </Segments>
+    <PanelMotion scene={Number(cloud)} order={Number(cloud)}>
     {cloud?<DavPanel p={project} account={account}/>:<>
      {project?<div className="v6-binding">
        <h3>{project.name}</h3>
@@ -238,7 +240,7 @@ export default function Team({p}:{p:Project}){
          <button className="v5-btn" disabled={busy} onClick={()=>run(async()=>{await pull(x.id,account);return '已保存本机副本'})}><ArrowDownToLine size={15}/>下载到本机</button>}
      </div>)}
      </div>
-    </>}
+    </>}</PanelMotion>
    </>}
    {!error&&!message&&problem&&subject===p.id&&conflict!==p.id&&<p role="alert" className="v5-warn">{notice}</p>}
    {error&&<p role="alert" className="v5-warn">{error}</p>}

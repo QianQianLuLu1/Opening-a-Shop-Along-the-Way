@@ -1,4 +1,5 @@
 import {useState,useLayoutEffect,useRef,type ComponentType} from 'react'
+import {BusyLabel,PanelMotion,Segments} from './Feedback'
 import {ProfitSummary} from './ProfitSummary'
 import {editSite,independentRanking,missingCosts,trialRent,type Shop} from './project'
 import {forecastInput} from './forecast'
@@ -92,11 +93,12 @@ export function ConditionPreview({p,data,profitFirst,ShopEditor}:{
    <ShopEditor p={p} shop={shop} back={()=>{returning.current=shop.id;edit(undefined)}}/>
  </div>
  return <div ref={frame}><form onSubmit={e=>{e.preventDefault();if(!busy){if(preview)apply();else void simulate()}}}>
+   <PanelMotion scene={Number(!!preview)} order={Number(!!preview)}>
    {!preview?<><p>{bound?'将用当前铺位报价、等待、经营假设和预算重新计算。预览不会覆盖现有方案。':'独立比铺可按经营条件筛选或比较盈利。真实步行路线需要连接高德核对。'}</p>
-    <div className="v5-switch" aria-label="推荐目标" role="group">
+    <Segments className="v5-switch" aria-label="推荐目标" selection={Number(profit)} multiline>
       <button type="button" aria-pressed={!profit} onClick={()=>chooseProfit(false)}>{bound&&data.settings.strategy==='balanced'?'综合权衡':bound?'覆盖优先':'条件筛选'}</button>
       <button type="button" aria-pressed={profit} onClick={()=>chooseProfit(true)}>盈利优先</button>
-    </div>
+    </Segments>
     <label className="v5-check"><input type="checkbox" checked={lease} onChange={e=>leaseOnly(e.target.checked)}/>仅考虑确认在租的铺位</label>
     {bound&&<><label className="v5-check"><input type="checkbox" checked={weighted} onChange={e=>setWeighted(e.target.checked)}/>按起点实测客流加权</label>
        {weighted&&<div className="v5-note">{evidence.used.length?'共同采样 '+evidence.common.length+' 个时段，按平均客流归一化。':'至少两个起点需有同日同时段采样，且合计大于 0。当前保留原权重。'}
@@ -139,10 +141,11 @@ export function ConditionPreview({p,data,profitFirst,ShopEditor}:{
     {!!manual.length&&<div className={invalid?'v5-warn':'v5-note'}>勾选 {manual.length} 家，月租 {yuan(sum/100)}，合计资金 {need==null?'待补充':yuan(need/100)}。{invalid?'超出限制，请减少勾选。':'在已知限制内。'}</div>}
     <p>应用后保留原始资料。{!bound&&!profit?'仅应用单店筛选条件，勾选只供总额试算。':''}可以撤销本次变动。</p>
    </>}
+   </PanelMotion>
    {error&&<div className="v5-warn" role="alert">{error}</div>}
    <div className="v5-cta">
      <button type="button" disabled={busy} onClick={()=>preview?show(undefined):openDialog()}>{preview?'修改条件':'取消'}</button>
-     <button type="submit" className="v5-btn main" disabled={busy||!p.shops.length||invalid||profit&&!confirmed}>{busy?'正在试算…':preview?'确认应用':'查看预览'}<ArrowRight size={16}/></button>
+     <button type="submit" className="v5-btn main" aria-busy={busy} disabled={busy||!p.shops.length||invalid||profit&&!confirmed}><BusyLabel busy={busy} label="正在试算…">{preview?'确认应用':'查看预览'}<ArrowRight size={16}/></BusyLabel></button>
    </div>
  </form></div>
 }

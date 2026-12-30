@@ -1,4 +1,5 @@
 import {useRef,useState} from 'react'
+import {Segments,Spinner} from './Feedback'
 import {Check,Database,Download,FileUp,Plus,Trash2} from 'lucide-react'
 import {api,standAlone} from './store'
 import {type Project,type Indicator,csvFile,leadTemplate} from './project'
@@ -121,10 +122,10 @@ export default function SourceManager({p,initial,stage}:{p:Project,initial?:stri
       change(x??start(kind),true);online(!!x?.url&&!standAlone);secret('')
     }}><option value="">新建模板</option>{profiles.map(x=><option key={x.title} value={x.title}>{x.title}</option>)}</select></label>
    </div>
-   <div className="v5-switch" role="group" aria-label="数据接入方式">
+   <Segments className="v5-switch" selection={Number(web)} multiline aria-label="数据接入方式">
     <button aria-pressed={!web} onClick={()=>{online(false);secret('');change({},true)}}>本机表格</button>
     <button aria-pressed={web} disabled={standAlone} onClick={()=>{online(true);change({},true)}}>HTTPS 接口</button>
-   </div>
+   </Segments>
    {standAlone&&<p>离线版支持表格和模板，联网查询请使用网站版。</p>}
    {!web?<><label className="v5-upload"><FileUp size={22}/>选择 Excel 或 CSV <small>首行列名，.xlsx 第一张工作表或 UTF-8 CSV，最大 2 MB</small>
      <input type="file" ref={upload} aria-label="选择数据文件" accept=".xlsx,.csv" onChange={e=>{void read(e.target.files?.[0]);e.target.value=''}}/></label>
@@ -159,7 +160,7 @@ export default function SourceManager({p,initial,stage}:{p:Project,initial?:stri
     }}><Trash2 size={16}/></button>}
    </div>
    </fieldset>
-   {busy&&<p role="status">正在读取…</p>}
+   {busy&&<p className="section-loading" role="status"><Spinner/>正在读取…</p>}
    {note&&<p role="status" className="v5-note">{note}</p>}
    {error&&<p className="v5-warn" role="alert">{error}</p>}
    {draft&&<>

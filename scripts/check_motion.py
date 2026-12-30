@@ -1100,6 +1100,93 @@ def accessibility(p):
     print('OK reduced motion, mobile panels, final visible values')
 
 
+def project_transitions(p):
+    """Exercise the selection flow with motion enabled, including a wrapped tab strip."""
+    p.set_viewport_size(dict(width=1440,height=900))
+    p.locator('.top .brand').press('Enter')
+    opener=p.locator('.v7-home').get_by_role('button',name='项目管理',exact=True)
+    opener.press('Enter')
+    dialog=p.locator('dialog.v5-dialog[open]')
+    create=dialog.get_by_role('button',name='新建项目',exact=True)
+    # Switching the body must not close and re-open the native modal in the same frame.
+    kept=create.evaluate("""async button=>{
+        const d=button.closest('dialog')
+        let toggled=false
+        const observer=new MutationObserver(()=>{toggled=true})
+        observer.observe(d,{attributes:true,attributeFilter:['open']})
+        button.focus()
+        button.click()
+        await new Promise(requestAnimationFrame)
+        observer.disconnect()
+        return !toggled && d.isConnected && d.open && d.contains(document.activeElement)
+    }""")
+    assert kept, 'Project dialog lost focus or left the top layer during navigation'
+    expect(dialog).to_have_accessible_name('新建选址项目')
+    assert dialog.evaluate("""async d=>{
+        d.querySelector('.v5-cap button').click()
+        await Promise.resolve()
+        return !d.open && d.inert
+    }""")
+    expect(opener).to_be_focused()
+    expect(p.locator('dialog.v5-dialog')).to_have_count(0)
+
+    p.get_by_role('button',name='体验杭州三商圈',exact=True).press('Enter')
+    expect(p.locator('.v9-choices article')).to_have_count(3)
+    p.locator('.v9-choices .v9-open').first.press('Enter')
+    expect(p.locator('.v8-detail')).to_contain_text('江畔办公楼北门')
+    switched=p.locator('.v8-sites').evaluate("""async list=>{
+        const frame=()=>new Promise(requestAnimationFrame)
+        const active=list.querySelector('[aria-pressed=true]')
+        const other=list.querySelector('[aria-pressed=false]')
+        const matches=button=>document.querySelector('.v8-detail h2').textContent===
+            button.querySelector('.v8-row-title b').textContent
+        other.click()
+        await frame()
+        const detail=document.querySelector('.v8-detail-wrap')
+        const moving=detail.getAnimations({subtree:true}).some(a=>a.playState==='running')
+        const changed=matches(other)
+        active.click()
+        await frame()
+        return moving && changed && matches(active)
+    }""")
+    assert switched, 'The active shop and animated score detail must agree on the first frame'
+    p.set_viewport_size(dict(width=390,height=844))
+    tabs=p.locator('.v8-tabs[data-surface=segments]')
+    for name,target in [('开店核查','.v7-checks'),('综合评分','.v8-detail'),('开店核查','.v7-checks')]:
+        local_switch(p, tabs.get_by_role('button',name=name,exact=True), target, name)
+    expect(tabs.locator('[aria-pressed=true]')).to_have_text('开店核查')
+    offsets=tabs.evaluate("""async bar=>{
+        await new Promise(requestAnimationFrame)
+        await Promise.allSettled(bar.getAnimations({subtree:true})
+          .filter(a=>Number.isFinite(a.effect.getComputedTiming().endTime)).map(a=>a.finished))
+        const button=bar.querySelector('[aria-pressed=true]')
+        const s=getComputedStyle(bar,'::before'),m=new DOMMatrix(s.transform)
+        return [m.e-button.offsetLeft,m.f-button.offsetTop,
+          m.a*parseFloat(s.width)-button.offsetWidth,parseFloat(s.height)-button.offsetHeight]
+    }""")
+    assert max(map(abs,offsets))<1.1, ('Wrapped category indicator',offsets)
+    check_width(p,'wrapped project categories')
+    tabs.get_by_role('button',name='综合评分',exact=True).press('Enter')
+    p.get_by_role('button',name='多店组合试算',exact=True).press('Enter')
+    expect(p.locator('.v9-trial')).to_contain_text('3 个商圈')
+    for name in ('使用最新数据重新比较','查看首次比较','使用最新数据重新比较'):
+        p.get_by_role('button',name=name,exact=True).press('Enter')
+    p.emulate_media(reduced_motion='reduce')
+    expect(p.locator('.v9-modes [aria-pressed=true]')).to_have_text('使用最新数据重新比较')
+    expect(p.locator('.v8-area .v9-delta')).to_have_count(3)
+    expect(p.locator('.v9-trial')).to_have_count(0)
+    assert p.locator('.v5-page').evaluate("""el=>el.getAnimations({subtree:true}).every(a=>
+        a.playState!=='running'||a.effect.getComputedTiming().duration<=1)""")
+    p.locator('.v5-crumb button').press('Enter')
+    expect(dialog).to_be_visible()
+    p.keyboard.press('Escape')
+    assert p.evaluate("""async()=>{
+        await new Promise(requestAnimationFrame)
+        return !document.querySelector('dialog.v5-dialog')
+    }""")
+    print('OK project dialog focus, interrupted categories and live reduced motion in area comparison')
+
+
 def verify(browser, url):
     offline = url.startswith('file:')
     p = browser.new_page(viewport={'width':1440,'height':900},offline=offline,
@@ -1148,6 +1235,7 @@ def verify(browser, url):
         conversation_reading(p, seed)
         mock_live(p, seed)
     accessibility(p)
+    project_transitions(p)
     assert len(downloads)==1, 'A cancelled report triggered a second download'
     assert not errors, errors
     p.close()

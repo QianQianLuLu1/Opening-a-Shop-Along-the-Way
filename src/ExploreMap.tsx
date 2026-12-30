@@ -1,4 +1,5 @@
-import {useLayoutEffect,useRef,useState,type PointerEvent} from 'react'
+import {memo,useCallback,useLayoutEffect,useRef,useState,type PointerEvent} from 'react'
+import {easeOut,ms,useReducedMotion} from './motion'
 import {Check,Undo2,X} from 'lucide-react'
 import {asMapData} from './amapLayers'
 import type {AMapSession} from './amap'
@@ -50,47 +51,98 @@ export function DrawRegion({mode,onComplete,toGeo}:{mode:Drawing,onComplete:(sha
   </div>
  </>
 }
+type Link=(id?:string)=>void
 type OverlayProps={items:Item[],session?:AMapSession,selected?:Item,anchor?:Item,select:(p:Item)=>void,
-  boundary:Pair[],nearby?:Coordinate,radius:number,screen:Projection['screen']}
+  linked?:string,link:Link,boundary:Pair[],nearby?:Coordinate,radius:number,screen:Projection['screen']}
 
-export function SearchOverlays({session,items,selected,anchor,select,screen,boundary,nearby,radius}:OverlayProps){
- const callback=useRef(select)
- const [native,setNative]=useState(false)
- useLayoutEffect(()=>{callback.current=select})
+function removeOverlay(session:AMapSession,overlay:any){
+ if(overlay)try{session.map.remove(overlay)}catch{/* The SDK may already be disposed. */}
+}
+
+type NativeProps={session:AMapSession,item:Item,position:Coordinate,index:number,selected:boolean,linked:boolean,
+  link:Link,select:(p:Item)=>void,failed:(s:AMapSession)=>void,reduced:boolean}
+type Pin={marker:any,node:HTMLButtonElement,lng:number,lat:number,zIndex:number}
+
+// The SDK owns the geographic transform. Only the button inside the iframe
+// responds to the matching list row. Camera updates don't touch these nodes.
+const NativePoint=memo(function NativePoint({session,item,position,index,selected,linked,link,select,failed,reduced}:NativeProps){
+ const pin=useRef<Pin>()
+ useLayoutEffect(()=>()=>{
+   if(!pin.current)return
+   const {node,marker}=pin.current
+   node.onclick=node.onfocus=node.onblur=node.onpointerenter=node.onpointerleave=null
+   removeOverlay(session,marker)
+   pin.current=undefined
+ },[session])
  useLayoutEffect(()=>{
-   if(!session)return
-   const {A,map,frame}=session,remove:(()=>void)[]=[]
-   const clear=()=>{for(const fn of remove.splice(0).reverse()){try{fn()}catch{/* disposed map */}}}
-   const add=(overlay:any)=>{
-     remove.push(()=>map.remove(overlay))
-     map.add(overlay)
-   }
+   const {lng,lat}=position,zIndex=selected?260:210
+   const old=pin.current
+   try{
+     const moved=old&&(old.lng!==lng||old.lat!==lat),raised=old&&old.zIndex!==zIndex
+     const node=old?.node??session.frame.document.createElement('button')
+     if(!old){
+       node.type='button'
+       node.style.cssText='display:block;width:29px;height:29px;padding:0;color:white;border:2px solid white;box-shadow:0 2px 5px #18414550;cursor:pointer;border-radius:50%;font:bold 14px Arial'
+       node.onpointerenter=e=>{if(e.pointerType!=='touch')link(item.id)}
+       node.onpointerleave=()=>link()
+       node.onfocus=()=>link(item.id)
+       node.onblur=()=>link()
+     }
+     node.onclick=()=>{if(!selected)select(item)}
+     if(node.title!==item.name){node.title=item.name;node.setAttribute('aria-label','查看 '+item.name)}
+     if(node.textContent!==String(index))node.textContent=String(index)
+     node.setAttribute('aria-pressed',String(selected))
+     node.style.transition=reduced?'none':'background-color '+ms.fast+'ms, scale '+ms.normal+'ms cubic-bezier('+easeOut+')'
+     node.style.backgroundColor=selected||linked?'#bc531b':'#143d62'
+     node.style.scale=!reduced&&(selected||linked)?'1.1':'1'
+     // Some SDK builds expose only construction options. Replace just the
+     // affected marker and reuse its button, keeping all siblings in place.
+     const setIndex=old?.marker.setzIndex??old?.marker.setZIndex
+     if(!old||(moved&&!old.marker.setPosition)||(raised&&!setIndex)){
+       removeOverlay(session,old?.marker)
+       const marker=new session.A.Marker({content:node,anchor:'center',zIndex,position:asMapData(session,[lng,lat])})
+       pin.current={node,marker,lng,lat,zIndex}
+       session.map.add(marker)
+     }else{
+       if(moved)old.marker.setPosition(asMapData(session,[lng,lat]))
+       if(raised)setIndex.call(old.marker,zIndex)
+       Object.assign(old,{lng,lat,zIndex})
+     }
+   }catch{failed(session)}
+ },[session,item,position,index,selected,linked,link,select,failed,reduced])
+ return null
+})
+
+export function SearchOverlays({session,items,selected,anchor,select,linked,link,screen,boundary,nearby,radius}:OverlayProps){
+ const callback=useRef(select)
+ const [failed,setFailed]=useState<AMapSession>()
+ const native=session!==failed?session:undefined
+ const reduced=useReducedMotion()
+ useLayoutEffect(()=>{callback.current=select})
+ const choose=useCallback((item:Item)=>callback.current(item),[])
+ useLayoutEffect(()=>{
+   if(!native)return
+   const {A,map}=native
+   let shape:any
    try{
      const style={strokeColor:'#137c67',strokeWeight:2,fillOpacity:.08,fillColor:'#149969',bubble:true,zIndex:60}
-     if(nearby)add(new A.Circle({...style,radius,center:asMapData(session,coord(nearby))}))
-     else if(boundary.length)add(new A.Polygon({...style,path:asMapData(session,boundary)}))
-     items.forEach((item,i)=>{
-       const node=frame.document.createElement('button')
-       node.textContent=String(i+1)
-       node.title=item.name;node.setAttribute('aria-label','查看 '+item.name)
-       node.style.cssText='width:29px;height:29px;background:'+(selected===item?'#ea6726':'#143d62')+';color:white;border:2px solid white;box-shadow:0 2px 5px #18414550;cursor:pointer;border-radius:50%;font:bold 14px Arial'
-       const click=()=>{if(selected!==item)callback.current(item)}
-       node.addEventListener('click',click)
-       remove.push(()=>node.removeEventListener('click',click))
-       const position=selected===item&&anchor?anchor:item
-       add(new A.Marker({content:node,anchor:'center',zIndex:selected===item?260:210,position:asMapData(session,coord(position))}))
-     })
-     setNative(true)
-   }catch{clear();setNative(false)}
-   return clear
- },[session,items,selected,anchor,boundary,nearby,radius])
- if(native)return null
+     if(nearby)shape=new A.Circle({...style,radius,center:asMapData(native,coord(nearby))})
+     else if(boundary.length)shape=new A.Polygon({...style,path:asMapData(native,boundary)})
+     if(shape)map.add(shape)
+   }catch{setFailed(native)}
+   return ()=>removeOverlay(native,shape)
+ },[native,boundary,nearby,radius])
+ if(native)return <>{items.map((p,i)=><NativePoint key={p.id} session={native} item={p} index={i+1}
+   position={p===selected&&anchor?anchor:p} selected={p===selected} linked={p.id===linked}
+   link={link} select={choose} failed={setFailed} reduced={reduced}/>)}</>
  const polygon=nearby?ring(nearby,radius):boundary.map(pointAt)
  return <>
    {!!polygon.length&&<svg className="search-bounds" aria-hidden="true"><polygon points={polygon.map(screen).join(' ')}/></svg>}
    {items.map((p,i)=>{
      const [left,top]=screen(selected===p&&anchor?anchor:p)
      return <button key={p.id} aria-label={'查看 '+p.name} aria-pressed={p===selected} className="poi-number"
+       data-linked={p.id===linked||undefined} onFocus={()=>link(p.id)} onBlur={()=>link()}
+       onPointerEnter={e=>{if(e.pointerType!=='touch')link(p.id)}} onPointerLeave={()=>link()}
        style={{left,top}} onClick={()=>{if(selected!==p)select(p)}}>{i+1}</button>
    })}
  </>

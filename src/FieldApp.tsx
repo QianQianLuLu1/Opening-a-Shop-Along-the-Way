@@ -9,6 +9,7 @@ import {OpeningChecks} from './OpeningTools'
 import {ListChecks} from 'lucide-react'
 import {Exchange} from './Exchange'
 import SyncStatus from './SyncStatus'
+import {BusyLabel,ChangeMark,PanelMotion,Segments} from './Feedback'
 
 const tabs=[['count','客流计数',Users],['visit','现场记录',ClipboardList],['rival','竞品调查',Store],['checks','开店核查',ListChecks],['pack','实勘包',PackageOpen]] as const
 type Tab=(typeof tabs)[number][0]
@@ -59,12 +60,13 @@ export function FieldApp(){
        activate(await persistPack(next));pick(id)
     }catch(e){fail((e as Error).message)}finally{lock(false)}
  }
- return <main className="field-page v5-page" id="main-panel">
+ return <main className="field-page v5-page" data-surface="field" id="main-panel">
   <div className="field-wrap">
     <header className="field-head"><button aria-label="返回电脑工作台" onClick={()=>{if(navigator.onLine)location.assign(location.pathname);else fail('工作台需要联网，实勘记录可在本页继续保存')}}><ArrowLeft size={21}/></button>
-      <h1>手机实勘</h1><span className={offline==='可离线使用'?'ready':''}>{offline}</span></header>
+      <h1>手机实勘</h1><ChangeMark value={offline} className={offline==='可离线使用'?'ready':''}>{offline}</ChangeMark></header>
     {issue&&<p role="alert" className="v5-warn">{issue}</p>}
     {error&&open!=='create'&&open!=='add'&&<p className="v5-warn" role="alert">{error}</p>}
+    <PanelMotion className="field-scene" scene={!ready?'loading':open??current?.id??'library'}>
     {!ready?<p>正在打开本机项目…</p>:open==='create'||open==='add'?<form className="field-sheet" onSubmit={create}>
       <h2>{open==='create'?'新建实勘项目':'添加铺位'}</h2>
       {open==='create'&&<>
@@ -75,7 +77,7 @@ export function FieldApp(){
       <label>铺位名称<input name="shop" maxLength={100} required placeholder="写下可辨认的门店名"/></label>
       <label>铺位地址<input name="address" maxLength={160}/></label>
       {error&&<p className="v5-warn" role="alert">{error}</p>}
-      <button className="v5-btn main field-save" disabled={busy}>创建并采集</button>
+      <button className="v5-btn main field-save" disabled={busy} aria-busy={busy}><BusyLabel busy={busy} label="正在创建…">创建并采集</BusyLabel></button>
       <button className="v5-text" type="button" onClick={()=>display(undefined)}>取消</button>
     </form>:open==='import'?<section className="field-sheet">
       <Exchange phone onOpen={activate}/><button className="v5-text" onClick={()=>display(undefined)}>返回</button>
@@ -90,8 +92,11 @@ export function FieldApp(){
        <select aria-label="切换实勘铺位" value={s?.id??''} onChange={e=>pick(e.target.value)}>{current.shops.map(x=><option value={x.id} key={x.id}>{x.id} · {x.name}</option>)}</select>
       </div><button className="v5-btn" disabled={current.shops.length>=20} onClick={()=>display('add')}><Plus size={17}/>添加铺位</button></div>
       <SyncStatus key={current.id} id={current.id} field/>
-      {s?<Recorder key={current.id+s.id} p={current} site={s} onOpen={activate}/>:<p>请添加第一处铺位。</p>}
+      <PanelMotion scene={s?.id??''}>
+       {s?<Recorder key={current.id+s.id} p={current} site={s} onOpen={activate}/>:<p>请添加第一处铺位。</p>}
+      </PanelMotion>
     </>}
+    </PanelMotion>
   </div>
  </main>
 }
@@ -101,7 +106,9 @@ function Recorder({p,site,onOpen}:{p:Project,site:Shop,onOpen:(p:Project)=>void}
  const [d,show]=useState<Draft>(empty)
  const ref=useRef(d)
  const [now,tick]=useState(Date.now)
- const [note,tell]=useState(''),[error,fail]=useState(''),[busy,lock]=useState(false),[ready,enable]=useState(false)
+ const [note,tell]=useState(''),[error,fail]=useState(''),[ready,enable]=useState(false)
+ const [task,lock]=useState<'save'|'photos'>()
+ const busy=!!task,saving=task==='save'
  const [tab,setTab]=useState<Tab>('count'),[epoch,reset]=useState(0),[locating,locate]=useState(false)
  const alive=useRef(true)
  useEffect(()=>{
@@ -122,9 +129,9 @@ function Recorder({p,site,onOpen}:{p:Project,site:Shop,onOpen:(p:Project)=>void}
    void localWrite('drafts',key,next).catch(()=>fail('未能保存草稿，请检查设备存储空间'))
  }
  function notify(msg:string){tell(msg);fail('')}
- async function run(fn:()=>Promise<void>){
+ async function run(fn:()=>Promise<void>,operation:'save'|'photos'='save'){
    if(busy)return
-   try{lock(true);fail('');tell('');await fn()}catch(e){fail((e as Error).message||'无法保存，请重试')}finally{lock(false)}
+   try{lock(operation);fail('');tell('');await fn()}catch(e){fail((e as Error).message||'无法保存，请重试')}finally{lock(undefined)}
  }
  async function commit(next:Project,patch:Partial<Draft>,msg:string,photos?:Map<string,Blob>){
    const remaining={...ref.current,...patch}
@@ -174,7 +181,10 @@ function Recorder({p,site,onOpen}:{p:Project,site:Shop,onOpen:(p:Project)=>void}
  const measurements=p.flow.filter(f=>f.kind==='shop'&&f.id===site.id)
  if(!ready)return <p>正在恢复采集草稿…</p>
  return <>
-   <nav className="field-tabs" aria-label="现场采集">{tabs.map(([k,t,Icon])=><button key={k} disabled={busy} aria-pressed={tab===k} onClick={()=>{setTab(k);tell('');fail('')}}><Icon size={18}/>{t}</button>)}</nav>
+   <nav aria-label="现场采集"><Segments className="field-tabs" selection={tab} multiline>
+    {tabs.map(([k,t,Icon])=><button key={k} disabled={busy} aria-pressed={tab===k} onClick={()=>{setTab(k);tell('');fail('')}}><Icon size={18}/>{t}</button>)}
+   </Segments></nav>
+   <PanelMotion scene={tab} order={tabs.findIndex(([id])=>id===tab)}>
    <section className="field-sheet" key={tab+epoch}>
    {tab==='count'&&<>
     <div className="v5-line"><h2>门前客流</h2><small>每次 15 分钟</small></div>
@@ -187,8 +197,8 @@ function Recorder({p,site,onOpen}:{p:Project,site:Shop,onOpen:(p:Project)=>void}
     </>:<>
     <div className="field-meter">
      <div className="field-clock"><Clock size={17}/>{clock(left)}<small>{!d.start?'准备计数':left?'剩余时间':'计数结束'}</small></div>
-     <div className="field-progress"><i style={{width:100-left/9+'%'}}/></div>
-     <div className="field-count"><strong>{d.people}</strong><span>人次</span></div>
+     <div className="field-progress" aria-hidden="true"><i style={{transform:'scaleX('+(1-left/900)+')'}}/></div>
+     <div className="field-count"><strong><ChangeMark value={d.people}>{d.people}</ChangeMark></strong><span>人次</span></div>
      <div className="field-step">
       <button aria-label="减少 1 人" disabled={!d.start||!d.people||!left||busy} onClick={()=>update({people:d.people-1})}><Minus size={23}/></button>
       <button aria-label="增加 1 人" disabled={!d.start||!left||busy} onClick={()=>update({people:d.people+1})}><Plus size={26}/> 1 人</button>
@@ -200,7 +210,7 @@ function Recorder({p,site,onOpen}:{p:Project,site:Shop,onOpen:(p:Project)=>void}
       if(hhmm()>'23:45'){fail('请在明天开始完整的 15 分钟采样');return}
       const start=Date.now();tick(start);update({start,date:today(),time:hhmm(),people:0})
     }}><Timer size={18}/>开始计数</button>:
-    <button className="v5-btn main field-save" disabled={busy||(!d.manual&&!!left)} onClick={saveCount}><Check size={18}/>保存客流</button>}
+    <button className="v5-btn main field-save" disabled={busy||(!d.manual&&!!left)} aria-busy={saving} onClick={saveCount}><BusyLabel busy={saving} label="正在保存…"><Check size={18}/>保存客流</BusyLabel></button>}
     <div className="v5-line"><button className="v5-text" disabled={busy} onClick={()=>{
       if(d.manual){
         if(Number.isFinite(d.people)&&!confirm('放弃尚未保存的补录人次？'))return
@@ -215,16 +225,16 @@ function Recorder({p,site,onOpen}:{p:Project,site:Shop,onOpen:(p:Project)=>void}
    {tab==='visit'&&<form onSubmit={saveVisit} onChange={e=>update({visit:values(e.currentTarget)})}>
     <h2>现场记录</h2>
     <div className="field-photos">{d.photos.map(({key,blob},i)=><div key={key}><Thumb blob={blob}/><button type="button" disabled={busy} aria-label="移除照片" onClick={()=>update({photos:d.photos.filter(x=>x.key!==key),assessments:d.assessments?.filter(a=>a.photo!==i+1).map(a=>a.photo>i+1?{...a,photo:a.photo-1}:a)})}><X size={17}/></button></div>)}</div>
-    <div className="v5-actions"><label className="v5-btn v5-file"><Camera size={18}/>添加照片<input type="file" multiple accept="image/*" aria-label="拍照或添加照片" disabled={busy} onChange={e=>{
+    <div className="v5-actions"><label className="v5-btn v5-file" aria-busy={task==='photos'}><BusyLabel busy={task==='photos'} label="压缩中…"><Camera size={18}/>添加照片</BusyLabel><input type="file" multiple accept="image/*" aria-label="拍照或添加照片" disabled={busy} onChange={e=>{
        const files=Array.from(e.target.files??[]);e.target.value=''
        void run(async()=>{
          if(d.photos.length+files.length>8)throw Error('一次最多 8 张照片')
          const photos=[...d.photos]
          for(const file of files)photos.push({key:uniqueId(),blob:await compress(file)})
          update({photos})
-       })
+       },'photos')
     }}/></label>
-    <button type="button" className="v5-btn" disabled={busy||locating} onClick={position}><MapPin size={16}/>{locating?'正在定位…':'获取位置'}</button></div>
+    <button type="button" className="v5-btn" disabled={busy||locating} aria-busy={locating} onClick={position}><BusyLabel busy={locating} label="正在定位…"><MapPin size={16}/>获取位置</BusyLabel></button></div>
     <ReviewList key={d.photos.map(x=>x.key).join(',')} photos={d.photos} rows={d.assessments} disabled={busy} save={async assessments=>update({assessments})}/>
     {d.assessments?.length?<p>核查已加入草稿，请点击下方“保存实勘”一并保存。</p>:null}
     {d.position&&<p>设备原始定位 {d.position.lng}，{d.position.lat} · 精度约 {d.position.accuracy} 米。核实后另填高德坐标。<button type="button" className="v5-text" onClick={()=>update({position:undefined})}>清除</button></p>}
@@ -246,11 +256,11 @@ function Recorder({p,site,onOpen}:{p:Project,site:Shop,onOpen:(p:Project)=>void}
     </div>
     <label>实勘来源<input name="source" maxLength={100} required defaultValue={visit('source','现场实勘')}/></label>
     <label className="v5-check"><input type="checkbox" name="confirm" defaultChecked={d.visit.confirm==='on'}/>今天已复核原报价，更新来源与核实日期</label>
-    <button className="v5-btn main field-save" disabled={busy||!!d.queued||locating}><Check size={18}/>保存实勘</button>
+    <button className="v5-btn main field-save" disabled={busy||!!d.queued||locating} aria-busy={saving}><BusyLabel busy={saving} label="正在保存…"><Check size={18}/>保存实勘</BusyLabel></button>
    </form>}
    {tab==='rival'&&<form onSubmit={saveRival} onChange={e=>update({rival:values(e.currentTarget)})}>
      <h2>附近同业</h2><SurveyFields site={site.id} row={d.rival}/>
-     <button className="v5-btn main field-save" disabled={busy}>保存竞品</button>
+     <button className="v5-btn main field-save" disabled={busy} aria-busy={saving}><BusyLabel busy={saving} label="正在保存…">保存竞品</BusyLabel></button>
    </form>}
    {tab==='checks'&&<OpeningChecks p={p} site={site} busy={busy} draft={d.checks} onDraft={checks=>update({checks})}
      onSave={next=>void run(()=>commit(next,{checks:undefined},'已保存开店核查'))}/>}
@@ -265,5 +275,6 @@ function Recorder({p,site,onOpen}:{p:Project,site:Shop,onOpen:(p:Project)=>void}
     {tab==='visit'&&<p>最近月租 {yuan(site.rent)}　{site.note}</p>}
     {tab==='rival'&&p.surveys.filter(x=>x.id===site.id).slice(-4).reverse().map(x=><div key={x.key} className="v5-kv"><span>{x.name} · {x.date}</span><b>{yuan(x.price)}</b></div>)}
    </div>
+   </PanelMotion>
  </>
 }

@@ -13,7 +13,7 @@ import {pointSignature} from './scenarios'
 import {drawStreets,geo,walk,walkingBoundary,xy} from './streets'
 import {isReduced,ms,play,springEase,useReducedMotion} from './motion'
 import {useExit} from './MotionUI'
-import {Spinner,useActivity} from './Feedback'
+import {ChangeMark,Spinner,useActivity} from './Feedback'
 import {presentation} from './timing'
 import './mapMotion.css'
 
@@ -172,6 +172,9 @@ export default function MapView(){
  const setScope=(heatScope:HeatScope)=>ui({heatScope})
  const scene=useMemo(()=>buildScene(bundle,topic,scope,deltaAgainst,focus,tally),[bundle,topic,scope,deltaAgainst,focus,tally])
  const [exploring,setExploring]=useState(false)
+ // A rapid reopen gets a fresh search, even during the old panel's fade-out.
+ const [searchEpoch,nextSearch]=useState(0)
+ const searchPanel=useExit(exploring?searchEpoch:undefined)
  const searchButton=useRef<HTMLButtonElement>(null)
  const closeExplorer=useCallback(()=>{
    setExploring(false)
@@ -891,7 +894,7 @@ export default function MapView(){
   <button className="map-search raised" title={n.city+' · '+n.area} disabled={!!tour} onClick={()=>show('city')}><MapPin size={17} color="var(--green)"/><span>{n.city}</span><ChevronDown size={13}/><i/><span>{n.area}</span></button>
   <div className="raised tools">
    <button ref={searchButton} aria-label="探索地点" title="搜索地图上的地点" aria-pressed={exploring} disabled={!ready||busy||pending} className={exploring?'on':'poi-launch'}
-    onClick={()=>{ui({mode:'pan'});setMenu(false);setExploring(!exploring)}}><Search size={17}/><span>搜地点</span></button>
+    onClick={()=>{ui({mode:'pan'});setMenu(false);if(!exploring)nextSearch(id=>id+1);setExploring(!exploring)}}><Search size={17}/><span>搜地点</span></button>
    <button aria-label="添加点位" title={tour?'退出演示后可添加点位':'点选添加候选位置'} aria-pressed={mode==='add'} disabled={!!tour||!ready||busy||pending} className={mode==='add'?'on':''}
     onClick={()=>{setLayers(v=>({...v,candidates:true}));ui({mode:mode==='add'?'pan':'add'})}}><MapPinPlus size={18}/><span>添加点位</span></button>
    <button aria-label="框选对比" title="框选对比" aria-pressed={mode==='box'} disabled={!!tour||!ready||busy||pending} className={mode==='box'?'on':''}
@@ -901,10 +904,10 @@ export default function MapView(){
   </div>
  </div>}
  {ready&&!hideAnalysis&&!menu&&mode==='pan'&&<TopicBar topic={topic} onSelect={selectTopic}/>}
- {exploring&&<Explorer data={bundle} session={session} width={w} height={h} screen={screen} toGeo={toGeo} fly={fly}
-    close={closeExplorer}/>}
+ {searchPanel.item!=null&&<Explorer key={searchPanel.item} data={bundle} session={session} width={w} height={h} screen={screen} toGeo={toGeo} fly={fly}
+    closing={searchPanel.closing} close={closeExplorer}/>}
  {hint.item&&<button data-surface="hint" className={'map-hint'+(hint.closing?' map-out':'')} disabled={hint.closing} onClick={()=>ui({mode:'pan'})}>
-   {hint.item==='add'?'点击地图添加候选位置':rect?'已框选 '+boxed.length+' 个候选点':'拖动框选候选点'} <X size={14}/></button>}
+   {hint.item==='add'?'点击地图添加候选位置':rect?<ChangeMark value={boxed.length}>已框选 {boxed.length} 个候选点</ChangeMark>:'拖动框选候选点'} <X size={14}/></button>}
  {layerMenu.item&&<div ref={menuPanel} className={'layer-menu raised'+(layerMenu.closing?' map-out':'')} aria-hidden={layerMenu.closing}>
   {(Object.keys(groupTitles) as Group[]).filter(g=>demo||g!=='flow').map(g=><button key={g}
    aria-pressed={layers[g]} disabled={layerMenu.closing} onClick={()=>setLayers(old=>({...old,[g]:!old[g]}))}>
@@ -925,7 +928,7 @@ export default function MapView(){
  {!hideAnalysis&&(topic==='overview'?<div className="legend raised"><span><i className="dot pick"/>推荐点</span><span><i className="dot normal"/>候选点</span><span><i className="dot old"/>已有店</span>{layers.reach&&<span><i className="swatch"/>{demo?'4 分钟步行圈':'目的地新增覆盖'}</span>}</div>:
    <SceneLegend key={topic} short={short} scene={scene} data={bundle} scope={scope} setScope={setScope} against={deltaAgainst} fallback={!demo&&!native.loca&&locaState!=='pending'}/>)}
  {trip&&!!legs.length&&<div className="route-key raised">
-   {highlight?<><i className="focus-line"/><span title={highlight.label}>{highlight.label}</span>
+   {highlight?<><i className="focus-line"/><span key={highlight.id} title={highlight.label}>{highlight.label}</span>
      <button onClick={()=>setHighlight(undefined)} aria-label="显示整条路线">看全程</button></>:
      <><i/>经店路径{directPath&&<><i/>直达</>}{demo&&' · 合成路网'}</>}
  </div>}
@@ -935,8 +938,8 @@ export default function MapView(){
  {indoor&&<section className="indoor-card raised">
   <Building2 size={18}/>
   <div><b>{indoor.point.name}</b>
-    <small role="status">{floorStatus==='loading'?'正在核实场馆和楼层…':
-      '室内图 · '+(indoor.indoor.floor==null?'楼层待核':indoor.indoor.truefloor??'楼层索引 '+indoor.indoor.floor)+' · 通行请实勘'}</small></div>
+    <small role="status"><ChangeMark value={floorStatus}>{floorStatus==='loading'?'正在核实场馆和楼层…':
+      '室内图 · '+(indoor.indoor.floor==null?'楼层待核':indoor.indoor.truefloor??'楼层索引 '+indoor.indoor.floor)+' · 通行请实勘'}</ChangeMark></small></div>
   <button aria-label="退出室内地图" onClick={()=>{setIndoor(undefined);fit()}}><X size={16}/></button>
  </section>}
  {demo&&<span className="map-credit"><Navigation size={11} fill="currentColor"/> 合成路网示意 · 非实测地图</span>}

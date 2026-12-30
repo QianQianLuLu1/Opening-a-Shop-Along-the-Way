@@ -13,6 +13,8 @@ import {cityList,regionInfo} from './placeNames'
 import {addCandidate,templates,kindNames} from './sourceData'
 import {queryFeeds,type Feed} from './selectionFeeds'
 import VisitPlan from './VisitPlan'
+import {ChangeMark,PanelMotion,Reveal,Spinner,StateSwap,useActivity} from './Feedback'
+import {SurfaceDialog} from './MotionUI'
 
 const LeadEditor=lazy(()=>import('./Listings').then(m=>({default:m.LeadEditor})))
 
@@ -23,20 +25,16 @@ const initial=(v:Brief)=>({city:v.city??'',industry:v.industry??'',count:String(
   budget:String(v.budget??''),months:String(v.months??''),names:v.areas?.join('、')??'',district:v.district??'',
   minArea:String(v.minArea??''),maxArea:String(v.maxArea??''),investment:String(v.investment??'')})
 
-function Sources({p,notice,lead,accept,cancel}:{p:Project,notice:boolean,lead?:Listing,accept:(p:Project)=>void,cancel:()=>void}){
- const ref=useRef<HTMLDialogElement>(null)
- useLayoutEffect(()=>{
-   const el=ref.current!
-   el.showModal()
-   return ()=>el.close()
- },[])
- return <dialog className="v5-dialog" ref={ref} onCancel={cancel} aria-labelledby="v8-import">
+function Sources({p,notice,lead,accept,cancel}:{p?:Project,notice:boolean,lead?:Listing,accept:(p:Project)=>void,cancel:()=>void}){
+ return <SurfaceDialog active={!!p} onDismiss={cancel} labelledBy="v8-import" scene="source" className="v5-dialog">
+  {p&&<>
    <div className="v5-cap"><h2 id="v8-import">{lead?'核对暂存线索':notice?'添加公告线索':'导入商圈或招租资料'}</h2>
      <button type="button" aria-label="关闭窗口" onClick={cancel}><X size={19}/></button></div>
-   <div className="v5-dialog-body"><Suspense fallback={<p>正在打开导入工具…</p>}>
+   <div className="v5-dialog-body"><Suspense fallback={<p className="v8-pending" role="status"><Spinner/>正在打开导入工具…</p>}>
      {notice?<LeadEditor p={p} lead={lead} paste stage={{accept,cancel}}/>:<SourceManager p={p} initial="listings" stage={{accept,cancel}}/>}
    </Suspense></div>
- </dialog>
+  </>}
+ </SurfaceDialog>
 }
 
 export default function SelectionWizard({text,demo,back}:{text:string,demo:boolean,back:()=>void}){
@@ -52,7 +50,8 @@ export default function SelectionWizard({text,demo,back}:{text:string,demo:boole
  const [feeds,selectFeeds]=useState<Feed[]>([])
  const sources=standAlone?[]:templates().filter(t=>t.url&&(t.kind==='listings'||t.kind==='markets'))
  const [target,verify]=useState<Target>()
- const [busy,wait]=useState(''),[saving,save]=useState(false),[error,fail]=useState('')
+ const [busy,wait]=useState(''),[saving,save]=useState<{area:string,lead?:Listing}>(),[error,fail]=useState('')
+ useActivity(!!busy||!!saving)
  const [note,info]=useState(''),[draft,stage]=useState<Project>(),[source,show]=useState<Project>()
  const [result,display]=useState<Result|undefined>(()=>demo?{criteria:exampleCriteria,items:demoStudy()}:undefined)
  const ctrl=useRef<AbortController>()
@@ -177,22 +176,24 @@ export default function SelectionWizard({text,demo,back}:{text:string,demo:boole
  }
  async function choose(area:string,lead?:Listing){
    if(!result||saving)return
-   save(true);fail('')
+   save({area,lead});fail('')
    try{
      const items=result.items.map(p=>p.area===area&&lead&&!p.shops.some(s=>s.id===lead.id)?addCandidate(p,lead):p)
      await startStudy(items,area)
      if(lead)selectSite(lead.id)
    }
-   catch(e){fail((e as Error).message);save(false)}
+   catch(e){fail((e as Error).message);save(undefined)}
  }
  const c=result?.criteria
+ const step=result?1:0
  return <div className="v8-step">
    <div className="v8-progress">
-     <button className="v8-back" disabled={saving} onClick={()=>{cancel();fail('');if(result&&!demo)display(undefined);else back()}}>
+     <button className="v8-back" disabled={!!saving} onClick={()=>{cancel();fail('');if(result&&!demo)display(undefined);else back()}}>
        <ArrowLeft size={16}/>{result&&!demo?'修改条件':'返回首页'}</button>
      <ol aria-label="选址进度">{['确认条件','比较商圈','挑选铺位'].map((t,i)=>
-       <li key={t} aria-current={i===(result?1:0)?'step':undefined}><span>{result&&!i?<Check size={13}/>:i+1}</span>{t}</li>)}</ol>
+       <li key={t} aria-current={i===step?'step':undefined}><span>{step>i?<Check size={13}/>:i+1}</span>{t}</li>)}</ol>
    </div>
+   <PanelMotion className="v8-content" scene={step} order={step} enter>
    <h1 ref={heading} tabIndex={-1}>{result?demo?'杭州三商圈 · 模拟体验':c!.city+'商圈对比':'确认开店条件'}</h1>
    {result&&c?<>
      <p className="v8-sub">{profiles[c.industry].store} · 最多 {c.count} 家 · 月租预算 {yuan(c.budget)}
@@ -201,22 +202,22 @@ export default function SelectionWizard({text,demo,back}:{text:string,demo:boole
        本次将新建 {result.items.length} 个独立{demo?'模拟':''}项目，之后可在「商圈对比」中切换。</p>
      {result.warning&&<p className="v5-warn" role="status">{result.warning}</p>}
      {error&&<p role="alert" className="v5-warn">{error}</p>}
-     {saving&&<p role="status">正在保存商圈项目…</p>}
+     {saving&&<p className="v8-saving" role="status">正在保存商圈项目…</p>}
      <VisitPlan criteria={c} items={result.items} options={result.options} originals={result.evidence??[]}
-       busy={saving} choose={choose} receipts={result.receipts} revise={()=>{display(undefined);importData(true)}}/>
+       saving={saving} choose={choose} receipts={result.receipts} revise={()=>{display(undefined);importData(true)}}/>
      <h2 className="v9-compare-title">商圈资料对比</h2>
      <AreaGrid areas={result.items[0].selection!.areas} industry={c.industry} budget={c.budget} demo={demo}
-       choose={name=>void choose(name)} disabled={saving}/>
+       choose={name=>void choose(name)} disabled={!!saving} pending={saving?.lead?undefined:saving?.area}/>
    </>:<>
     <div className="v8-brief">
      <p>{text}</p>
      {!standAlone&&<button className="v5-text" disabled={!!busy||!!target} onClick={()=>void model()}><Sparkles size={15}/>模型辅助识别</button>}
     </div>
-    {target&&<div className="v7-consent"><b>核对本次发送内容</b>
+    <Reveal>{target&&<div className="v7-consent"><b>核对本次发送内容</b>
      <p>仅将上方原文发往 {target.host} 的 {target.model} 识别，可能计费。请确保原文不含联系方式等隐私信息。不会发送项目、文件和后续手填项。</p>
      <div className="v5-actions"><button onClick={()=>verify(undefined)}>取消</button>
        <button className="v5-btn main" onClick={()=>void model(target)}>确认发送本次需求</button></div>
-    </div>}
+    </div>}</Reveal>
     {note&&<p className="v8-note" role="status">{note}</p>}
     <form className="v8-criteria v7-shell" onSubmit={e=>{e.preventDefault();void compare()}}>
      <fieldset disabled={!!busy}>
@@ -234,7 +235,7 @@ export default function SelectionWizard({text,demo,back}:{text:string,demo:boole
       <datalist id="v9-districts">{districts.map(x=><option value={x} key={x}/>)}</datalist>
       <div className="v9-rent" id="v8-budget-note">
        <div className="v9-heading">
-        <strong>{automatic?'建议总月租上限':'已指定总月租上限'}　{automatic?advice?.budget!=null?yuan(advice.budget):'请手动填写':budgetLabel?yuan(Number(budgetLabel)):'待填写'}</strong>
+        <strong>{automatic?'建议总月租上限':'已指定总月租上限'}　<ChangeMark value={budgetLabel}>{automatic?advice?.budget!=null?yuan(advice.budget):'请手动填写':budgetLabel?yuan(Number(budgetLabel)):'待填写'}</ChangeMark></strong>
         {!automatic&&advice?.budget!=null&&<button type="button" className="v5-text" onClick={useAdvice}>采用建议 {yuan(advice.budget)}</button>}
        </div>
        <p>{!advice?'请核对业态、店数、经营参数和回本条件。':advice.each==null?'当前假设下没有可行的租金建议，请调整经营参数或目标。':
@@ -296,14 +297,15 @@ export default function SelectionWizard({text,demo,back}:{text:string,demo:boole
      </fieldset>
      {error&&<p className="v5-warn" role="alert">{error}</p>}
      <div className="v8-submit">
-       {busy?<><span role="status">{busy}</span><button key="cancel" type="button" className="v5-btn" onClick={e=>{e.preventDefault();cancel()}}>取消查询</button></>:
+       {busy?<><span className="v8-pending" role="status"><Spinner/><StateSwap stateKey={busy}>{busy}</StateSwap></span><button key="cancel" type="button" className="v5-btn" onClick={e=>{e.preventDefault();cancel()}}>取消查询</button></>:
        <><span>确认后自动比较和推荐，选定铺位或商圈后保存</span><button key="compare" className="v8-main" type="submit">比较商圈 <ArrowRight size={17}/></button></>}
      </div>
     </form>
-    {source&&<Sources p={source} lead={editing} notice={notice} cancel={()=>show(undefined)} accept={next=>{
+   </>}
+   </PanelMotion>
+   <Sources p={source} lead={editing} notice={notice} cancel={()=>show(undefined)} accept={next=>{
        if(next.listings?.some(x=>!sameCity(next.city,x.city)))throw Error('请仅导入'+next.city+'的招租线索，其他城市请分开比较。')
        stage({...next,area:''});show(undefined)
-    }}/>}
-   </>}
+   }}/>
  </div>
 }

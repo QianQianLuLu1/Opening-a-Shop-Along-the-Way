@@ -19,9 +19,14 @@
 .v6-chart>div{flex:1;min-width:26px;display:grid;justify-items:center}
 .v6-books .v6-chart>div{min-width:47px}
 .v6-chart>div>div{width:100%;height:158px;position:relative;background:linear-gradient(transparent calc(50% - .5px),#bfd4cb 50%, transparent calc(50% + .5px))}
-.v6-chart i{position:absolute;width:min(36%,24px);background:#8dc6b3;bottom:50%;right:51%;border-radius:4px 4px 0 0}
+/* One fixed baseline lets a bar contract through zero and continue below it. */
+.v6-chart i{position:absolute;width:min(36%,24px);height:48%;background:#8dc6b3;bottom:50%;right:51%;border-radius:4px 4px 0 0;transform-origin:center bottom;transform:scaleY(var(--bar-value))}
 .v6-chart i.accent{background:#06775a;left:51%}
-.v6-chart i.neg{bottom:auto;top:50%;border-radius:0 0 4px 4px}
+@media(prefers-reduced-motion:no-preference){
+ html:not([data-paused]) .v6-chart i{transition:transform var(--travel) var(--ease-out)}
+ .v6-sites label{transition:background-color var(--fast),border-color var(--fast),color var(--fast)}
+ @starting-style{.v6-chart i{transform:scaleY(0)}}
+}
 .v6-legend,.v6-save{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding-top:16px;font-size:13px;color:#405f54}
 .v6-legend span:before{display:inline-block;content:'';width:10px;height:10px;background:#8dc6b3;margin-right:6px;border-radius:3px}
 .v6-legend span+span:before{background:#06775a}

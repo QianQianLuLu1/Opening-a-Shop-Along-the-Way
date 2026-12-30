@@ -3,6 +3,7 @@ import {Download,MapPin,RotateCcw} from 'lucide-react'
 import {amount,targets,yuan,type Project} from './project'
 import {manualPlan,portfolioPool,rankPlans,trialReport,type Trial,type TrialPlan} from './portfolio'
 import {download} from './projectReport'
+import {ChangeMark,PanelMotion,Reveal} from './Feedback'
 
 function figures(p:Project){
  return {budget:String(p.budget),count:String(Math.max(1,p.count)),cash:String(p.goals.cash??''),
@@ -16,18 +17,19 @@ const names=(plan:TrialPlan)=>plan.sites.map(s=>s.name).join(' + ')
 function Plan({p,limits,plan}:{p:Project,limits:Trial,plan:TrialPlan}){
  const warnings=[...new Set(plan.advice)]
  const payback=plan.payback!=null?amount(plan.payback)+' 个月':plan.monthly!=null&&plan.monthly<=0?'无法回本':'待补充'
+ const totals=[
+   ['总月租',yuan(plan.rent)],['稳定月结余',yuan(plan.monthly)],['组合回本期',payback],
+   ['一次性投入',yuan(plan.investment)],['建议备款',yuan(plan.needed)],
+   ['开店资金缺口',limits.cash==null?'未设上限':yuan(plan.shortfall),plan.shortfall?'v5-loss':'']
+ ]
  return <div className="v9-plan-summary">
    <div className="v9-heading"><h3>{plan.sites.length} 家试算 · {plan.problems.length?'未通过试算条件':'符合试算条件'}</h3>
     <button className="v5-text" onClick={()=>download(p.city+'多店组合试算.md',trialReport(p,limits,plan))}><Download size={16}/>下载组合报告</button>
    </div>
    <p>{plan.sites.map(x=>x.area+' · '+x.name).join('　+　')}</p>
    <dl className="v9-totals">
-    <div><dt>总月租</dt><dd>{yuan(plan.rent)}</dd></div>
-    <div><dt>稳定月结余</dt><dd>{yuan(plan.monthly)}</dd></div>
-    <div><dt>组合回本期</dt><dd>{payback}</dd></div>
-    <div><dt>一次性投入</dt><dd>{yuan(plan.investment)}</dd></div>
-    <div><dt>建议备款</dt><dd>{yuan(plan.needed)}</dd></div>
-    <div><dt>开店资金缺口</dt><dd className={plan.shortfall?'v5-loss':''}>{limits.cash==null?'未设上限':yuan(plan.shortfall)}</dd></div>
+    {totals.map(([name,value,className])=><div key={name}><dt>{name}</dt>
+      <dd className={className}><ChangeMark value={value}>{value}</ChangeMark></dd></div>)}
    </dl>
    {plan.problems.length>0&&<p className="v5-warn">{[...new Set(plan.problems)].join('。')}。</p>}
    <p>{plan.overlap}。按各店已填分流和压力条件计算。</p>
@@ -83,20 +85,21 @@ export default function StoreTrial({p,members}:{p:Project,members:Project[]}){
     </div>
     {error&&<p role="alert" className="v5-warn">{error}</p>}
    </form>
+   <PanelMotion scene={dirty?'editing':'results'}>
    {dirty?<p className="v5-note" role="status">条件已修改，点击“自动组合”后查看新结果。</p>:<>
     <div className="v9-ranked">
      <h3>自动推荐</h3>
      <p>{auto.total?'有 '+amount(auto.total)+' 种组合符合条件。按稳定月结余降序，同额优先周转缺口、备款和月租较低的方案。最多展示 5 种。':
       pool.length?'暂无满足条件的组合。可调整预算或手动勾选下方候选，查看缺口和未通过的原因。':'还没有候选。请在各商圈的“商铺招租”中加入候选，并补齐开店费用。'}</p>
-     {auto.top.map((plan,i)=><button key={i} aria-pressed={plan.sites.length===keys.length&&plan.sites.every(s=>keys.includes(s.key))}
+     {auto.top.map((plan,i)=><button key={JSON.stringify(plan.sites.map(s=>s.key))} aria-pressed={plan.sites.length===keys.length&&plan.sites.every(s=>keys.includes(s.key))}
       onClick={()=>select(plan.sites.map(s=>s.key))}>
        <span>{i+1}</span><b>{names(plan)}<small>{plan.sites.map(s=>s.area).join('、')}</small></b>
        <span>月结余 {yuan(plan.monthly)}</span><span>备款 {yuan(plan.needed)}</span>
      </button>)}
     </div>
-    {current&&<Plan p={p} limits={limits} plan={current}/>}
+    <Reveal>{current&&<Plan p={p} limits={limits} plan={current}/>}</Reveal>
     {pool.length>0&&<div className="v9-manual">
-     <div className="v9-heading"><h3>手动选店　{keys.length} / {limits.count}</h3>
+     <div className="v9-heading"><h3>手动选店　<ChangeMark value={keys.length}>{keys.length} / {limits.count}</ChangeMark></h3>
       <button className="v5-text" disabled={!keys.length} onClick={()=>select([])}>清空已选</button></div>
      <p>点选铺位后立即合计。变更已满的组合时，先取消一处。未通过自动筛选的铺位也可以手动查看原因。</p>
      <div className="v9-pool">
@@ -113,5 +116,6 @@ export default function StoreTrial({p,members}:{p:Project,members:Project[]}){
      </div>
     </div>}
    </>}
+   </PanelMotion>
  </section>
 }

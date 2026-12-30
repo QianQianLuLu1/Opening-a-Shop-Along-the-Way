@@ -7,28 +7,30 @@ import type {Industry} from './types'
 import {download} from './projectReport'
 import {areaDelta,comparisonReport,evidenceLines,evidenceNote} from './areaReview'
 import StoreTrial from './StoreTrial'
+import {BusyLabel,ChangeMark,PanelMotion,ReorderGroup,Segments} from './Feedback'
 
 type GridProps={
  areas:AreaSummary[],budget:number,industry:Industry,demo:boolean,active?:string,first?:AreaSummary[],members?:Project[],
- choose:(name:string)=>void,disabled?:boolean,unavailable?:(name:string)=>boolean
+ choose:(name:string)=>void,disabled?:boolean,pending?:string,unavailable?:(name:string)=>boolean
 }
 
-export function AreaGrid({areas,budget,industry,demo,active,choose,disabled,unavailable,first,members}:GridProps){
+export function AreaGrid({areas,budget,industry,demo,active,choose,disabled,pending,unavailable,first,members}:GridProps){
  const sampled=areas.some(x=>x.stops!=null||x.rivals!=null||x.destinations!=null)
  const measure=(value?:number,unit='')=>value==null?'待核实':amount(value)+unit
  return <section className="v8-comparison" aria-label="同城商圈对比">
   <p className="v8-priority">{areaPriority(areas)}</p>
-  <div className="v8-area-list">
+  <ReorderGroup className="v8-area-list" order={areas.map(a=>a.name)}>
    {areas.map(a=>{
      const {reason,risk}=areaReason(a,budget)
      const absent=unavailable?.(a.name)
      const member=members?.find(m=>m.area===a.name)
      const evidence=member?evidenceLines(member):[]
-     return <article key={a.name} className={'v8-area'+(a.name===active?' current':'')}>
+     const count=measure(a.count,' 处'),rent=a.rent==null?'待核实':yuan(a.rent)
+     return <article key={a.name} data-order-id={a.name} className={'v8-area'+(a.name===active?' current':'')}>
        <div className="v8-area-title"><MapPin size={19}/><h3>{a.name}</h3>
         {demo?<small>模拟</small>:a.name===active?<small>当前</small>:!a.count&&!a.verified&&<small>待核实</small>}</div>
-       <div className="v8-rent"><div><span>预算内在租</span><strong>{measure(a.count,' 处')}</strong></div>
-        <div><span>月租中位数</span><strong>{a.rent==null?'待核实':yuan(a.rent)}</strong></div></div>
+       <div className="v8-rent"><div><span>预算内在租</span><strong><ChangeMark value={count}>{count}</ChangeMark></strong></div>
+        <div><span>月租中位数</span><strong><ChangeMark value={rent}>{rent}</ChangeMark></strong></div></div>
        {first&&<p className="v9-delta">{areaDelta(first,areas,a.name)}</p>}
        <dl>
          <div><dt>商圈客流</dt><dd>{measure(a.people,' 人次')}{a.period&&<small>{a.period}</small>}</dd></div>
@@ -43,11 +45,13 @@ export function AreaGrid({areas,budget,industry,demo,active,choose,disabled,unav
        <p>{absent?'本机暂无可用的同组项目。':reason}</p>
        <p className="v8-risk"><ShieldAlert size={16}/>{risk}</p>
        <small className="v8-source">{areaSource(a)}</small>
-       <button className="v8-main" aria-label={'查看'+a.name+'铺位'} disabled={disabled||absent}
-         onClick={()=>choose(a.name)}>{absent?'本机暂无该项目':'查看铺位'}{!absent&&<ArrowRight size={16}/>}</button>
+       <button className="v8-main" aria-label={'查看'+a.name+'铺位'} disabled={disabled||absent} aria-busy={pending===a.name}
+         onClick={()=>choose(a.name)}><BusyLabel busy={pending===a.name} label="保存中…">
+           {absent?'本机暂无该项目':'查看铺位'}{!absent&&<ArrowRight size={16}/>}
+         </BusyLabel></button>
      </article>
    })}
-  </div>
+  </ReorderGroup>
   <div className="v8-notes">
    {demo?<p>本次使用合成资料，租金、客流、同业和路线均为模拟。</p>:
     <p>按预算内确认在租数、商圈资料核实状态、地点样本和租金依次比较。月租中位数取近 30 天内有效的在租报价。仅有地名时请先收集资料。</p>}
@@ -72,12 +76,13 @@ export function SavedAreas({p,trial=false}:{p:Project,trial?:boolean}){
  return <div className="v8-saved">
    <div className="v9-heading">
     <h2>商圈对比</h2>
-    <div role="group" aria-label="商圈比较方式" className="v9-modes">
+    <Segments selection={mode} multiline aria-label="商圈比较方式" className="v9-modes">
      <button aria-pressed={mode==='first'} onClick={()=>switchMode('first')}>查看首次比较</button>
      <button aria-pressed={live} onClick={()=>switchMode('latest')}>使用最新数据重新比较</button>
      <button aria-pressed={mode==='trial'} onClick={()=>switchMode('trial')}>多店组合试算</button>
-    </div>
+    </Segments>
    </div>
+   <PanelMotion scene={mode==='trial'?'trial':'comparison'} order={mode==='trial'?1:0}>
    {mode==='trial'?<StoreTrial key={p.id} p={p} members={members}/>:<>
     <div className="v9-heading v9-date">
      <p>{p.city} · {live?'本机复查 '+today():'首次比较 '+(study.comparedOn??'日期未记录')} · 月租预算 {yuan(budget)}
@@ -92,5 +97,6 @@ export function SavedAreas({p,trial=false}:{p:Project,trial?:boolean}){
        if(next)void loadProject(next,false).catch(e=>say(e.message,'error'))
      }}/>
    </>}
+   </PanelMotion>
  </div>
 }

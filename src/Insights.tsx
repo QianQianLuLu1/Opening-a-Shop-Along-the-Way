@@ -537,7 +537,7 @@ export default function Insights(props: Props) {
       }
     })
   }
-  return <div className="sl-insights" key={page}>
+  return <div className="sl-insights" data-surface="insights" key={page}>
     <div className="in-wrap">
       <header>
         <button className="in-back" onClick={onBack}><ArrowLeft size={16}/>返回工作台</button>

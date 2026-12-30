@@ -1,4 +1,4 @@
-import {useState,type FormEvent} from 'react'
+import {useState,type CSSProperties,type FormEvent} from 'react'
 import {ArrowDownToLine,Check,FileUp,Plus,Save,TrendingUp} from 'lucide-react'
 import {currentPlan,type Data} from './types'
 import {csvFile,insertRow,metrics,readShop,today,yuan,amount,ratioText,periodText,type Project,type Shop} from './project'
@@ -6,21 +6,25 @@ import {adoptMonth,flatYear,freezeLaunch,projectYear,reviewFor,type Actual} from
 import {cents,funding} from './businessMath'
 import {openDialog,saveProject,useBound} from './projectStore'
 import {download} from './projectReport'
+import {ChangeMark,PanelMotion} from './Feedback'
 import './operations.css'
 
 function TrendBars({rows,label}:{rows:{name:string,a?:number|null,b?:number|null}[],label:string}){
  const peak=Math.max(1,...rows.flatMap(x=>[Math.abs(x.a??0),Math.abs(x.b??0)]))
+ // Preserve the minimum visible height for nonzero amounts. Zero sits on the axis.
+ const scale=(value:number)=>Math.sign(value)*Math.max(.65/48,Math.abs(value)/peak)
  return <div className="v6-chart" aria-label={label} role="img">
   {rows.map(x=><div key={x.name} title={x.name+' · '+yuan(x.a)+' / '+yuan(x.b)}>
    <div>{[x.a,x.b].map((value,i)=>value!=null&&<i key={i} className={(i?'accent':'base')+(value<0?' neg':'')}
-     style={{height:Math.max(.65,Math.abs(value)*48/peak)+'%'}}/>)}</div><small>{x.name}</small>
+     style={{'--bar-value':scale(value)} as CSSProperties}/>)}</div><small>{x.name}</small>
   </div>)}
  </div>
 }
 const period=(n:number|null,ready:boolean)=>n!=null?amount(n)+' 个月':ready?'无法回本':'待补充'
 const total=(parts:(number|undefined|null)[])=>parts.some(x=>x==null)?null:parts.reduce<number>((acc,n)=>acc+cents(n!),0)/100
 function Totals({items}:{items:[string,string,string][]}){
- return <section className="v5-metrics">{items.map(([label,value,note])=><div key={label}><span>{label}</span><strong>{value}</strong><small>{note}</small></div>)}</section>
+ return <section className="v5-metrics">{items.map(([label,value,note])=><div key={label}><span>{label}</span>
+   <strong><ChangeMark value={value}>{value}</ChangeMark></strong><small>{note}</small></div>)}</section>
 }
 export function CashPlan({p,s,data}:{p:Project,s:Shop,data:Data}){
  const links=useBound(p,data)
@@ -67,7 +71,8 @@ export function CashPlan({p,s,data}:{p:Project,s:Shop,data:Data}){
        return <tr key={shop.id}><td><b>{shop.id}</b> · {shop.name}</td>
         <td><input className="v6-number" aria-label={shop.id+' 订单分流比例'} type="number" step=".01" min="0" max="100" required value={losses[shop.id]??'0'} onChange={e=>setLosses({...losses,[shop.id]:e.target.value})}/></td>
         <td>{a.stable?amount(+((a.stable.orders-a.input.orders*a.input.days).toFixed(2))):'待补充'}</td>
-        <td>{yuan(f?.base)}</td><td className={(a.stable?.profit??0)<0?'v5-loss':''}>{yuan(a.stable?.profit)}</td><td>{periodText(f)}</td><td>{period(a.payback,f?.investment!=null)}</td></tr>
+        <td>{yuan(f?.base)}</td><td className={(a.stable?.profit??0)<0?'v5-loss':''}>
+          <ChangeMark value={a.stable?.profit??''}>{yuan(a.stable?.profit)}</ChangeMark></td><td>{periodText(f)}</td><td>{period(a.payback,f?.investment!=null)}</td></tr>
      })}</tbody>
     </table></div>
     <div className="v5-note"><b>{chosen.length} 店合计</b>　稳定月结余 {yuan(previous)} → {yuan(after)}　变动 {yuan(after==null||previous==null?null:(cents(after)-cents(previous))/100)}　完整开店资金 {yuan(total(group.map(x=>x.finance?.fullCash)))}</div>
@@ -153,13 +158,15 @@ export function Review({p,s}:{p:Project,s:Shop}){
        <button className="v5-btn main" onClick={()=>{preview(undefined);open('new')}}><Plus size={15}/>录入月报</button>
      </div>
     </div>
-    {entry&&<ActualForm key={entry==='new'?'new':entry.month} row={entry==='new'?undefined:entry} s={s} p={p} close={()=>open(undefined)}/>}
-    {apply&&adoption&&<div className="v5-note">
+    {entry&&<PanelMotion scene={entry==='new'?'new':entry.month} enter>
+      <ActualForm key={entry==='new'?'new':entry.month} row={entry==='new'?undefined:entry} s={s} p={p} close={()=>open(undefined)}/>
+    </PanelMotion>}
+    {apply&&adoption&&<PanelMotion className="v5-note" scene={apply.month}>
       <span>将 {apply.month} 的日均 {adoption.orders} 单、客单价 {yuan(+adoption.price.toFixed(2))} 和营业 {apply.days} 天用于本店后续测算。保留原成本、分流假设和开业预测。</span>
       <button onClick={()=>{
         try{saveProject(adoptMonth(p,apply));preview(undefined);tell('经营假设已更新，地图方案需另行预览。')}
         catch(e){fail((e as Error).message)}
-      }}>确认采用</button><button onClick={()=>preview(undefined)}>取消</button></div>}
+      }}>确认采用</button><button onClick={()=>preview(undefined)}>取消</button></PanelMotion>}
     {msg&&<p role="status">{msg}</p>}
     {!chart.length?<p>还没有经营月报。按月填写订单与收支，可查看实际利润偏差。</p>:<>
      <div className="v6-legend"><span>预测利润</span><span>实际利润</span><small>最近 {chart.length} 期 · 元</small></div>
@@ -223,7 +230,8 @@ export function StressPlan({p,s}:{p:Project,s:Shop}){
     <section className="v5-panel" aria-live="polite">
       <h2>三种情景对比</h2>
       <div className="v6-table"><table><thead><tr>{['情景','稳定月结余','首年经营结余','亏损月份','静态回本','首年资金缺口','建议备款'].map(x=><th key={x}>{x}</th>)}</tr></thead>
-       <tbody>{rows.map((y,i)=><tr key={i}><td><b>{['正常','保守','自定义'][i]}</b></td><td className={y.stable!.profit<0?'v5-loss':''}>{yuan(y.stable!.profit)}</td>
+       <tbody>{rows.map((y,i)=><tr key={i}><td><b>{['正常','保守','自定义'][i]}</b></td><td className={y.stable!.profit<0?'v5-loss':''}>
+         <ChangeMark value={y.stable!.profit}>{yuan(y.stable!.profit)}</ChangeMark></td>
         <td>{yuan(total(y.months.map(m=>m.profit)))}</td><td>{y.months.filter(m=>m.profit<0).length} 个月</td>
         <td>{period(y.payback,funding(s).investment!=null)}</td><td>{yuan(y.gap)}</td><td>{yuan(y.needed)}</td></tr>)}</tbody></table></div>
       <p>正常情景用基准成本，分流为零。保守情景按每月达成 80%、分流至少 10%、第 7 月涨租 10%、人工增加 1,000 元、成本上涨 5%、税费 2% 估算。</p>

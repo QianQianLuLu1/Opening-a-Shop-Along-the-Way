@@ -15,7 +15,7 @@
 .v8-home .v7-start h1{font-size:clamp(34px,3.65vw,55px);letter-spacing:-.035em;line-height:1.24;font-weight:730}
 .v8-home .v7-start>p{margin:12px auto 0;max-width:55ch;font-size:clamp(15px,1.24vw,18px);line-height:1.7;text-wrap:balance}
 .v8-prompt{margin:clamp(22px,3.4vh,38px) auto 0;width:min(100%,820px);text-align:left;padding:18px 20px 15px;border-radius:20px;
- border:1px solid #c3d8cc;background:white;box-shadow:0 8px 32px -14px #185c3f2e,0 2px 4px #174d3805;transition:box-shadow .16s,border-color .16s}
+ border:1px solid #c3d8cc;background:white;box-shadow:0 8px 32px -14px #185c3f2e,0 2px 4px #174d3805;transition:box-shadow var(--normal),border-color var(--fast)}
 .v8-prompt:focus-within{border-color:#178267;box-shadow:0 0 0 3px #d3eee1,0 12px 35px -20px #0d583f42}
 .v8-prompt label,.v8-prompt>div,.v8-progress,.v8-progress ol,.v8-progress li,.v8-brief,.v8-submit,.v8-options>div,.v8-area-title,.v8-rent,.v8-area dl>div,.v8-review h3,.v8-row-title,.v8-row-info,.v8-part,.v8-leader{display:flex;align-items:center;gap:8px}
 .v8-prompt label{color:#11634c;font-weight:650;font-size:14px;padding-inline:3px}
@@ -28,8 +28,12 @@
 .v8-fill,.v8-back{color:#3a6859;padding-inline:4px;font-size:14px}
 .v8-main,.v5-page .v8-main{min-height:46px;padding:0 21px;gap:14px;background:#07694f;color:white;border-radius:11px;font-size:15px;font-weight:600;white-space:nowrap}
 .v8-main:hover:not(:disabled){background:#03533e;color:white}
-.v8-main>svg,.v8-trial>svg{transition:transform .2s}
-:is(.v8-main,.v8-trial):hover:not(:disabled)>svg{transform:translateX(3px)}
+:is(.v8-main,.v7-tasks button,.v8-sites button,.v9-open,.v9-ranked button){--pressed-scale:.986}
+@media(hover:hover) and (pointer:fine){
+ :is(.v8-main,.v8-trial,.v7-recent):enabled:hover svg:last-child{translate:3px 0}
+ .v8-back:enabled:hover svg{translate:-3px 0}
+ .v8-main:enabled:hover{box-shadow:0 4px 12px #09634929}
+}
 .v8-launch{display:grid;grid-template-columns:minmax(0,1.85fr) minmax(310px,1fr);gap:clamp(25px,4vw,60px);align-items:stretch}
 .v8-launch .v7-tasks{margin:0;display:grid;grid-template-rows:repeat(3,1fr)}
 .v8-home .v7-tasks button{padding:12px 0;gap:15px}
@@ -57,13 +61,18 @@
 .v8-trial:hover{text-decoration:underline;text-underline-offset:4px}
 .v8-step,.v8-score,.v8-comparison,.v8-saved{overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .v8-home>.v8-flow{padding-top:24px}
-.v8-step{max-width:910px;margin:auto}
-.v8-step:has(.v8-comparison){max-width:var(--cap)}
+.v8-content:has(.v8-criteria){max-width:910px;margin:auto}
 .v8-progress{margin-bottom:26px;flex-wrap:wrap}
 .v8-progress ol{gap:22px;list-style:none;padding:0;margin:0;font-size:13px;color:#5d756b}
-.v8-progress span{width:23px;height:23px;border-radius:50%;display:grid;place-items:center;background:#e2ece6;font-size:12px}
+.v8-progress li{transition:color var(--fast)}
+.v8-progress span{width:23px;height:23px;border-radius:50%;display:grid;place-items:center;background:#e2ece6;font-size:12px;transition:background-color var(--normal),color var(--fast)}
 .v8-progress li[aria-current]{font-weight:640;color:#086a50}
 .v8-progress li[aria-current] span{background:#09694f;color:white}
+.v8-progress span:has(svg){background:#d7eee2;color:#07674e}
+.v8-progress li svg{animation:confirm var(--normal) var(--ease-out)}
+.v8-pending{display:flex;align-items:center;gap:8px;min-width:0;color:#345e50}
+.v8-pending>.turn{color:#08775a}
+.v8-saving{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .v8-step h1{font-size:clamp(26px,2.4vw,37px);outline:none;letter-spacing:-.02em;line-height:1.36}
 .v8-brief{margin:7px 0 17px;gap:16px;color:#456858;font-size:16px}
 .v8-brief button{flex:none}
@@ -114,7 +123,9 @@
 .v8-board{display:grid;grid-template-columns:minmax(292px,.72fr) minmax(0,1.36fr);align-items:start;gap:20px}
 .v8-sites{display:grid;gap:10px;min-width:0}
 .v8-sites button{display:block;padding:17px 18px;background:white;border:1px solid #d7e4dd;text-align:left;border-radius:13px;width:100%;min-width:0}
-.v8-sites button:hover{border-color:#6c9c89}
+@media(hover:hover) and (pointer:fine){
+ .v8-sites button:hover{border-color:#6c9c89}
+}
 .v8-sites button[aria-pressed=true]{background:#eff9f4;border-color:#087357;box-shadow:0 0 0 1px #087357}
 .v8-row-title{align-items:start;font-size:16px;color:#143e30}
 .v8-row-title strong{color:#08674f;flex:none;font-size:15px}
@@ -125,7 +136,8 @@
 .v8-method{padding:15px 5px}
 .v8-method summary{cursor:pointer;font-weight:590;color:#11614e;line-height:2.4}
 .v8-method p{margin:7px 0}
-.v8-detail-wrap{scroll-margin:16px;outline:none}
+.v8-detail-wrap{scroll-margin:16px;border-radius:14px}
+.v8-detail-wrap:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 .v8-detail .v5-line{margin-bottom:15px}
 .v8-stats,.v8-distance{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 18px;border-radius:12px;padding:16px 19px;background:#f2f7f4;color:#466659;font-size:13px}
 .v8-stats b,.v8-distance b{display:block;font-size:clamp(17px,1.55vw,23px);color:#0c5945;font-weight:670;line-height:1.45;margin-top:2px}
@@ -135,27 +147,30 @@
 .v8-part{border-bottom:1px solid #ebefec;gap:15px;padding:11px 0}
 .v8-part>div:last-child{min-width:104px;text-align:right;font-weight:570;color:#06674f}
 .v8-part small{display:block;line-height:1.6;margin-top:2px}
-.v8-part meter{display:block;width:100%;height:10px;margin-top:3px}
-.v8-part meter::-webkit-meter-bar{background:#e3ede7;border:0}
-.v8-part meter::-webkit-meter-optimum-value{background:#168269}
+.score-meter{overflow:hidden;height:6px;margin-block:5px 2px;border-radius:4px;background:#e3ede7}
+.score-meter i{display:block;height:100%;background:#168269;transform-origin:left;transition:transform var(--data-time) var(--ease-out)}
+@media(forced-colors:active){
+ .score-meter{outline:1px solid CanvasText}
+ .score-meter i{forced-color-adjust:none;background:Highlight}
+}
 .v8-review{padding:16px 0}
 .v8-review h3{font-size:15px;color:#195140}
 .v8-review.stop h3{color:#923c1d}
 .v8-review ul{padding-left:20px;margin:6px 0;font-size:14px;line-height:1.8}
 .v8-detail .v5-actions{gap:9px 13px}
 @media(prefers-reduced-motion:no-preference){
- .v8-step h1,.v8-criteria,.v8-area-list{animation:v8-arrive .32s cubic-bezier(.16,1,.3,1)}
- html.m-enter:not(.m-enter-done) .v8-intro[data-enter] :is(.v7-start h1,.v7-start>p,.v8-prompt,.v8-launch){animation:v8-arrive .46s cubic-bezier(.22,1,.36,1) var(--delay,0s) backwards}
- .v8-landing .v7-start>p{--delay:.05s}
- .v8-landing .v8-prompt{--delay:.1s}
- .v8-landing .v8-launch{--delay:.16s}
- html.m-enter:not(.m-enter-done) .v8-walk{stroke-dasharray:1;animation:v8-route .64s .28s cubic-bezier(.2,.6,.3,1) backwards}
+ html.m-enter:not(.m-enter-done) .v8-intro[data-enter] :is(.v7-start h1,.v7-start>p,.v8-prompt,.v8-launch){animation:v8-arrive var(--slow) var(--ease-out) var(--delay,0s) backwards}
+ .v8-landing .v7-start>p{--delay:35ms}
+ .v8-landing .v8-prompt{--delay:70ms}
+ .v8-landing .v8-launch{--delay:105ms}
+ html.m-enter:not(.m-enter-done) .v8-walk{stroke-dasharray:1;animation:v8-route var(--data-time) var(--fast) var(--ease-out) backwards}
+ html.m-enter:not(.m-enter-done) .v8-intro .v7-pin{animation:panel-enter var(--travel) var(--spring) var(--normal) backwards}
  @keyframes v8-route{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
  @keyframes v8-arrive{from{opacity:.35;transform:translateY(7px)}to{opacity:1;transform:translateY(0)}}
 }
 @media(min-width:881px){
- .v8-home>.v8-flow:has(.v8-comparison){padding-top:14px}
- .v8-step:has(.v8-comparison) .v8-progress{margin-bottom:14px}
+ .v8-home>.v8-flow{padding-top:14px}
+ .v8-step .v8-progress{margin-bottom:14px}
  .v8-step .v8-explain{margin-top:8px}
  .v8-area{padding:20px;gap:9px}
  .v8-rent{margin-top:2px;padding:12px 14px}
@@ -284,7 +299,6 @@
  .v8-project .v5-band>button{min-height:42px}
  .v8-project .v8-tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0 2px;margin-bottom:10px}
  .v8-project .v8-tabs button{padding:7px 0;font-size:clamp(11px,3.25vw,13px);min-height:44px}
- .v8-project .v8-tabs button[aria-pressed=true]{background:#e1f1e9;border-radius:7px 7px 0 0}
  .v8-project .v8-score>.v5-line{gap:8px}
  .v8-project .v8-score>.v5-line h2,.v8-project .v8-saved h2{font-size:19px}
  .v8-project .v8-score>.v5-line p{font-size:12px;margin:0}

@@ -87,6 +87,19 @@ def check_phone(browser, url, shots):
     button(page,"增加 1 人").click()
     button(page,"减少 1 人").click()
     expect(page.locator(".field-count")).to_contain_text("1")
+    # Keyboard repeats do not wait for the pressed control's animation to finish.
+    page.emulate_media(reduced_motion="no-preference")
+    for action,total in [("增加 1 人","4"),("减少 1 人","1")]:
+        for _ in range(3):
+            button(page,action).press("Enter")
+        expect(page.locator(".field-count strong")).to_have_text(total)
+    button(page,"现场记录").press("Enter")
+    button(page,"客流计数").press("Enter")
+    page.emulate_media(reduced_motion="reduce")
+    expect(page.locator(".field-count strong")).to_have_text("1")
+    expect(button(page,"保存客流")).to_be_disabled()
+    assert page.locator(".field-page").evaluate("""el=>el.getAnimations({subtree:true}).every(a=>
+        a.playState!=='running'||a.effect.getComputedTiming().duration<=1)""")
     page.wait_for_timeout(450)
     ctx.set_offline(True)
     page.reload()

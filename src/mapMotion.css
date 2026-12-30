@@ -220,14 +220,22 @@
   animation:rise-pillar var(--data-time) var(--ease-out)
 }
 @keyframes rise-pillar{from{transform:scaleY(.1)}}
-.mapview .scene-list{transform-origin:bottom left}
+.mapview .scene-list,.mapview .scene-legend{transform-origin:bottom left}
+.mapview .scene-legend{animation:map-legend-in var(--normal) var(--ease-out)}
+.mapview .scene-legend.collapsed{animation-duration:var(--fast)}
+@keyframes map-legend-in{from{opacity:.46;transform:translateY(4px) scale(.965)}}
 .mapview .legend-title button[aria-expanded=true] svg{rotate:180deg}
-.mapview .scene-legend,.mapview .legend,.mapview .route-key,
+.mapview .legend,.mapview .route-key,
 .mapview .poi-panel,.mapview .poi-draw-controls,.mapview .indoor-card{
   animation:panel-enter var(--travel) var(--ease-out)
 }
+.mapview .poi-panel.map-out{pointer-events:none;animation:map-menu-out var(--fast) var(--exit) both;transform-origin:top left}
+.mapview .poi-panel.poi-detail.map-out{transform-origin:bottom left;animation-name:panel-enter;animation-direction:reverse}
+.mapview .route-key .focus-line+span,.mapview .pin .focus-name{animation:soft-in var(--fast) var(--ease-out)}
+.mapview .poi-draw circle{transform-box:fill-box;transform-origin:center;animation:confirm var(--fast) var(--ease-out)}
+.mapview .search-bounds{animation:soft-in var(--normal) var(--ease-out)}
 .mapview .topic-bar{animation:map-hint-in var(--normal) var(--ease-out)}
-.mapview .poi-advanced,.mapview .poi-tips,.mapview .legend-buttons,.mapview .gap-list section{
+.mapview .poi-advanced,.mapview .poi-tips,.mapview .gap-list section{
   animation:small-rise var(--normal) var(--ease-out)
 }
 .mapview .topic-bar button[aria-pressed=true] svg,

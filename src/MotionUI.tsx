@@ -188,7 +188,7 @@ export function useDialog(closing:boolean){
       dialog.close()
       queueMicrotask(()=>{
         const {modal,reviewSite}=useApp.getState()
-        if(modal||reviewSite)return
+        if(modal||reviewSite||document.querySelector('dialog[open]'))return
         const target=opener instanceof HTMLElement&&opener!==document.body&&opener.isConnected&&
           !opener.matches(':disabled')&&opener.getClientRects().length?opener:document.querySelector<HTMLElement>('#main-panel')
         target?.focus({preventScroll:true})
@@ -196,6 +196,71 @@ export function useDialog(closing:boolean){
     }
   },[closing])
   return ref
+}
+
+// React unmounts forms, subscriptions and network effects at close. Keep the
+// last painted content in an inert sibling for the short exit. React alone
+// owns the live subtree. Strip credentials before attaching the snapshot.
+type FrameProps={closing:boolean,children:ReactNode}
+type DialogSnapshot={frame:HTMLElement,scrollTop:number}
+class DialogFrame extends Component<FrameProps>{
+  private live=createRef<HTMLDivElement>()
+  private outgoing=createRef<HTMLDivElement>()
+  getSnapshotBeforeUpdate(previous:FrameProps){
+    if(previous.closing||!this.props.closing||isReduced())return null
+    const frame=this.live.current!.cloneNode(true) as HTMLElement
+    for(const el of frame.querySelectorAll('[id]'))el.removeAttribute('id')
+    for(const field of frame.querySelectorAll<HTMLInputElement>('input[type=password],input[autocomplete=off],textarea')){
+      field.value=''
+      field.removeAttribute('value')
+      field.textContent=''
+    }
+    return {frame,scrollTop:this.live.current!.parentElement!.scrollTop}
+  }
+  componentDidUpdate(prev:FrameProps,_state:unknown,snapshot:DialogSnapshot|null){
+    const target=this.outgoing.current!
+    if(snapshot){
+      target.replaceChildren(snapshot.frame)
+      target.parentElement!.scrollTop=snapshot.scrollTop
+    }else if(prev.closing&&!this.props.closing)target.replaceChildren()
+  }
+  render(){
+    return <>
+      <div ref={this.live} className="dialog-frame">{!this.props.closing&&this.props.children}</div>
+      <div ref={this.outgoing} className="dialog-frame" aria-hidden="true"/>
+    </>
+  }
+}
+
+type SurfaceProps={
+  active:boolean,onDismiss:()=>void,labelledBy:string,scene:string,className:string,children:ReactNode
+}
+export function SurfaceDialog(props:SurfaceProps){
+  const {item,closing}=useExit(props.active?props.scene:undefined)
+  return item===undefined?null:<DialogLayer {...props} scene={item} closing={closing}/>
+}
+function DialogLayer({scene,closing,onDismiss,labelledBy,className,children}:SurfaceProps&{closing:boolean}){
+  const ref=useDialog(closing)
+  const last=useRef(scene)
+  useLayoutEffect(()=>{
+    if(closing||last.current===scene)return
+    last.current=scene
+    const dialog=ref.current!
+    dialog.scrollTop=0
+    dialog.querySelector<HTMLElement>('.v5-cap button')?.focus({preventScroll:true})
+    const animation=play(dialog.querySelector('.v5-dialog-body'),[
+      {opacity:.56,transform:'translateY(6px)'},{opacity:1,transform:'none'}
+    ])
+    return ()=>animation?.cancel()
+  },[scene,closing,ref])
+  return <>
+    {closing&&<div aria-hidden="true" className="dismissed-backdrop"/>}
+    <dialog ref={ref} data-surface="dialog" className={className+(closing?' leaving':'')}
+      aria-hidden={closing||undefined} aria-labelledby={closing?undefined:labelledBy}
+      onCancel={event=>{event.preventDefault();if(!closing)onDismiss()}}>
+      <DialogFrame closing={closing}>{children}</DialogFrame>
+    </dialog>
+  </>
 }
 
 const kinds={success:CheckCircle2,error:CircleAlert,info:Info,warning:TriangleAlert,working:Spinner}
@@ -256,25 +321,38 @@ export function PlanChange({data}:{data:Data}) {
   </span>
 }
 
-export function useNavigationMotion(view:string,panel:string){
-  const previous=useRef<{view:string,panel:string}>()
+export function useNavigationMotion(view:string,panel:string,project?:string){
+  const previous=useRef<{view:string,panel:string,project?:string}>()
   const reduced=useReducedMotion()
   useLayoutEffect(()=>{
     const prev=previous.current
-    previous.current={view,panel}
-    if(!prev||reduced)return
+    previous.current={view,panel,project}
+    if(!prev||!prev.view||!view||reduced)return
+    if(view==='home'&&!document.documentElement.classList.contains('m-enter-done'))return
     const mobile=compactLayout.matches
-    const page=prev.view!==view
+    const page=prev.view!==view||prev.project!==project
     if(!page&&(!mobile||panel===prev.panel||view!=='desk'))return
-    const order=page?['desk','properties','analysis','lab','report']:['chat','map','result']
-    const forward=order.indexOf(page?view:panel)>order.indexOf(page?prev.view:prev.panel)
-    const target=page?document.querySelector('#main-panel'):document.querySelector('.workspace > .'+({map:'middle',chat:'chat',result:'results'}[panel]))
-    // Revealing a display:none pane restarts CSS animations. The panel should
-    // move as a unit, without replaying old replies, map pins or data flashes.
-    if(target&&view==='desk')finishReplays(target,true)
-    const distance=(forward?1:-1)*(mobile?18:12)
-    const anim=play(target,[{opacity:.68,transform:'translateX('+distance+'px)'},{opacity:1,transform:'none'}],page?ms.travel:240)
-    return ()=>anim?.cancel()
-  },[view,panel,reduced])
+    const order=page?['home','desk','properties','analysis','lab','report']:['chat','map','result']
+    const direction=Math.sign(order.indexOf(page?view:panel)-order.indexOf(page?prev.view:prev.panel))
+    const selector=page?'#main-panel':'.workspace > .'+({map:'middle',chat:'chat',result:'results'}[panel])
+    let anim:Animation|undefined,watch:MutationObserver|undefined
+    function arrive(){
+      const target=document.querySelector(selector)
+      if(!target)return false
+      watch?.disconnect()
+      // Revealing a hidden pane must not replay old replies or map markers.
+      if(view==='desk')finishReplays(target,true)
+      const shift=direction?'translateX('+direction*(mobile?14:10)+'px)':'translateY(6px)'
+      anim=play(target,[{opacity:.7,transform:shift},{opacity:1,transform:'none'}],page?ms.travel:ms.normal)
+      return true
+    }
+    // The first project page can mount after a Suspense fallback. Watch just
+    // the root's direct children until that commit, never the map or data rows.
+    if(!arrive()&&page){
+      watch=new MutationObserver(arrive)
+      watch.observe(document.getElementById('root')!,{childList:true})
+    }
+    return ()=>{watch?.disconnect();anim?.cancel()}
+  },[view,panel,project,reduced])
 }
 

@@ -1,4 +1,5 @@
 import {useEffect,useState} from 'react'
+import {Spinner} from './Feedback'
 import {AddPhoto,ReviewVisit} from './PhotoReview'
 import {Download,Smartphone,ArrowRight,FileUp,Check,Share2,MapPin,Clock,FileArchive} from 'lucide-react'
 import {availabilityLabels,quoteWarning,amount,uniqueId,yuan,type Project} from './project'
@@ -86,7 +87,7 @@ export function Exchange({p,phone=false,onOpen}:{p?:Project,phone?:boolean,onOpe
        <button className="v5-btn main" disabled={busy||(!result.added&&!take.size)} onClick={()=>run(()=>apply(true))}><Check size={16}/>确认合并</button></>}
     </div>}
     {(error||problem)&&<p role="alert" className="v5-warn">{error||problem}</p>}
-    {(msg||busy)&&<p role="status">{busy?'正在处理资料…':msg}</p>}
+    {(msg||busy)&&<p role="status" className="section-loading">{busy?<><Spinner/>正在处理资料…</>:msg}</p>}
     {!phone&&<div className="v5-cta"><button disabled={busy} onClick={()=>openDialog('library')}>返回项目管理</button></div>}
  </div>
 }

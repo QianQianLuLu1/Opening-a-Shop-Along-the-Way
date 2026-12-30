@@ -1,4 +1,6 @@
 import {useMemo,useState,lazy,Suspense} from 'react'
+import {ChangeMark,PanelMotion,ReorderGroup,Segments,Spinner} from './Feedback'
+import {segment} from './motion'
 import {ArrowRight,ArrowUpDown,ChartNoAxesCombined,CheckCircle2,ChevronRight,Download,FileUp,MapPinned,PenLine,Plus,Printer,SlidersHorizontal,Sparkles,Store,Trash2,Undo2,ArrowUpRight} from 'lucide-react'
 import {type Data,profileFor} from './types'
 import {standAlone,useApp} from './store'
@@ -44,7 +46,7 @@ function Choose({p,id}:{p:Project,id:string}){
 }
 function Summary({items}:{items:{name:string,value:string,sub:string,color?:string}[]}){
  return <section className="v5-metrics">{items.map(({name,value,sub,color})=><div key={name}>
-    <span>{name}</span><strong style={{color}}>{value}</strong><small>{sub}</small></div>)}</section>
+    <span>{name}</span><strong style={{color}}><ChangeMark value={value}>{value}</ChangeMark></strong><small>{sub}</small></div>)}</section>
 }
 function Portfolio({p,rows}:{p:Project,rows:Measurement[]}){
  const [sort,setSort]=useState<'id'|'rent'|'payback'|'base'|'risk'>('id')
@@ -101,10 +103,10 @@ function Portfolio({p,rows}:{p:Project,rows:Measurement[]}){
      </select></label>
      <div className="v5-scroll"><table className="v5-ledger">
       <thead><tr>{col('id','铺位')}<th>出租状态</th>{col('rent','月租')}<th>{capitalName}</th><th>全部采样均值 / 15 分钟</th>{col('base','月结余')}{col('payback','回本期')}{col('risk','风险')}<th>操作</th></tr></thead>
-      <tbody>{visible.map(m=>{
+      <ReorderGroup as="tbody" order={visible.map(m=>m.shop.id)}>{visible.map(m=>{
        const {shop:s,finance:f}=m
        const current=selected.includes(s.id)
-       return <tr key={s.id} className={current?'chosen':''}><td><div className="v5-title-cell">
+       return <tr key={s.id} data-order-id={s.id} className={current?'chosen':''}><td><div className="v5-title-cell">
          <input type="checkbox" aria-label={'对比 '+s.id} checked={current} onChange={e=>{
            const v=e.target.checked?[...selected,s.id]:selected.filter(x=>x!==s.id);pick(v);if(!v.length)show(false)
          }}/>
@@ -115,7 +117,7 @@ function Portfolio({p,rows}:{p:Project,rows:Measurement[]}){
          <td><button className="v5-text" aria-label={'编辑 '+s.id} onClick={()=>openDialog('shop',s.id)}><PenLine size={15}/>编辑</button>
           <button className="v5-icon" title="移除铺位" aria-label={'移除 '+s.id} onClick={()=>openDialog('remove',s.id,'shops')}><Trash2 size={15}/></button></td>
        </tr>
-      })}</tbody></table></div>
+      })}</ReorderGroup></table></div>
      {!visible.length&&<p className="v5-note">没有符合当前筛选的铺位，请调整条件。</p>}
      <p className="v5-endnote">回本期按基准单量计算。{full?'完整开店资金含可退押金、首批进货、预付租金和周转储备。' : '启动资金含可退押金。'}月结余已扣除租金。分流假设请到「经营分析 → 现金流与分流」试算。</p>
    </section>
@@ -194,8 +196,10 @@ function Trend({records}:{records:Flow[]}){
     <svg viewBox="0 0 600 146" role="img" aria-label={'客流变化 '+days.map((day,i)=>day+' '+counts[i]).join('，')} onMouseLeave={()=>pick(-1)}>
       <defs><linearGradient id="v5fill" x1="0" x2="0" y1="0" y2="1"><stop stopColor="#10a57c" stopOpacity=".22"/><stop offset="1" stopColor="#10a57c" stopOpacity=".01"/></linearGradient></defs>
       {[27,63,99,135].map(y=><path key={y} d={'M15 '+y+'H585'} stroke="#dce8e4" strokeDasharray="4 4"/>)}
-      {points.length>1&&<path d={path+' L585 135H15Z'} fill="url(#v5fill)"/>}
-      <path d={path} fill="none" stroke="#058163" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>
+      <g key={slot} className="trend-lines">
+       {points.length>1&&<path d={path+' L585 135H15Z'} fill="url(#v5fill)"/>}
+       <path d={path} fill="none" stroke="#058163" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>
+      </g>
       {points.map(([x,y],i)=><g key={i}><circle cx={x} cy={y} r={index===i?7:4} fill="#008061" stroke="white" strokeWidth="2"/>
        <rect x={x-16} y="0" width="32" height="145" fill="transparent" onPointerEnter={()=>pick(i)} onClick={()=>pick(i)}><title>{days[i]} · {counts[i]} 人次</title></rect></g>)}
     </svg>
@@ -214,7 +218,8 @@ function Portrait({m}:{m:Measurement}){
     <div className="v5-line"><h2>客群画像</h2><button className="v5-text" onClick={()=>openDialog('audience',m.shop.id)}><PenLine size={14}/>{a?'编辑画像':'填写画像'}</button></div>
     {a?<><p>{a.source} · {a.date}　均次消费 {yuan(a.spend)}</p>
      {[groups,ages].map((keys,i)=>a[keys[0]]!=null&&<section key={i} className="v5-bars">
-       <h3>{i?'年龄构成':'主要身份'}</h3><div className="v5-stack">{keys.map((k,j)=><i key={k} style={{width:a[k]+'%',background:'var(--chart'+j+')'}}/>)}</div>
+       <h3>{i?'年龄构成':'主要身份'}</h3><div className="v5-stack">{keys.map((k,j)=>
+         <i key={k} style={{...segment((a[k]??0)/100,keys.slice(0,j).reduce((sum,key)=>sum+(a[key]??0),0)/100),background:'var(--chart'+j+')'}}/>)}</div>
        <div className="v5-barkeys">{keys.map((k,j)=><span key={k}><i style={{background:'var(--chart'+j+')'}}/>{demographicLabels[k]} <b>{ratioText(a[k])}</b></span>)}</div>
      </section>)}
     </>:<p className="v5-note">还没有匿名调查数据。请填写年龄、身份或消费水平，避免录入个人信息。</p>}
@@ -239,7 +244,7 @@ function Financials({m,p}:{m:Measurement,p:Project}){
        <p>日订单 {s.orders??p.ops.orders} 单 · 客单价 {yuan(s.price??p.ops.price)} · 每单成本 {yuan(s.variable??p.ops.variable)}</p>
        <p>月租 {yuan(s.rent)} · 月固定支出 {yuan(s.fixed??p.ops.fixed)} · 每月营业 {s.days??p.ops.days} 天</p>
        {f?<><div className="v5-forecast">{['保守 80%','基准 100%','乐观 120%'].map((name,i)=>
-         <div key={i}><span>{name}</span><div><i style={{width:Math.abs(values[i])/peak*100+'%',background:values[i]<0?'#c86745':i===1?'#087d5d':'#7bbda5'}}/></div>
+         <div key={i}><span>{name}</span><div><i style={{...segment(Math.abs(values[i])/peak),background:values[i]<0?'#c86745':i===1?'#087d5d':'#7bbda5'}}/></div>
           <b className={values[i]<0?'v5-loss':''}>{yuan(values[i])}</b><small>{periodText(f,i)}</small></div>)}</div>
          <p>色条长度表示月结余绝对值，橙色为亏损。回本期按一次性投入除以月结余估算。</p></>:<div className="v5-warn">补充月租后可估算回本期和月结余。</div>}
      </section>
@@ -341,11 +346,15 @@ export function ProjectPages({data,p}:{data:Data,p:Project}){
  const current=rows.find(m=>m.shop.id===selected)??rows[0]
  const page=view==='analysis'?'analysis':view
  const actions=page==='properties'||page==='analysis'
- return <main key={page} className="v5-page" id="main-panel" tabIndex={-1}><div className={'v5-wrap'+(p.selection&&page==='properties'?' v8-project':'')}>
+ const category=tab??section
+ const position=page==='analysis'?analysis:['areas','scores','shops','flow','audience','surveys','markets','visits','listings','checks'].indexOf(category==='trial'?'areas':category)
+ const scene=page==='analysis'?analysis+'-'+current?.shop.id:category
+ const saveLabel=!active?'尚未保存':issue?'本页暂存':saving?'保存中…':'已保存至本机'
+ return <main key={page} className="v5-page" data-surface="project" id="main-panel" tabIndex={-1}><div className={'v5-wrap'+(p.selection&&page==='properties'?' v8-project':'')}>
     <div className="v5-line v5-heading"><div>
      <div className="v5-crumb"><span className={p.demo?'demo':''}>{p.demo?'合成演示':'实勘项目'}</span>
        <button onClick={()=>openDialog('library')}>{p.name} <ChevronRight size={14}/></button>
-       <span>{!active?'尚未保存':issue?'本页暂存':saving?'保存中…':'已保存至本机'}</span>
+       <ChangeMark value={saveLabel}>{saveLabel}</ChangeMark>
      </div>
      <h1>{pageName[page]}{page==='analysis'&&current&&<Choose p={p} id={current.shop.id}/>}</h1>
      <p>{p.city} · {p.area}　{profileFor(p).name}　最多 {p.count} 家　<span className="v8-amount">月租预算 {yuan(p.budget)}</span></p>
@@ -369,26 +378,28 @@ export function ProjectPages({data,p}:{data:Data,p:Project}){
     {p.applied&&actions&&<div className="v5-applied"><CheckCircle2 size={16}/>已应用筛选 · {p.applied.ids.length} 处通过单店条件　{p.applied.rules.availableOnly?'确认在租　':''}
       {p.applied.rules.maxPayback?'回本 ≤ '+p.applied.rules.maxPayback+' 个月　':''}{p.applied.rules.maxCapital!=null?(p.applied.rules.fullCapital?'完整开店资金':'启动资金')+' ≤ '+yuan(p.applied.rules.maxCapital):''}</div>}
     {page==='properties'&&section==='shops'&&!tab&&(profit?<ProfitSummary {...profit}/>:data.settings.strategy==='profit'&&Object.keys(bound).length>0&&!profitOutdated(p,data)?<ProfitSummary map plans={data.result.plans} reason={data.result.profitReason} checked={data.result.checked}/>:null)}
-    {page==='analysis'&&!!rows.length&&<div className="v5-switch" role="group" aria-label="经营功能">
+    {page==='analysis'&&!!rows.length&&<Segments className="v5-switch" multiline selection={analysis} aria-label="经营功能">
       {['单店经营','现金流与分流','压力测试','经营复盘','保本转化率','租金谈判'].map((x,i)=><button key={x} aria-pressed={analysis===i} onClick={()=>choose(i)}>{x}</button>)}
-    </div>}
-    {page==='properties'&&<div className="v5-switch v8-tabs" role="group" aria-label="资料分类">
+    </Segments>}
+    {page==='properties'&&<Segments className="v5-switch v8-tabs" multiline selection={category} aria-label="资料分类">
       {p.selection&&<button aria-pressed={tab==='areas'||tab==='trial'} onClick={()=>useProjects.setState({propertyTab:'areas'})}>商圈对比</button>}
       <button aria-pressed={tab==='scores'} onClick={()=>useProjects.setState({propertyTab:'scores'})}>综合评分</button>
       {(['shops','flow','audience','surveys','markets'] as const).map((v,i)=>
       <button key={v} aria-pressed={!tab&&section===v} onClick={()=>useProjects.setState({section:v,propertyTab:undefined})}>{['铺位资料','分时客流','客群画像','竞品调查','商圈数据'][i]}</button>)}
        <button aria-pressed={evidence} onClick={()=>useProjects.setState({propertyTab:'visits'})}>实勘与报价</button>
        <button aria-pressed={tab==='listings'} onClick={()=>useProjects.setState({propertyTab:'listings'})}>商铺招租</button>
-       <button aria-pressed={tab==='checks'} onClick={()=>useProjects.setState({propertyTab:'checks'})}>开店核查</button></div>}
+       <button aria-pressed={tab==='checks'} onClick={()=>useProjects.setState({propertyTab:'checks'})}>开店核查</button></Segments>}
+    <Suspense fallback={<p className="section-loading" role="status"><Spinner/> {page==='analysis'?'正在打开经营数据…':'正在加载招租线索…'}</p>}>
+    <PanelMotion scene={scene} order={position}>
     {guiding===p.id&&page==='properties'&&section==='shops'&&!tab&&<NextStep rows={rows} goals={p.goals}/>}
     {(page==='desk'||page==='lab')?<Independent p={p} lab={page==='lab'}/>:
      page==='properties'&&(tab==='areas'||tab==='trial')&&p.selection?<SavedAreas key={p.id+tab} p={p} trial={tab==='trial'}/>:
      page==='properties'&&tab==='scores'?<ScoreBoard p={p} data={data} bound={bound}/>:
-     page==='properties'&&tab==='listings'?<Suspense fallback={<p>正在加载招租线索…</p>}><Listings p={p}/></Suspense>:page==='properties'&&!tab&&section==='markets'?<MarketPanel p={p} d={data}/>:!rows.length?<Empty p={p}/>:
-     page==='analysis'?<Suspense fallback={<p role="status">正在打开经营数据…</p>}>
-       {analysis>=4?<OpeningTool key={current.shop.id+'-'+analysis} p={p} site={current.shop} rent={analysis===5}/>:analysis===1?<CashPlan key={current.shop.id} p={p} s={current.shop} data={data}/>:analysis===2?<StressPlan key={current.shop.id} p={p} s={current.shop}/>:analysis===3?<Review key={current.shop.id} p={p} s={current.shop}/>:<Financials m={current} p={p}/>}
-     </Suspense>:page==='report'?<><Suspense fallback={null}><Planner p={p} data={data}/></Suspense><FieldReport p={p} data={data} bound={bound}/></>:
+     page==='properties'&&tab==='listings'?<Listings p={p}/>:page==='properties'&&!tab&&section==='markets'?<MarketPanel p={p} d={data}/>:!rows.length?<Empty p={p}/>:
+     page==='analysis'?(analysis>=4?<OpeningTool key={current.shop.id+'-'+analysis} p={p} site={current.shop} rent={analysis===5}/>:analysis===1?<CashPlan key={current.shop.id} p={p} s={current.shop} data={data}/>:analysis===2?<StressPlan key={current.shop.id} p={p} s={current.shop}/>:analysis===3?<Review key={current.shop.id} p={p} s={current.shop}/>:<Financials m={current} p={p}/>):
+     page==='report'?<><Suspense fallback={null}><Planner p={p} data={data}/></Suspense><FieldReport p={p} data={data} bound={bound}/></>:
      tab==='checks'?<OpeningChecks key={current.shop.id} p={p} site={current.shop}/>:evidence?<Evidence p={p}/>:section==='surveys'?<Competition p={p} d={data}/>:section==='flow'||section==='audience'?<Records key={section} p={p} section={section}/>:<Portfolio p={p} rows={rows}/>}
+    </PanelMotion></Suspense>
     <div className="v5-footer"><span>路线覆盖、门前人次与订单分别计算。请用实际经营资料核对预估值。</span>
        {actions&&<button className="v5-text" onClick={()=>go('report')}>查看决策报告 <ArrowRight size={16}/></button>}</div>
  </div></main>

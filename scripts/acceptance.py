@@ -266,9 +266,9 @@ def write_report(out: Path, results: list[Result], release: bool, *, focused: bo
         rows.append(f'<li class="{r.status}"><b>{STATES[r.status]}</b><div>{escape(r.title)}'
                     f'<small>{escape(r.message)}</small></div><span>{r.seconds:g} 秒</span>{link}</li>')
     cards=[]
-    for caption,name,duration in REVIEW:
+    for caption,name,review_seconds in REVIEW:
         if (out/"shots"/name).is_file():
-            cards.append(f'<figure data-seconds="{duration}"><figcaption>{caption} · {duration//60} 分钟</figcaption>'
+            cards.append(f'<figure data-seconds="{review_seconds}"><figcaption>{caption} · {review_seconds//60} 分钟</figcaption>'
                          f'<a href="shots/{name}" target="_blank" rel="noopener"><img alt="{caption}" src="shots/{name}"></a></figure>')
     heading=("定向检查" if focused else "自动验收") + ("通过" if ok else "未通过")
     hint="结果仅覆盖本次所列检查。" if ok else "请查看首个失败项和日志，修复后只复测该项。"

@@ -1,8 +1,10 @@
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {Camera,ClipboardCheck} from 'lucide-react'
 import {assessmentText,inspectionFields,readAssessment,today,uniqueId,type Assessment,type Visit,type Project} from './project'
 import {standAlone} from './store'
 import {persistPack,readPhoto,useProjects} from './projectStore'
+import {BusyLabel,ChangeMark,PanelMotion,Spinner} from './Feedback'
+import {play} from './motion'
 
 export async function compress(file:Blob){
  if(file.size>25*1024*1024||!/^image\/(jpeg|jpg|png|webp|heic|heif|avif)$/i.test(file.type))throw Error('请选择 25 MB 以内的手机照片')
@@ -24,10 +26,10 @@ export async function compress(file:Blob){
     return blob
  }finally{URL.revokeObjectURL(url)}
 }
-export function Thumb({blob}:{blob:Blob}){
+export function Thumb({blob,preview=false}:{blob:Blob,preview?:boolean}){
  const [url,show]=useState('')
- useEffect(()=>{const u=URL.createObjectURL(blob);show(u);return ()=>URL.revokeObjectURL(u)},[blob])
- return url?<img src={url} alt="待保存照片"/>:null
+ useLayoutEffect(()=>{const u=URL.createObjectURL(blob);show(u);return ()=>URL.revokeObjectURL(u)},[blob])
+ return url?<img src={url} alt="待保存照片" onLoad={preview?e=>{play(e.currentTarget,[{opacity:.45},{opacity:1}])}:undefined}/>:null
 }
 
 type Target={host:string,model:string,revision:string}
@@ -86,19 +88,20 @@ function ReviewEditor({image,index,saved,accept,close}:{
    for(const k of keys)if(fields[k]?.trim())next[k]=fields[k]
    edit(next);suggest(true)
  }
- return <div className="photo-review">
+ return <PanelMotion className="photo-review" scene={index} enter>
    <b>{index?'照片 '+index+' · 门店核查':'人工核查门店'}</b>
-   {photo&&<><Thumb blob={photo}/>
+   {key&&!photo&&!error&&<div className="photo-reading" role="status"><Spinner/>正在读取照片…</div>}
+   {photo&&<><Thumb blob={photo} preview/>
      {standAlone?<p>当前离线，请手工填写。</p>:!target?<button type="button" className="v5-btn" disabled={!!busy} onClick={()=>run('正在核对服务…',prepare)}>AI 辅助核查</button>:
-     <div className="photo-consent">
+     <PanelMotion className="photo-consent" scene={target.revision} enter>
        <b>{target.model} · {target.host}</b>
        <p>仅把上面这一张压缩照片发送至该服务，按服务商标准可能收费。请先遮挡人脸、车牌和联系方式。不会附带项目、定位或其他照片。</p>
        <div className="v5-actions"><button type="button" className="v5-btn main" disabled={!!busy} onClick={()=>run('正在分析这张照片…',send)}>确认发送这张照片</button>
        <button className="v5-text" type="button" onClick={()=>confirm(undefined)}>不发送</button></div>
-     </div>}
+     </PanelMotion>}
    </>}
-   <p>{draft?'AI 仅补齐空白项，请逐项核实、修改或清空后再保存。':'可直接手工填写。核查结果仅作实勘记录，不影响排名。'}</p>
-   {busy&&<p role="status">{busy}</p>}
+   <p aria-live="polite"><ChangeMark value={Number(draft)}>{draft?'AI 仅补齐空白项，请逐项核实、修改或清空后再保存。':'可直接手工填写。核查结果仅作实勘记录，不影响排名。'}</ChangeMark></p>
+   {busy&&<p role="status"><Spinner/> {busy}</p>}
    {error&&<p role="alert" className="v5-warn">{error}</p>}
    {keys.map(k=><label key={k}>{inspectionFields[k]}<input aria-label={inspectionFields[k]} maxLength={120} disabled={!!busy}
      value={fields[k]??''} onChange={e=>edit({...fields,[k]:e.target.value})}/></label>)}
@@ -106,7 +109,7 @@ function ReviewEditor({image,index,saved,accept,close}:{
        await accept(readAssessment(fields));close()
    })}>已核对，采用记录</button>
    <button type="button" className="v5-text" disabled={!!busy} onClick={close}>取消核查</button></div>
- </div>
+ </PanelMotion>
 }
 export function ReviewList({photos,rows=[],save,disabled=false}:{
  photos:Attachment[],rows?:Assessment[],save:(rows:Assessment[])=>Promise<void>,disabled?:boolean
@@ -142,7 +145,8 @@ export function AddPhoto({p,id}:{p:Project,id:string}){
     await persistPack({...p,visits:[...p.visits,v]},new Map([[photo.key,photo.blob!]]))
  }}/>
  return <>
-   <label className="v5-btn v5-file"><Camera size={15}/>{busy?'正在处理…':'添加并核查照片'}
+   <label className="v5-btn v5-file" aria-busy={busy}>
+    <BusyLabel busy={busy} label="正在处理…"><Camera size={15}/>添加并核查照片</BusyLabel>
     <input type="file" aria-label="添加并核查照片" disabled={busy} accept="image/*" onChange={e=>{
        const f=e.target.files?.[0];e.target.value='';if(f)void pick(f)
     }}/></label>

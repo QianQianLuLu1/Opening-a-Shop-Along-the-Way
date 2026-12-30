@@ -1,4 +1,6 @@
-import {lazy,useLayoutEffect,useState,useRef,type FormEvent,type ReactNode} from 'react'
+import {lazy,Suspense,useState,useRef,type FormEvent,type ReactNode} from 'react'
+import {BusyLabel,PanelMotion,Segments,Spinner} from './Feedback'
+import {SurfaceDialog} from './MotionUI'
 import {ArrowLeft,ArrowRight,Check,ChevronRight,Copy,Download,FileUp,FolderOpen,History,PenLine,Plus,Save,Trash2,X,UploadCloud,MapPin,Store,MapPinned,Smartphone} from 'lucide-react'
 import {ListingImport} from './MarketData'
 const MarketIndicators=lazy(()=>import('./SourceManager').then(x=>({default:x.MarketIndicators})))
@@ -34,7 +36,7 @@ function Form({submit,children,label='保存',secondary,disabled=false}:{submit:
    {children}
    {error&&<div role="alert" className="v5-warn">{error}</div>}
    <div className="v5-cta">{secondary??<button type="button" onClick={close}>取消</button>}
-     <button type="submit" disabled={disabled||busy} className="v5-btn main">{busy?'正在处理…':label}{!busy&&<ArrowRight size={16}/>}</button></div>
+     <button type="submit" disabled={disabled||busy} aria-busy={busy} className="v5-btn main"><BusyLabel busy={busy} label="正在处理…">{label}<ArrowRight size={16}/></BusyLabel></button></div>
  </form>
 }
 type EntryProps={name:string,title:string,v?:number|string|null,hint?:string,kind?:'date'|'time'|'text'|'number',required?:boolean,max?:number,min?:number,step?:number|string}
@@ -71,7 +73,7 @@ function Wizard({startCustom=false,find=false}:{startCustom?:boolean,find?:boole
  const [industry,choose]=useState<Industry>('coffee')
  const [custom,toggle]=useState(startCustom),[template,reuse]=useState<IndustryTemplate>()
  const [back,remember]=useState<Project['customProfile']>()
- return <><Steps step={p?1:0}/>
+ return <><Steps step={p?1:0}/><PanelMotion scene={p?1:0} order={p?1:0}>
  {p?<Form key="goals" label="创建项目" submit={async raw=>{
    const next={...p,...targets(raw),ops:validateOps(raw)}
    await saveTemplateIfSelected(next,raw)
@@ -100,7 +102,7 @@ function Wizard({startCustom=false,find=false}:{startCustom?:boolean,find?:boole
    {custom?<IndustryFields key={template?.customProfile.name??''} industry={industry} initial={back??template?.customProfile}/>:
       <div className="v5-note"><MapPin size={17}/><span>{profiles[industry].scene}　{profiles[industry].from} → {profiles[industry].to}</span></div>}
    <p>先录入真实铺位，离线也能比租金、客流和回本期。连接高德后可核对步行路线。</p>
- </Form>}</>
+ </Form>}</PanelMotion></>
 }
 function RulesForm({p}:{p:Project}){
  const [custom,toggle]=useState(Boolean(p.customProfile))
@@ -237,8 +239,8 @@ function ImportData({p,initial}:{p:Project,initial:Section}){
    }catch(e){if(attempt===token.current)fail((e as Error).message)}
  }
  const count=preview?preview[kind].length-p[kind].length:0
- return <><div className="v5-switch">{(Object.keys(sectionTitles) as Section[]).map(k=>
-   <button key={k} aria-pressed={kind===k} onClick={()=>{reset();choose(k)}}>{sectionTitles[k]}表</button>)}</div>
+ return <><Segments className="v5-switch" multiline selection={kind} aria-label="导入表格类型">{(Object.keys(sectionTitles) as Section[]).map(k=>
+   <button key={k} aria-pressed={kind===k} onClick={()=>{reset();choose(k)}}>{sectionTitles[k]}表</button>)}</Segments>
    <p>{kind==='markets'?'填写范围、日期和来源，以及至少一项指标。客流请注明统计时段，记录编号可留空。':kind==='shops'?'铺位名称和唯一编号必填。出租状态可填确认在租、不可租、已出租、已失效或待核实。金额填元。':kind==='flow'?'类型填铺位或起点。编号对应铺位编号或路线起点编号。每行记录 15 分钟的人次，时段填写开始时间。':kind==='actuals'?'按铺位编号和月份填写月报。总成本包含月租，利润可留空自动计算。':kind==='surveys'?'按铺位编号填写竞品名称、日期和来源。统计销量时还需注明时段。调查编号可留空。':'按铺位编号关联。年龄与身份两组百分比各合计 100%，可留空一整组。'}</p>
    <button className="v5-btn" onClick={()=>openDialog('sources',kind)}>Excel / CSV 自定义列名</button>
    <button className="v5-text" onClick={()=>download(sectionTitles[kind]+'导入模板.csv',csvFile(p,kind,true))}><Download size={16}/>下载{sectionTitles[kind]}模板</button>
@@ -392,20 +394,16 @@ function DialogBody({p,d}:{p:Project,d:Data}){
 }
 export function ProjectDialogs({data}:{data:Data}){
  const p=useProject(data)
- const {dialog,subject}=useProjects()
- const ref=useRef<HTMLDialogElement>(null)
- useLayoutEffect(()=>{
-   const el=ref.current
-   if(!dialog||!el)return
-   el.showModal()
-   return ()=>el.close()
- },[dialog,subject])
- if(!dialog)return null
- return <dialog ref={ref} className="v5-dialog" aria-labelledby="v5-title" onCancel={close}>
+ const dialog=useProjects(s=>s.dialog)
+ const subject=useProjects(s=>s.subject)
+ const scene=[dialog,subject].join('/')
+ return <SurfaceDialog active={!!dialog} scene={scene} className="v5-dialog" labelledBy="v5-title" onDismiss={close}>
+   {dialog&&<>
     <div className="v5-cap"><h2 id="v5-title">{titles[dialog]}</h2><button type="button" aria-label="关闭窗口" onClick={close}><X size={20}/></button></div>
-    <div className="v5-dialog-body" key={dialog+(subject??'')}>
+    <div className="v5-dialog-body" key={scene}>
       {p.demo&&['shop','flow','audience','import','rules','preview'].includes(dialog)&&<div className="v5-note">合成演练 · 真实资料请先<button type="button" onClick={()=>openDialog('create')}>新建项目</button></div>}
-      <DialogBody p={p} d={data}/>
+      <Suspense fallback={<p role="status"><Spinner/> 载入中…</p>}><DialogBody p={p} d={data}/></Suspense>
     </div>
- </dialog>
+   </>}
+ </SurfaceDialog>
 }

@@ -1,4 +1,5 @@
 import {useEffect,useState} from 'react'
+import {Spinner,ChangeMark} from './Feedback'
 import {Cloud,CloudOff,AlertTriangle} from 'lucide-react'
 import {openDialog} from './projectStore'
 import {useSync,readBinding,type Binding} from './sync'
@@ -32,7 +33,7 @@ export default function SyncStatus({id,field=false}:{id:string,field?:boolean}){
     else openDialog('team')
  }
  return <button className={'v6-sync-state'+(warning?' warning':'')} onClick={action} disabled={!online||busy}>
-    <Icon size={16}/><span aria-live="polite">{detail}</span>
+    {online&&related&&busy?<Spinner/>:<Icon size={16}/>}<span aria-live="polite"><ChangeMark value={detail}>{detail}</ChangeMark></span>
     {online&&!busy&&<b>{field?'返回工作台核对':'账号与同步'}</b>}
  </button>
 }

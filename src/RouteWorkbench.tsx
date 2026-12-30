@@ -1,7 +1,7 @@
 import {useEffect,useLayoutEffect,useRef,useState,type RefObject} from 'react'
 import {createPortal} from 'react-dom'
-import {ArrowRight,ArrowUpRight,CheckCircle2,ChevronDown,ChevronUp,ClipboardEdit,ExternalLink,Footprints,MapPinned,Milestone,QrCode,RefreshCw,Route as RouteIcon,X} from 'lucide-react'
-import {BusyLabel,Spinner,useActivity} from './Feedback'
+import {ArrowRight,ArrowUpRight,CheckCircle2,ChevronDown,ClipboardEdit,ExternalLink,Footprints,MapPinned,Milestone,QrCode,RefreshCw,Route as RouteIcon,X} from 'lucide-react'
+import {BusyLabel,ChangeMark,Spinner,useActivity} from './Feedback'
 import {Notice} from './MotionUI'
 import {compactLayout,onlineApi,standAlone,ui,useApp,type Leg} from './store'
 import {currentPlan,duration,label as planName,type Data,type Point,type Route,type RouteReview} from './types'
@@ -325,7 +325,7 @@ export function RouteWorkbench({anchor,beforeResize,data,route,points,demoPaths,
   const canEdit=!busy&&!pending&&!tour
   const refresh=saved&&<button type="button" className="review-reload" disabled={!canEdit||loading}
     aria-busy={loading} aria-label="刷新高德路线" onClick={onRefresh}>
-    {loading?<><Spinner size={15}/>刷新中…</>:<><RefreshCw size={15}/>刷新高德路线</>}
+    <BusyLabel busy={loading} label="刷新中…"><RefreshCw size={15}/>刷新高德路线</BusyLabel>
   </button>
   const label=remaining==null?'待核实':remaining<0?'超出 '+Math.round(-remaining)+' 秒':'还剩 '+Math.round(remaining)+' 秒'
   return createPortal(<dialog open data-surface="review" className={'route-workbench'+(collapsed?' collapsed':'')} aria-labelledby="route-title"
@@ -335,7 +335,7 @@ export function RouteWorkbench({anchor,beforeResize,data,route,points,demoPaths,
       <h2 id="route-title" key={String(collapsed)}>{collapsed?site.id+' 点 · '+label:'步行路线核对'}</h2>
       {!collapsed&&<small>{demo?'合成':'高德'}</small>}
       <button type="button" aria-label={collapsed?'展开路线复核':'收起路线复核'} aria-expanded={!collapsed}
-        aria-controls="route-body" onClick={toggle}>{collapsed?<ChevronUp size={18}/>:<ChevronDown size={18}/>}</button>
+        aria-controls="route-body" onClick={toggle}><ChevronDown size={18}/></button>
       <button type="button" ref={closeButton} onClick={closeReview} aria-label="关闭" title="关闭路线复核"><X size={18}/></button>
     </header>
     <div id="route-body" ref={body} className="review-scroll" hidden={collapsed}>
@@ -349,7 +349,7 @@ export function RouteWorkbench({anchor,beforeResize,data,route,points,demoPaths,
       </>:<>
         <div className={'route-summary'+(remaining!=null&&remaining<0?' over':'')} role="status">
           <div><span>{demo?'额外用时':qualified?'本次预览 · 额外用时':saved?'已采用复核 · 额外用时':'原始矩阵 · 额外用时'}</span><small>上限 {s.limit} 秒</small></div>
-          <div><strong>{extra==null?'待核实':Math.round(extra)+' 秒'}</strong><b>{label}</b></div>
+          <div><strong><ChangeMark value={extra??'unknown'}>{extra==null?'待核实':Math.round(extra)+' 秒'}</ChangeMark></strong><b>{label}</b></div>
           <p>{walking!=null&&'绕行 '+Math.round(walking)+' 秒 + 等待 '+wait+' 秒。'}
             {demo?'蓝线为合成路径。':qualified?'应用后才会重新选址。':saved?'已计入推荐。':'详细规划待核实。'}</p>
         </div>

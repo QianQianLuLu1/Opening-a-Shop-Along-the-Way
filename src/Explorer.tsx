@@ -7,17 +7,17 @@ import {coord,pointAt,type Coordinate,type Pair} from './mapScene'
 import {categories,identical,searchPage,suggestions,validPolygon,type Item,type Query,type Results} from './poi'
 import {DrawRegion,SearchOverlays,type Drawing,type Projection} from './ExploreMap'
 import {PlaceDetails} from './Online'
-import {Segments,Spinner} from './Feedback'
+import {ChangeMark,ReorderGroup,Segments,Spinner,StateSwap} from './Feedback'
 import {ms,play} from './motion'
 import {useExit} from './MotionUI'
 
-type Props=Projection&{data:Data,session?:AMapSession,width:number,height:number,fly:(p:Coordinate,close?:boolean)=>void,close:()=>void}
+type Props=Projection&{data:Data,session?:AMapSession,width:number,height:number,fly:(p:Coordinate,close?:boolean)=>void,close:()=>void,closing:boolean}
 type Area='city'|'nearby'|'viewport'|Drawing
 const areas=[['city','城市'],['nearby','周边'],['viewport','视野'],['box','矩形'],['polygon','多边形']] as const
 const blank:Pair[]=[]
 const maxObserved=100
 
-export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Props){
+export function Explorer({data,session,width,height,screen,toGeo,fly,close,closing}:Props){
  const {network:n}=data
  const demo=n.source==='demo',profile=profileFor(n)
  const {focus,config,run,show,busy,pending,toast,tour}=useApp()
@@ -35,6 +35,7 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
  const [brand,setBrand]=useState(''),[rating,setRating]=useState(0)
  const [hours,setHours]=useState(''),[order,setOrder]=useState<'near'|'rating'|'original'>('near')
  const [chosen,choose]=useState<Item>(),[watch,setWatch]=useState(false)
+ const [linked,link]=useState<string>()
  const [located,setLocated]=useState<Item>()
  const [minimised,setMinimised]=useState(false)
  const panel=useRef<HTMLElement>(null)
@@ -59,12 +60,14 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
    if(order==='rating')return list.slice().sort((a,b)=>(b.rating??-1)-(a.rating??-1))
    return list
  },[brand,rating,hours,order,result,watch,center,observed,chosen])
+ const resultIds=useMemo(()=>priority.map(item=>item.id),[priority])
  useLayoutEffect(()=>{
+   if(panel.current)panel.current.inert=closing
    return ()=>{search.current?.abort()}
- },[])
+ },[closing])
  useEffect(()=>{
    setCandidates([])
-   if(!typing||!word.trim()||demo||!session?.A.AutoComplete)return
+   if(closing||!typing||!word.trim()||demo||!session?.A.AutoComplete)return
    const abort=new AbortController()
    const timeout=window.setTimeout(()=>{
      suggestions(session,n.city,word.trim(),abort.signal).then(names=>{
@@ -72,8 +75,9 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
      }).catch(()=>{})
    },320)
    return ()=>{clearTimeout(timeout);abort.abort()}
- },[word,typing,n.city,demo,session])
+ },[word,typing,n.city,demo,session,closing])
  useEffect(()=>{
+   if(closing)return
    const escape=(e:KeyboardEvent)=>{
     if(e.key!=='Escape')return
     if(drawing)setDrawing(undefined)
@@ -81,9 +85,14 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
     else if(candidates.length)setTyping(false)
     else close()
    }
+   const frame=session?.frame.document
    document.addEventListener('keydown',escape)
-   return ()=>document.removeEventListener('keydown',escape)
- },[drawing,chosen,candidates.length,close])
+   frame?.addEventListener('keydown',escape)
+   return ()=>{
+     document.removeEventListener('keydown',escape)
+     frame?.removeEventListener('keydown',escape)
+   }
+ },[drawing,chosen,candidates.length,close,session,closing])
  // Observe only the floating panel. Map projection changes do not need a
  // layout read. During a reversal start at the visible, partly expanded size.
  useLayoutEffect(()=>{
@@ -120,7 +129,7 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
  },[chosen?.id,minimised])
  function clear(){
    search.current?.abort()
-   setBusy(false);choose(undefined);setError('');setResult(undefined)
+   setBusy(false);choose(undefined);setError('');setResult(undefined);link(undefined)
    setTyping(false);last.current=undefined
  }
  function resetFilter(){setBrand('');setRating(0);setHours('');setOrder('near')}
@@ -130,11 +139,11 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
  }
  function select(p:Item){
    if(!chosen)listPosition.current={id:p.id,top:scroller.current?.scrollTop??0}
-   setLocated(p);setError('')
+   setLocated(p);setError('');link(undefined)
    setTyping(false);choose(p);setMinimised(false);fly(p,true)
  }
  async function find(page=1,keywords=word.trim()){
-   setTyping(false);setError('');choose(undefined);setWatch(false)
+   setTyping(false);setError('');choose(undefined);setWatch(false);link(undefined)
    if(!keywords&&!types&&!demo){setError('填写关键词或选择一个类别。');return}
    const polygon=area==='viewport'?[[0,0],[width,0],[width,height],[0,height]].map(([x,y])=>coord(toGeo(x,y))):region
    if((area==='box'||area==='polygon')&&!polygon.length){setDrawing(area);return}
@@ -185,7 +194,7 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
      void run({source:'import',network:{...n,stores:[...n.stores,makePoint(p,'S')]}})
    }
  }
- if(drawing)return <DrawRegion mode={drawing} toGeo={toGeo} onComplete={shape=>{
+ if(drawing)return closing?null:<DrawRegion mode={drawing} toGeo={toGeo} onComplete={shape=>{
    setDrawing(undefined);setRegion(shape)
    if(!shape.length)setArea('city')
  }}/>
@@ -193,9 +202,9 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
  const otherFilters=!!(brand||rating||hours||order!=='near')
 
  return <>
-  <SearchOverlays items={priority} selected={chosen} anchor={located} select={select} session={session}
-    screen={screen} boundary={boundary} nearby={!watch&&area==='nearby'?center:undefined} radius={radius}/>
-  <section ref={panel} className={'poi-panel raised'+(chosen?' poi-detail':'')+(minimised?' minimised':'')} aria-label="地点探索">
+  {!closing&&<SearchOverlays items={priority} selected={chosen} anchor={located} select={select} session={session}
+    linked={linked} link={link} screen={screen} boundary={boundary} nearby={!watch&&area==='nearby'?center:undefined} radius={radius}/>}
+  <section ref={panel} className={'poi-panel raised'+(chosen?' poi-detail':'')+(minimised?' minimised':'')+(closing?' map-out':'')} aria-label="地点探索" aria-hidden={closing||undefined}>
    <header>
      {chosen?<button aria-label="返回检索列表" onClick={()=>{choose(undefined);setError('');setMinimised(false)}}><ArrowLeft size={17}/>返回列表</button>:<>
        <button aria-pressed={!watch} onClick={()=>setWatch(false)}>地点检索</button>
@@ -210,7 +219,7 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
      <p>{demo&&(chosen.category||chosen.group||'地点')+' · '}距参考点 {distance(located??chosen,center)} 米</p>
      {demo?<>{chosen.address&&<p>{chosen.address}</p>}
        {(chosen.brand||chosen.rating!=null||chosen.hours)&&<p>{[chosen.brand,chosen.rating!=null?chosen.rating+' 分':'',chosen.hours].filter(Boolean).join(' · ')}</p>}
-     </>:<PlaceDetails key={chosen.id} point={chosen} closing={false} onPreview={(next,move)=>{
+     </>:<PlaceDetails key={chosen.id} point={chosen} closing={closing} onPreview={(next,move)=>{
        setLocated(next)
        if(move)fly(next,true)
        else if(!watch){
@@ -224,7 +233,7 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
      <div className="poi-actions">
       <button disabled={readOnly} onClick={()=>add(located??chosen,'candidate')}>加入候选</button>
       <button disabled={readOnly} onClick={()=>add(located??chosen,'store')}>加入已有店</button>
-      <button disabled={readOnly} aria-pressed={!!active} onClick={()=>watchPoint(located??chosen)}>{active?'移出观察':'加入观察'}</button>
+      <button disabled={readOnly} aria-pressed={!!active} onClick={()=>watchPoint(located??chosen)}><StateSwap stateKey={active?'on':'off'}>{active?'移出观察':'加入观察'}</StateSwap></button>
      </div>
      <small>{tour?'演示期间可浏览地点，退出演示后可修改选区。':'观察名单仅供复查。新位置需核实入口、租金与可租状态。'}</small>
     </div>:<>
@@ -232,7 +241,7 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
       <div className="poi-search">
        <input aria-label="地点关键词" value={word} maxLength={80} placeholder="地点、品牌或业态" autoComplete="off"
         onChange={e=>{clear();setWord(e.target.value);setTyping(true)}}/>
-       <button aria-label="执行地点检索" disabled={busySearch}>{busySearch?<Spinner size={16}/>:<Search size={16}/>}搜索</button>
+       <button aria-label="执行地点检索" aria-busy={busySearch} disabled={busySearch}><StateSwap stateKey={busySearch?'busy':'ready'}>{busySearch?<Spinner size={16}/>:<Search size={16}/>}</StateSwap>搜索</button>
       </div>
       {candidates.length>0&&<div className="poi-tips">{candidates.map(x=><button type="button" key={x} onClick={()=>{
         clear();setWord(x);void find(1,x)
@@ -272,13 +281,15 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close}:Prop
       </div>}
     </form>}
     {watch?<p>本次选区的观察名单，单独保存，不参与竞争评分。</p>:result?
-     <div className="poi-summary" role="status">{result.service} · 本页 {priority.length} 处<br/>距离参考点为 {centre||'商圈中心'}</div>:
+     <div className="poi-summary" role="status">{result.service} · 本页 <ChangeMark value={priority.length}>{priority.length}</ChangeMark> 处<br/>距离参考点为 {centre||'商圈中心'}</div>:
      <p>{demo?'在本机合成样本中检索。':'在'+n.city+'检索高德地点。输入联想和搜索都会向高德发送关键词并占用额度。'}{region.length?'已选好范围，点击搜索查看结果。':area==='viewport'?'移动地图后点击搜索。':'可输入关键词，也可清空后选择类别。'}</p>}
     {!busySearch&&!priority.length&&(watch||result)&&<p>{watch?'还没有加入观察的地点。':otherFilters&&result?.items.length?'当前筛选无匹配，可清空筛选。':'没有匹配地点，试试扩大范围。'}</p>}
-    <div className="poi-results">{priority.map((p,i)=><button key={p.id} data-place={p.id} onClick={()=>select(p)}>
+    <ReorderGroup className="poi-results" order={resultIds}>{priority.map((p,i)=><button key={p.id} data-place={p.id} data-order-id={p.id}
+      data-linked={linked===p.id||undefined} onPointerEnter={e=>{if(e.pointerType!=='touch')link(p.id)}} onPointerLeave={()=>link(undefined)}
+      onFocus={()=>link(p.id)} onBlur={()=>link(undefined)} onClick={()=>select(p)}>
       <b>{i+1}</b><span>{p.name}<small>{p.address||p.category||p.group||n.area}{p.rating!=null?' · '+p.rating+' 分':''}</small></span>
       <small>{distance(p,center)} 米</small>
-    </button>)}</div>
+    </button>)}</ReorderGroup>
     {result&&!watch&&(result.page>1||result.more)&&<div className="poi-pages">
       <button disabled={result.page===1} onClick={()=>void find(result.page-1)}><ChevronLeft size={14}/>上一页</button>
        第 {result.page} 页

@@ -31,6 +31,8 @@
 .route-workbench header small {color:var(--muted);font-size:11px;white-space:nowrap}
 .route-workbench header button {width:32px;height:32px;border-radius:9px;color:#415b51;flex:none}
 .route-workbench header button:first-of-type {margin-left:auto}
+.route-workbench header button[aria-expanded] svg {transition:transform var(--normal) var(--ease-out)}
+.route-workbench header button[aria-expanded=false] svg {transform:rotate(180deg)}
 .route-workbench header button:hover {background:var(--soft);color:var(--green)}
 .route-workbench .review-scroll {min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;padding:0 var(--space) 12px}
 .route-workbench .review-scroll[hidden] {display:none}
@@ -41,6 +43,7 @@
   padding:12px 14px;background:#ecf8f3;color:#00654c;border:1px solid #d2ebe2;border-radius:12px
 }
 .route-workbench .route-summary.over {background:#fff4e9;color:#9d4412;border-color:#f3dfc7}
+.route-workbench .route-summary {transition:background-color var(--normal),border-color var(--normal),color var(--normal)}
 .route-workbench .route-summary>div,.review-diff,.review-subhead {display:flex;align-items:center;justify-content:space-between;gap:4px}
 .route-workbench .route-summary strong {font-size:26px;font-weight:700;letter-spacing:-.4px;line-height:1.45}
 .route-workbench .route-summary small {font-size:12px;color:inherit}
@@ -67,6 +70,9 @@
 .review-focus {min-height:35px;width:100%;justify-content:flex-start;padding:5px 3px;gap:6px;border-radius:7px}
 .review-focus i {width:13px;border-top:3px solid #1864d7;flex:none}
 .review-leg.direct .review-focus i {border-top:2px dashed #576574}
+.review-leg .review-focus i {transition:border-color var(--fast)}
+.review-leg .review-focus[aria-pressed=true] i {border-color:#de6518}
+.review-focus[aria-pressed=true] svg {color:#a64b0d}
 .review-focus span {margin-right:auto}
 .review-focus small {font-size:12px}
 .review-focus svg {color:#61786e}
@@ -160,6 +166,8 @@
   .route-workbench footer button {min-height:32px}
 }
 @media(prefers-reduced-motion:no-preference) {
+  .review-focus[aria-pressed=true] svg {translate:1px -1px}
+  .review-diff,.review-leg .review-steps[open]>button {animation:soft-in var(--normal) var(--ease-out)}
   .route-workbench h2,.route-workbench .route-summary,.route-workbench .review-trial,
   .route-workbench footer {animation:small-rise var(--normal) var(--ease-out)}
   .route-workbench:not(.collapsed) .review-scroll {animation:route-in var(--travel) var(--ease-out)}

@@ -48,6 +48,7 @@ def test_first_failure_stops_all_later_checks(tmp_path):
     assert "two" in report and "three" in report
     assert "logs/two.log" not in report
     assert "操作预算" not in report and "只复测" in report
+    assert "超出预算" not in report
 
 
 def test_enforced_cli_limits_and_focus(tmp_path):

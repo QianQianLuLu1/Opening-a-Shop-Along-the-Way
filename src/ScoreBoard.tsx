@@ -6,6 +6,8 @@ import {go,openDialog,saveProject,selectSite,useProjects} from './projectStore'
 import {reviewState,checkNames} from './opening'
 import {shopFinance} from './businessMath'
 import type {Data} from './types'
+import {ChangeMark,PanelMotion,ReorderGroup} from './Feedback'
+import {isReduced,segment} from './motion'
 
 function Review({p,row:r,comparison}:{p:Project,row:SiteScore,comparison:string}){
  const {shop:s,opening}=r
@@ -32,7 +34,10 @@ function Review({p,row:r,comparison}:{p:Project,row:SiteScore,comparison:string}
    <div className="v8-parts">{r.parts.map(part=><div className="v8-part" key={part.key}>
      <div><b>{part.title}</b><small>{part.detail}</small></div>
      <div><span>{part.points==null?'未计分':amount(part.points)+' / '+part.weight}</span>
-     {part.points!=null&&<meter min={0} max={part.weight} value={part.points} aria-label={part.title+'分数'}/>}</div>
+     {part.points!=null&&<div className="score-meter" role="meter" aria-label={part.title+'分数'}
+       aria-valuemin={0} aria-valuemax={part.weight} aria-valuenow={part.points}>
+       <i style={segment(part.points/part.weight)}/>
+     </div>}</div>
    </div>)}</div>
    <div className={'v8-review'+(r.blocked.length?' stop':'')}>
      <h3>{r.blocked.length?<TriangleAlert size={17}/>:<ClipboardList size={17}/>}{r.blocked.length?'暂缓考虑':'下一步核实'}</h3>
@@ -61,7 +66,7 @@ export default function ScoreBoard({p,data,bound}:{p:Project,data:Data,bound:Rec
    selectSite(id)
    if(matchMedia('(max-width: 860px)').matches)requestAnimationFrame(()=>{
      detail.current?.focus({preventScroll:true})
-     detail.current?.scrollIntoView({block:'start'})
+     detail.current?.scrollIntoView({block:'start',behavior:isReduced()?'instant':'smooth'})
    })
  }
  return <section className="v8-score">
@@ -87,20 +92,22 @@ export default function ScoreBoard({p,data,bound}:{p:Project,data:Data,bound:Rec
     <p className="v8-leader">{!shown.length&&strict?'没有已核实且回本达标的铺位。':rows.length<2?'至少需要两处候选铺位才能比较。':'暂无两处资料齐全的可比铺位。'}缺项不折算为百分制，补齐后自动更新。</p>}
   {current&&<div className="v8-board">
     <div>
-     <div className="v8-sites" role="group" aria-label="选择评分铺位">
-       {shown.map(r=><button key={r.shop.id} aria-pressed={r===current} onClick={()=>choose(r.shop.id)}>
-        <span className="v8-row-title"><b>{r.shop.name}</b><strong>{scoreText(r)}</strong></span>
+     <ReorderGroup className="v8-sites" order={shown.map(r=>r.shop.id)} role="group" aria-label="选择评分铺位">
+       {shown.map(r=><button key={r.shop.id} data-order-id={r.shop.id} aria-pressed={r===current} onClick={()=>choose(r.shop.id)}>
+        <span className="v8-row-title"><b>{r.shop.name}</b><strong><ChangeMark value={scoreText(r)}>{scoreText(r)}</ChangeMark></strong></span>
         <span className="v8-row-info"><span className={r.rank===1?'best':r.blocked.length?'excluded':''}>{scoreLabel(r)}</span>
         {r.blocked[0]||r.pending[0]||('月租 '+yuan(r.shop.rent)+' · 回本 '+paybackText(r))}</span>
        </button>)}
-     </div>
+     </ReorderGroup>
      <details className="v8-method"><summary>分数怎么算</summary>
       <p>{scoreMethod}盈利与回本占 30 分，资金与月租、可比客流各 20 分，步行便利度、周边竞争各 15 分。前两项的两项指标各占一半。</p>
       <p>排除不可租、超预算、经营条件不符或稳定经营无法盈利的铺位。报价待核实的铺位单列。只对五项齐全的铺位排名，单店评分不替代多店组合测算。</p>
       <p>客流只比较同类日期的共同 15 分钟时段。步行优先比较相同起终点的实走绕行，其次使用本次关联地图的共同路线。竞争以实填 500 米内的同业数为准。</p>
      </details>
     </div>
-    <div ref={detail} tabIndex={-1} className="v8-detail-wrap"><Review p={p} row={current} comparison={explainScore(rows,current)}/></div>
+    <div ref={detail} tabIndex={-1} className="v8-detail-wrap">
+      <PanelMotion scene={current.shop.id}><Review p={p} row={current} comparison={explainScore(rows,current)}/></PanelMotion>
+    </div>
   </div>}
  </section>
 }

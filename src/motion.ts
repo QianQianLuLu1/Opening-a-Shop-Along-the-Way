@@ -50,28 +50,40 @@ export function useReducedMotion(){return useSyncExternalStore(subscribeMotion,i
 
 // Measure only after selection or layout changes. Offsets stay relative to
 // the strip even when it scrolls, or a parent is animating into view.
-export function useIndicator<T extends HTMLElement>(selection:string|number,grid=false){
+export function useIndicator<T extends HTMLElement>(selection:string|number,grid=false,multiline=false){
   const ref=useRef<T>(null)
   useLayoutEffect(()=>{
     const bar=ref.current
     if(!bar)return
     const measure=()=>{
       const active=bar.querySelector<HTMLElement>(grid?'td:has(button[aria-pressed=true])':
-        ':scope > :is([aria-pressed=true],[aria-current=page])')
-      if(!active?.offsetWidth)return
-      bar.style.setProperty('--active-x',active.offsetLeft+'px')
-      if(grid){
-        bar.style.setProperty('--active-y',active.offsetTop+'px')
-        bar.style.setProperty('--active-width',active.offsetWidth+'px')
-        bar.style.setProperty('--active-height',active.offsetHeight+'px')
-      }else bar.style.setProperty('--active-scale',String(active.offsetWidth/80))
+        ':scope > :is([aria-pressed=true],[aria-current=page],[aria-selected=true])')
+      if(!active?.offsetWidth){
+        if(multiline)bar.style.removeProperty('--active-scale')
+        return
+      }
+      const {offsetLeft:x,offsetTop:y,offsetWidth:width,offsetHeight:height}=active
+      const previous=bar.style.getPropertyValue('--active-y')
+      // Crossing a wrap should never sweep through unrelated buttons.
+      if(multiline&&previous&&previous!==y+'px'){
+        bar.dataset.crossRow=bar.dataset.crossRow==='a'?'b':'a'
+      }else if(multiline&&bar.style.getPropertyValue('--active-x')!==x+'px'){
+        delete bar.dataset.crossRow
+      }
+      bar.style.setProperty('--active-x',x+'px')
+      if(grid||multiline){
+        bar.style.setProperty('--active-y',y+'px')
+        bar.style.setProperty('--active-height',height+'px')
+      }
+      if(grid)bar.style.setProperty('--active-width',width+'px')
+      else bar.style.setProperty('--active-scale',String(width/80))
     }
     const watch=new ResizeObserver(measure)
     watch.observe(bar)
     bar.querySelectorAll('button').forEach(button=>watch.observe(button))
     measure()
     return ()=>watch.disconnect()
-  },[selection,grid])
+  },[selection,grid,multiline])
   return ref
 }
 

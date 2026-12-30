@@ -49,13 +49,14 @@ function Top(){
  </header>
 }
 function Badge(){return <div className="agentbadge"><Sparkles size={17} fill="currentColor"/></div>}
-function Reply({text}:{text:string}){
+const Reply=React.memo(function Reply({text}:{text:string}){
  // Keep the whole sentence accessible immediately, without streaming it a character at a time.
- const parts=text.match(/[^。！？；\n]+[。！？；\n]*|[。！？；\n]+/g)??[text]
+ const sentences=text.match(/[^。！？；\n]+[。！？；\n]*|[。！？；\n]+/g)??[text]
+ const parts=sentences.length>5?[...sentences.slice(0,4),sentences.slice(4).join('')]:sentences
  return <div className="reply-text">{parts.map((part,i)=>
    <span key={i} style={{animationDelay:Math.min(i,4)*46+'ms'}}>{part}</span>
  )}</div>
-}
+})
 function Chat(){
  const {data,ask,show,busy,pending,llmConfig,messages,goto,init,task,panel,view}=useApp()
  const project=useProject(data!)
@@ -129,7 +130,7 @@ function Chat(){
  }
  const follow=s.count===0?['哪里有覆盖缺口？','把绕行上限改为 2 分钟','最多开 1 家']:
    ['先复核哪一条？','两套方案怎么选？',b.ids.length>1?'比较 '+b.ids.slice(0,2).join(' 和 ')+' 的竞品':'周边有什么配套？','哪里有覆盖缺口？','把绕行上限改为 2 分钟']
- return <aside className="chat side">
+ return <aside className="chat side" data-surface="conversation">
   <div className="side-title"><Badge/><h2><label htmlFor="site-question">选址助手</label></h2><button title="恢复杭州示例" aria-label="恢复杭州示例" disabled={task==='restore'} aria-busy={task==='restore'} onClick={project.demo?init:()=>void useDemo()}>
     {task==='restore'?<Spinner/>:<RotateCcw size={16}/>}
   </button></div>
@@ -174,7 +175,7 @@ function Chat(){
    <div><button title="导入门店 CSV" onClick={()=>show('import')}><FolderUp size={16}/> 导入门店</button><button aria-label="发送" className="send" disabled={blocked} aria-busy={task==='chat'} onClick={()=>send(q,true)}>
      <StateSwap stateKey={task==='chat'?'sending':'ready'}>{task==='chat'?<Spinner size={17}/>:<ArrowUp size={19}/>}</StateSwap>
    </button></div>
-  </div>{empty?<small id="question-error" role="alert">请输入选址问题或选择一条追问</small>:<small className="model-caption">
+   </div>{empty?<small id="question-error" role="alert">请输入选址问题或选择一条追问</small>:<small className="model-caption">
     {standAlone?modelLabel:<button className="model-shortcut" title={'设置选址助手 · '+modelLabel} aria-haspopup="dialog"
        disabled={blocked} onClick={()=>show('city','assistant')}><span>{modelLabel}</span><ChevronDown size={12}/></button>}
     <span>· 路线样本不代表真实客流</span>
@@ -278,6 +279,7 @@ function LoadedApp({entry}:{entry:NonNullable<ReturnType<typeof useApp.getState>
  const links=useBound(p,entry)
  const opening=useApp(s=>s.opening)
  const projectDialog=useProjects(s=>s.dialog)
+ const projectId=useProjects(s=>s.active)
  const home=useProjects(s=>s.home)
  const ready=useProjects(s=>s.ready)
  useLayoutEffect(()=>{if(home&&opening)useProjects.setState({home:false})},[home,opening])
@@ -304,8 +306,10 @@ function LoadedApp({entry}:{entry:NonNullable<ReturnType<typeof useApp.getState>
  const review=useExit(reviewSite)
  const welcome=home&&!tour
  const visited=useRef(false)
+ const openedDialog=useRef(false)
+ useLayoutEffect(()=>{if(projectDialog)openedDialog.current=true},[projectDialog])
  useLayoutEffect(()=>{if(ready&&!welcome)visited.current=true},[ready,welcome])
- useNavigationMotion(view,panel)
+ useNavigationMotion(!ready?'':welcome?'home':view,panel,welcome?undefined:projectId)
  if(!data)return failure?<WorkspaceFailure message={failure} retry={init}/>:null
  if(!ready)return <div className="v5-wait" role="status">正在打开本机项目…</div>
  const desk=!welcome&&view==='desk'&&!detached
@@ -319,7 +323,7 @@ function LoadedApp({entry}:{entry:NonNullable<ReturnType<typeof useApp.getState>
  </main>}
  {!welcome&&(view==='properties'||view==='analysis'||detached?<React.Suspense fallback={<div className="v5-wait" role="status">载入项目…</div>}><ProjectPages data={entry} p={p} key={p.id+'-'+view}/></React.Suspense>:view!=='desk'&&<main id="main-panel"  tabIndex={-1} className="insight-body"><AnalysisView key={view} page={view} data={data} onBack={()=>goto('desk')} onSite={id=>{goto('desk');show('site',id)}} onRoute={traceRoute}/></main>)}
  {(!welcome||modal==='city')&&<Modals/>}
- {projectDialog&&<React.Suspense fallback={<div className="v5-wait" role="status">载入项目…</div>}><ProjectDialogs data={entry}/></React.Suspense>}
+ {(projectDialog||openedDialog.current)&&<React.Suspense fallback={<div className="v5-wait" role="status">载入项目…</div>}><ProjectDialogs data={entry}/></React.Suspense>}
  {!welcome&&review.item&&!modal&&<FieldDialog key={review.item} id={review.item} closing={review.closing}/>}
  <Notice/>
  <TaskProgress/>
@@ -340,7 +344,7 @@ if(!standAlone&&!navigator.onLine&&!location.search&&location.protocol!=='file:'
   history.replaceState(null,'',location.pathname+'?field=1')
 }
 if(!standAlone&&new URLSearchParams(location.search).get('field')==='1'){
-  void import('./FieldApp').then(({FieldApp})=>root.render(<FieldApp/>)).catch(()=>{
+  void import('./FieldApp').then(({FieldApp})=>root.render(<FeedbackProvider><FieldApp/></FeedbackProvider>)).catch(()=>{
     root.render(<div className="v5-warn">采集资源尚未下载完毕。请联网刷新后再试。</div>)
   })
 }else{
