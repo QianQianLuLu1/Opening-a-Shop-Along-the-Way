@@ -13,7 +13,7 @@ import urllib.request
 import zipfile
 
 from playwright.sync_api import sync_playwright, expect
-from scripts.package_windows import ROOT as root
+from scripts.package_windows import DOCUMENTS, ROOT as root
 
 
 def offline(folder: Path) -> None:
@@ -101,8 +101,10 @@ def packages(pack: Path) -> None:
             for f in ['server/selection.py','server/selection_rules.json','server/selection_places.json','server/main.py','server/providers.py','server/team.py','start.py']:
                 check[f]=root/f
             if product!=baota:
-                for f in ['AGENTS.md','docs/V9使用指南.md','docs/自动验收.md','docs/V9界面检查.md','tests/test_acceptance.py','scripts/check_v7.py','scripts/check_v8.py','src/SelectionWizard.tsx','src/scoreSites.ts','src/selectionAreas.ts','src/portfolio.ts','src/VisitPlan.tsx','src/areaReview.ts','scripts/acceptance.py','scripts/release_checks.py','scripts/release_bundle.py','scripts/release_pages.py','scripts/check_v9.py','scripts/check_v9.mjs']:
+                for f in [*DOCUMENTS,'tests/test_acceptance.py','scripts/check_docs.py','scripts/check_v7.py','scripts/check_v8.py','src/SelectionWizard.tsx','src/scoreSites.ts','src/selectionAreas.ts','src/portfolio.ts','src/VisitPlan.tsx','src/areaReview.ts','scripts/acceptance.py','scripts/release_checks.py','scripts/release_bundle.py','scripts/release_pages.py','scripts/check_v9.py','scripts/check_v9.mjs']:
                     check[f]=root/f
+            else:
+                check['宝塔部署说明.md']=root/'docs/宝塔部署说明.md'
             for n,path in check.items():
                 assert z.read(folder+'/'+n)==path.read_bytes(),n
             print(product.name, '已核对',len(names),'项，含',len(check),'个源码和构建快照',flush=True)

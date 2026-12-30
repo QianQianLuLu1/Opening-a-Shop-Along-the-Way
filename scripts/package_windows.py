@@ -16,6 +16,10 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "9.0.0"
 OUTPUT = ROOT / "deliverables" / "V9"
+DOCUMENTS = (
+    "README.md", "AGENTS.md", "docs/V9使用指南.md", "docs/自动验收.md",
+    "docs/Windows免安装.md", "docs/宝塔部署说明.md", "docs/高德接入.md", "docs/validation.md",
+)
 HEX_KEY = re.compile(rb"(?<![a-fA-F0-9])[a-fA-F0-9]{32}(?![a-fA-F0-9])")
 PRIVATE_KEY = re.compile(rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----|(?<![\w-])sk-[\w-]{16,}")
 
@@ -124,28 +128,28 @@ def current_web_hashes() -> dict[str, str]:
 def files(wheels: Path | None, *, dist: Path | None = None) -> dict[str, Path]:
     web = (dist or ROOT / "dist").resolve()
     required = [
-        "docs/V9使用指南.md", "scripts/check_v9.py", "scripts/check_v9.mjs", "scripts/acceptance.py",
+        *DOCUMENTS, "scripts/check_docs.py", "scripts/check_v9.py", "scripts/check_v9.mjs", "scripts/acceptance.py",
         "scripts/release_checks.py", "scripts/release_bundle.py", "scripts/release_pages.py",
-        "requirements-release.txt", "docs/自动验收.md", "docs/V9界面检查.md", "docs/china-division-LICENSE.txt", "server/selection_places.json", "scripts/public_districts.py",
-        "docs/V8使用指南.md", "scripts/check_v8.py",
+        "requirements-release.txt", "docs/china-division-LICENSE.txt", "server/selection_places.json", "scripts/public_districts.py",
+        "scripts/check_v8.py",
         "server/selection_rules.json", "scripts/selection_examples.json", "scripts/check_v8.mjs",
-        "server/main.py", "requirements.txt", ".env.example", "README.md", "AGENTS.md", "public/mark.svg",
+        "server/main.py", "requirements.txt", ".env.example", "public/mark.svg",
         "start.cmd", "scripts/launch.py", "scripts/package_windows.py", "scripts/portable_windows.py",
         "start.py", "nginx.conf.example", "nginx-static-proxy.conf.example",
-        "docs/宝塔部署说明.md", "scripts/package_baota.py",
+        "scripts/package_baota.py",
         "scripts/check_public_ui.py", "tests/conftest.py", "scripts/check_project_online.py",
         "scripts/check_appearance.py", "scripts/check_checklist_storage.py", "scripts/check_checklist_storage.mjs",
-        "docs/V7使用指南.md", "scripts/check_v7.py", "scripts/check_v7.mjs", "scripts/public_cities.py",
-        "docs/V6使用指南.md", "docs/templates/竞品导入模板.csv", "docs/templates/月报导入模板.csv",
-        "scripts/check_v6.py", "scripts/check_v6.mjs", "docs/V5使用指南.md", "docs/templates/铺位导入模板.csv", "docs/templates/客流导入模板.csv",
+        "scripts/check_v7.py", "scripts/check_v7.mjs", "scripts/public_cities.py",
+        "docs/templates/竞品导入模板.csv", "docs/templates/月报导入模板.csv",
+        "scripts/check_v6.py", "scripts/check_v6.mjs", "docs/templates/铺位导入模板.csv", "docs/templates/客流导入模板.csv",
         "docs/templates/客群导入模板.csv", "docs/templates/商圈导入模板.csv", "docs/templates/招租导入模板.csv", "docs/templates/招租线索导入模板.csv",
         "scripts/check_improvements.py",
-        "scripts/check_v5.py", "scripts/check_projects.mjs", "scripts/verify_engine.py", "docs/Windows免安装.md", "docs/V4验收与演示.md",
-        "docs/高德接入.md", "docs/validation.md", "scripts/online_check.py", "scripts/check_motion.py",
+        "scripts/check_v5.py", "scripts/check_projects.mjs", "scripts/verify_engine.py",
+        "scripts/online_check.py", "scripts/check_motion.py",
         "scripts/verify_browser_engine.py", "scripts/standalone.py", "scripts/check_ui.py", "scripts/check_online_ui.py",
         "scripts/check_v3.py", "scripts/check_v3_map.py", "scripts/check_live_map.py",
         "scripts/check_v4.py", "scripts/check_v4_map.py", "scripts/check_agent.mjs", "scripts/check_scenarios.mjs",
-        "scripts/check_live_v4.py", "scripts/check_walk_v4.py", "docs/前后端功能检查清单.md",
+        "scripts/check_live_v4.py", "scripts/check_walk_v4.py",
         "scripts/check_initial_sites.py", "scripts/check_walk_anchors.py", "scripts/check_store_review.py",
         "package.json", "package-lock.json", "index.html", "amap.html", "tsconfig.json", "vite.config.ts",
         "Dockerfile", ".dockerignore", ".gitignore",

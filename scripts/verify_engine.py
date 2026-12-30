@@ -247,21 +247,20 @@ def main():
 
 ## 05 / 本机计算用时
 
-使用相同街区的 4 个出口、12 个楼宇入口，预热一次后每组运行 30 次完整求解，包含经营、基线、敏感性分析与关键路线试算。以下时间排除网络请求、模型调用和界面渲染。
-
-| 候选点 | 最多开店 | 预算内组合 | 中位数 ms | P95 ms |
-|---:|---:|---:|---:|---:|
-{_benchmark(8)}
-{_benchmark(20)}
+复核脚本会对同一街区的 8 个和 20 个候选点分别预热一次，再各运行 30 次完整求解。计时包含经营、基线、敏感性分析与关键路线试算，排除网络请求、模型调用和界面渲染。中位数和 P95 仅输出到终端，便于在相同环境下对比。
 
 ## 复现
 
-在[源码环境](../README.md#从源码启动)中使用已安装项目依赖的 Python，运行 `python -X utf8 -m scripts.verify_engine` 重新生成本报告。本机耗时会随环境变化。安装 pytest 后运行 `python -m pytest tests/test_engine.py tests/test_v3.py tests/test_v4_engine.py -q` 可检查缺失、阈值和边界情况。
+在[源码环境](../README.md#从源码启动)中运行 `python -X utf8 -m scripts.verify_engine` 可重新生成本报告。仅需检查缺失、阈值或临界路线时，可从 `tests/test_engine.py`、`tests/test_v3.py` 和 `tests/test_v4_engine.py` 中选择相关用例，按[自动验收说明](自动验收.md)执行。
 """
     dest = Path(__file__).resolve().parents[1] / "docs" / "validation.md"
     dest.parent.mkdir(exist_ok=True)
     dest.write_text(report, encoding="utf8")
     print(report)
+    print("| 候选点 | 最多开店 | 预算内组合 | 中位数 ms | P95 ms |")
+    print("|---:|---:|---:|---:|---:|")
+    for n in (8, 20):
+        print(_benchmark(n))
 
 
 if __name__ == "__main__":

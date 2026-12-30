@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import sys
+import pytest
 from scripts import acceptance as a
 
 
@@ -29,14 +30,15 @@ def task(key, text, needs=(), timeout=10):
     return a.Step(key,key,(sys.executable,"-c",text),needs,timeout)
 
 
-def test_nonzero_process_stops_dependents_but_not_independent_evidence(tmp_path):
+def test_first_failure_stops_all_later_checks(tmp_path):
     steps=[task("one","print('line <b>unsafe</b>'); raise SystemExit(9)"),
            task("two","print('must not run')",("one",)),
            task("three","print('good')")]
     result=a.execute(steps,tmp_path)
-    assert [x.status for x in result]==["failed","blocked","passed"]
+    assert [x.status for x in result]==["failed","blocked","blocked"]
     assert result[0].code==9
     assert not (tmp_path/"logs/two.log").exists()
+    assert not (tmp_path/"logs/three.log").exists()
     assert a.write_report(tmp_path,result,False)==1
     doc=json.loads((tmp_path/"result.json").read_text("utf8"))
     assert doc["status"]=="failed" and doc["review_budget_seconds"]<=480
@@ -45,6 +47,67 @@ def test_nonzero_process_stops_dependents_but_not_independent_evidence(tmp_path)
     assert "logs/one.log" in report and "<b>unsafe</b>" not in report
     assert "two" in report and "three" in report
     assert "logs/two.log" not in report
+    assert "操作预算" not in report and "只复测" in report
+
+
+def test_enforced_cli_limits_and_focus(tmp_path):
+    assert a.parse_args([]).budget_seconds == 120
+    assert a.parse_args(["--release","--deliver"]).budget_seconds == 480
+    assert a.parse_args(["--only","docs","--budget-seconds","15"]).budget_seconds == 15
+    for args in (["--budget-seconds","0"], ["--budget-seconds","121"],
+                 ["--release","--budget-seconds","481"], ["--only","docs","--deliver"],
+                 ["--pytest","tests","--release"], ["--only","bundle"]):
+        with pytest.raises(SystemExit) as exc:
+            a.parse_args(args)
+        assert exc.value.code == 2
+    assert [s.key for s in a.focused_plan(tmp_path, "docs", None)] == ["docs"]
+    assert [s.key for s in a.focused_plan(tmp_path, "offline-flow", None)] == ["build","offline","offline-flow"]
+    case = "tests/test_acceptance.py::test_timeout_cannot_turn_green"
+    selected = a.focused_plan(tmp_path, None, [case])
+    assert len(selected) == 1 and selected[0].command == (*a.PY,"pytest","-q","-x",case)
+
+
+def test_shared_deadline_stops_new_processes(tmp_path,monkeypatch):
+    from types import SimpleNamespace
+    now = [50.0]
+    monkeypatch.setattr(a, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    seen = []
+    class Probe:
+        def __init__(self, command, **kwargs):
+            seen.append(command)
+
+        def wait(self, timeout):
+            assert timeout == (2 if len(seen)==1 else 3)
+            now[0] += timeout
+            return 0
+
+    monkeypatch.setattr(a.subprocess,"Popen",Probe)
+    results = a.execute([task("fast","",timeout=2), task("slow",""), task("late",""),
+                         task("last","")], tmp_path, budget_seconds=5)
+    assert len(seen) == 2
+    assert [r.status for r in results] == ["passed","passed","timeout","blocked"]
+    assert not (tmp_path/"logs/late.log").exists()
+
+
+def test_total_budget_interrupts_step_and_blocks_rest(tmp_path):
+    result=a.execute([task("slow","import time; time.sleep(10)"), task("unexpected","")],
+                     tmp_path,budget_seconds=.1)
+    assert [r.status for r in result] == ["timeout","blocked"]
+    assert "预算" in result[0].message
+    assert not (tmp_path/"logs/unexpected.log").exists()
+
+
+def test_focused_success_is_not_a_release(tmp_path):
+    results=[a.Result("docs","链接","passed",.1,0)]
+    assert a.write_report(tmp_path,results,False,focused=True,budget_seconds=37)==0
+    doc=json.loads((tmp_path/"result.json").read_text("utf8"))
+    assert doc["mode"]=="focused" and doc["budget_seconds"]==37
+    page=(tmp_path/"index.html").read_text("utf8")
+    assert "定向检查通过" in page and "本次上限 37 秒" in page and "未进行完整交付验收" in page
+    assert a.write_report(tmp_path,results,False,focused=True,budget_seconds=37,elapsed=37.1)==1
+    assert "超出预算" in (tmp_path/"index.html").read_text("utf8")
+    assert a.write_report(tmp_path,results,True)==1
+    assert json.loads((tmp_path/"result.json").read_text("utf8"))["status"]=="failed"
 
 
 def test_timeout_cannot_turn_green(tmp_path):
@@ -100,7 +163,6 @@ subprocess.CalledProcessError: Command failed with exit status 1."""
 
 
 def test_bundle_cannot_ship_from_incomplete_or_reused_progress(tmp_path):
-    import pytest
     from dataclasses import asdict
     from scripts.release_pages import verified_checks
     expected = a.plan(tmp_path, release=True)[:-1]

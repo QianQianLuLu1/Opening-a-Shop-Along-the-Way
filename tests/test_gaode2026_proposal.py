@@ -71,13 +71,24 @@ def test_build_and_validate_docx(tmp_path):
     for fact in [
         "17 条", "57,000", "51,000", "22,999", "23,000", "36.3", "54.8",
         "128/128", "256/256", "323/323", "47 次", "6.06", "10.23",
-        "2026 年 12 月 16 日", "杭州钱江新城", "501", "165", "180",
+        "2026 年 12 月 16 日", "杭州钱江新城", "V4 历史参赛材料", "165", "180",
         "maps_text_search", "maps_schema_personal_map", "v3/distance",
         "v5/direction/walking", "v5/place/around", "v3/geocode/regeo",
         "PlaceSearch", "AutoComplete", "IndoorMap", "HeatMapLayer",
         "PrismLayer", "PulseLinkLayer", "Loca", "URI API",
     ]:
         assert fact in body, f"缺少关键事实或能力：{fact}"
+    # Only the original V4 receipts support the historical coverage claims.
+    references = set(re.findall(r"docs/[\w./-]+\.(?:md|txt|json)", body))
+    assert {
+        "docs/verification/v4-live-summary.json",
+        "docs/verification/v4-walk-summary.json",
+        "docs/verification/V4-SHA256SUMS.txt",
+        "docs/validation.md",
+    } <= references
+    for reference in references:
+        assert (Path(__file__).resolve().parents[1] / reference).is_file(), reference
+    assert not re.search(r"pytest\s*(?:共\s*)?\d+\s*项", body)
 
 
 def test_boundaries_formatting_and_links(tmp_path):

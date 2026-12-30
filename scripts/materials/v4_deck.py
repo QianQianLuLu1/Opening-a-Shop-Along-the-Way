@@ -1,8 +1,10 @@
-"""Rebuild the local V4 defense from the untouched V2 PPTX and synthetic cases.
+"""用 V4 同版应用和本机原稿 deliverables/顺路开店_决赛答辩.pptx 重建历史答辩材料。
 
-Run with the project's Python. Requires Playwright/Edge and PyMuPDF in addition
-to the app dependencies, plus local Node, Artifact Tool, and LibreOffice.
-Only loopback requests to the demo app are permitted during capture.
+需项目依赖、Playwright、Edge、PyMuPDF、LibreOffice 及带 Artifact Tool 的本地演示环境。
+可用 RUNTIME_DEPS、RUNTIME_NODE、PRESENTATIONS_SKILL 和 SOFFICE 指定工具路径。
+录制仅访问本机。实网结论取自 .artifacts 中的 v4-live-summary.json 和可选的 v4-walk-summary.json。
+保留原稿，校样写入 .artifacts/v4-deck/。如需另存 PPTX 与 PDF，可执行
+  python -X utf8 scripts/materials/v4_deck.py --output .artifacts/v4-defense
 """
 from __future__ import annotations
 
@@ -310,9 +312,9 @@ def digest(path: Path):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--output", type=Path, default=DEST,
-                        help="Directory for the checked PPTX and PDF. The original V2 deck is never overwritten.")
+                        help="默认写入 deliverables/V4，可覆盖同名 V4 幻灯片和 PDF")
     args = parser.parse_args()
     output = args.output.resolve()
     original_digest = digest(ORIGINAL)

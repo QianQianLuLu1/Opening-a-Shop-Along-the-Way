@@ -66,6 +66,17 @@ def test_offline_pages_resolve_all_their_local_links_and_reject_external_assets(
     pages = kit.pages()
     assert set(pages) == {kit.ENTRY, kit.GUIDE}
     kit.check_links(pages)
+    guide = kit.LinkInventory()
+    guide.feed(pages[kit.GUIDE].decode("utf8"))
+    assert {"demo", "pitch", "film", "install", "maps", "validate", "source", "submit",
+            "demo-哪些能力验证过", "source-架构与配置", "source-从源码启动", "source-测试与复核"} <= guide.ids
+    assert pages[kit.GUIDE].count(b"<article ") == 8
+    assert "V4 历史参赛材料" in pages[kit.GUIDE].decode("utf8")
+    assert "M3 经 C 至 O8" in pages[kit.GUIDE].decode("utf8")
+    assert all(not url.startswith(("http:", "https:")) for _, _, url in guide.links)
+    broken = pages[kit.GUIDE].replace('id="demo-哪些能力验证过"'.encode(), b"")
+    with pytest.raises(ValueError, match="未找到手册章节"):
+        kit.check_links({**pages, kit.GUIDE: broken})
     for src in ("../outside", "unknown.zip", "https://example.invalid/remote.jpg", "file:///D:/file"):
         changed = {**pages, kit.ENTRY: pages[kit.ENTRY] + f'<img src="{src}">'.encode()}
         with pytest.raises(ValueError):

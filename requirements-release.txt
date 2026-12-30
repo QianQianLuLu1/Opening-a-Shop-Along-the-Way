@@ -2,7 +2,8 @@
 # The full repository also tests generation of a sample competition proposal.
 python-docx==1.2.0
 Pillow==13.0.0
-# Building slides and narration from scratch also requires the tools in docs/.
+# Historical V4 rebuilds need the full repository and extra tools. See --help on scripts/record_v4.py,
+# scripts/materials/v4_docs.py and scripts/materials/v4_deck.py.
 pytest==9.1.1
 playwright==1.60.0
 markdown-it-py==4.2.0

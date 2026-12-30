@@ -1,8 +1,15 @@
-"""Capture the real V4 application on Edge, using loopback and synthetic data only.
+"""复核 V4 历史演示录像，或用同版应用的合成样板重新录制。
 
-Build the isolated frontend first as documented in docs/V4录屏复现.md.
-The only additions to the continuous browser screencast are the recorded mouse
-pointer, click feedback and an independent strip of narration below the page.
+在 Windows 上安装项目和 requirements-release.txt 中的依赖，另需 Edge 和 pywin32。
+只检查 deliverables/V4 中的 MP4 与 SRT 时使用 --verify-only，无需构建前端。
+
+重录需要 V4 对应的前后端、微软雅黑、Microsoft Huihui 中文语音和支持
+libass、libx264、AAC 的 FFmpeg。在同版项目根目录依次执行
+  npx.cmd --offline vite build --outDir .artifacts/v4-video/dist
+  python -X utf8 scripts/record_v4.py --rehearse
+  python -X utf8 scripts/record_v4.py
+预演仅检查操作路径。完整录制和 --render-only 在校验通过后会替换同名 MP4、SRT。
+录屏使用本机临时服务，中间文件和检查记录保存在 .artifacts/v4-video/。
 """
 from __future__ import annotations
 
@@ -30,8 +37,8 @@ from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.narration_v4 import CHAPTERS, RATE, WORK, build_voice
 
+WORK = ROOT / ".artifacts" / "v4-video"
 DIST = WORK / "dist"
 FRAMES = WORK / "frames"
 OUTPUT = ROOT / "deliverables" / "V4" / "顺路开店-V4-操作演示.mp4"
@@ -60,7 +67,7 @@ def digest(path):
 def offline_desk():
     """Use the project's real solver and report, without loading .env or any provider."""
     if not (DIST / "index.html").is_file():
-        raise RuntimeError("请先按说明构建 .artifacts/v4-video/dist。")
+        raise RuntimeError("缺少 V4 录屏构建，请参阅 python scripts/record_v4.py --help。")
     clean = {k: v for k, v in os.environ.items() if not k.startswith(("AMAP_", "LLM_", "VITE_"))}
     with patch.dict(os.environ, clean, clear=True):
         from scripts.check_online_ui import main, local_service
@@ -512,6 +519,8 @@ def render():
 
 def check_subtitles(subtitles):
     """Validate the distributed pair even when the raw recording is absent."""
+    from scripts.narration_v4 import CHAPTERS
+
     def secs(stamp):
         h, m, s, ms = map(int, re.split("[:,]", stamp))
         return h * 3600 + m * 60 + s + ms / 1000
@@ -530,6 +539,8 @@ def check_subtitles(subtitles):
 
 
 def check_voice(path, cues):
+    from scripts.narration_v4 import RATE
+
     # Verify that every cue has audible speech. At export time compare the AAC
     # waveform to the exact reference at each offset, including the last line.
     audio = subprocess.run(
@@ -584,7 +595,7 @@ def audit(path, subtitles):
                  "limit", "check", "record", "download",
                  "tea", "store", "offline", "meaning", "end"]
     stills = WORK / "qa"
-    stills.mkdir(exist_ok=True)
+    stills.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as driver:
         browser = driver.chromium.launch(channel="msedge", headless=True,
                                          args=["--disable-background-networking", "--mute-audio"])
@@ -639,7 +650,7 @@ def publish():
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--rehearse", action="store_true", help="仅快速检查演示路径")
     action.add_argument("--capture-only", action="store_true", help="生成旁白并录制，暂不编码")
@@ -650,6 +661,8 @@ def main():
         audit(OUTPUT, OUTPUT.with_suffix(".srt"))
         return
     if not args.render_only:
+        from scripts.narration_v4 import build_voice
+
         capture(build_voice(), dry=args.rehearse)
     if not (args.capture_only or args.rehearse):
         render()

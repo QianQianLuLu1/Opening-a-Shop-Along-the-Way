@@ -1,7 +1,10 @@
-"""Build the V4 proposal from synthetic cases and two optional, paired, anonymous checks.
+"""用 V4 同版源码和合成样板重建历史方案。不会调用外部服务。
 
-No service calls are made. The signed form is never edited or generated here.
-See docs/参赛材料说明.md for dependencies and the official blank form.
+准备项目依赖、requirements-release.txt、lxml、微软雅黑和支持 --experimental-strip-types 的 Node.js。
+导出 PDF 另需 pypdf 和 LibreOffice。只生成可编辑方案时可执行
+  python -X utf8 scripts/materials/v4_docs.py --proposal-only --docx-only --output .artifacts/v4-proposal
+两份脱敏摘要默认从 .artifacts 读取。缺少两份时省略实网结果，只提供一份或版本不符时停止。
+重新生成的材料仅供复核。请使用 --output 区分输出目录与历史原件。
 """
 from __future__ import annotations
 
@@ -177,7 +180,7 @@ def make_form(template: Path, output: Path):
         print("Existing unsigned form preserved")
         return
     if not template.is_file() or sha256(template.read_bytes()).hexdigest() != TEMPLATE_SHA:
-        print("Expected official blank template unavailable or updated. Follow docs/参赛材料说明.md.")
+        print("未找到已核对的空白模板或模板已变化。跳过声明，可用 --template 指定同版官方空白原件。")
         return
     summary = ("顺路开店是一款面向连锁拓店负责人的多店选址智能体。它基于高德地图步行导航，先扣除旧店已覆盖的路线，"
                "再枚举预算内的新店组合，计算经店后的额外用时，并支持对排队时长与租金报价做交叉试算。"
@@ -769,14 +772,14 @@ def emit_pdf(source: Path, renderer: Path | None, links: list[str],
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=OUTPUT)
-    parser.add_argument("--summary", type=Path, default=SUMMARY)
-    parser.add_argument("--walk-summary", type=Path, default=WALK_SUMMARY)
-    parser.add_argument("--template", type=Path, default=TEMPLATE)
-    parser.add_argument("--proposal-only", action="store_true", help="Leave all declaration files untouched")
-    parser.add_argument("--renderer", type=Path, help="Optional path to the Documents skill's render_docx.py")
-    parser.add_argument("--docx-only", action="store_true")
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--output", type=Path, default=OUTPUT, help="默认将方案写入 deliverables/V4，可覆盖同名方案")
+    parser.add_argument("--summary", type=Path, default=SUMMARY, help="V4 首轮记录，可用 docs/verification/v4-live-summary.json")
+    parser.add_argument("--walk-summary", type=Path, default=WALK_SUMMARY, help="V4 补测记录，可用 docs/verification/v4-walk-summary.json")
+    parser.add_argument("--template", type=Path, default=TEMPLATE, help="同版官方空白模板，默认使用 scripts/materials/.build/declaration.docx")
+    parser.add_argument("--proposal-only", action="store_true", help="跳过未签署声明的生成")
+    parser.add_argument("--renderer", type=Path, help="可选的本机 render_docx.py 路径，需安装 Poppler")
+    parser.add_argument("--docx-only", action="store_true", help="只生成 Word 文档，不更新 PDF")
     args = parser.parse_args()
     if not __debug__:
         parser.error("Run without -O to keep the numerical checks enabled.")

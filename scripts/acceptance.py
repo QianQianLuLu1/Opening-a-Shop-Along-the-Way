@@ -22,7 +22,10 @@ REVIEW = (
     ("双店资金缺口 · 手机", "manual-390.png", 180),
 )
 REVIEW_SECONDS = sum(seconds for _, _, seconds in REVIEW)
-AGENT_BUDGET_SECONDS = 90 + REVIEW_SECONDS  # Start the command, read the result, optionally review screenshots.
+DAILY_SECONDS = 120
+RELEASE_SECONDS = 480
+# Retained only for consumers of the original report format. It never controls execution.
+AGENT_BUDGET_SECONDS = 570
 REVIEW_TIMER = """<div class="review-controls">
 <button type="button" id="start-review">开始限时抽查</button>
 <span role="timer"></span></div>
@@ -39,7 +42,7 @@ start.addEventListener('click', () => {
         const index = limits.findIndex(limit => now < limit)
         cards.forEach((card, i) => card.setAttribute('aria-current',String(i === index)))
         if (index < 0) {
-            timer.textContent = '抽查时间已到。未看完的内容记为未复核，自动结果保持不变。'
+            timer.textContent = '抽查时间已到，可继续查看截图。自动结果保持不变。'
             clearInterval(interval)
             return
         }
@@ -51,7 +54,7 @@ start.addEventListener('click', () => {
     tick()
 }, {once: true})
 </script>"""
-STATES = {"passed":"通过","failed":"失败","timeout":"超时","blocked":"前置失败"}
+STATES = {"passed":"通过","failed":"失败","timeout":"超时","blocked":"未执行"}
 PY = (sys.executable, "-B", "-X", "utf8", "-m")
 
 
@@ -83,7 +86,7 @@ def plan(out: Path, release: bool, deliver: bool = False) -> list[Step]:
     steps = [
         Step("build", "类型检查和生产构建", (cmd, "run", "build")),
         Step("node", "业务规则、经营模型与数据交换", (cmd, "test")),
-        Step("python", "后端、存储、接口和部署约束", (*PY,"pytest","-q"), ("build",), 360),
+        Step("python", "后端、存储、接口和部署约束", (*PY,"pytest","-q","-x"), ("build",), 360),
         Step("wizard", "V9 选址、公告、授权、商圈复查和多店测算",
              (*PY,"scripts.check_v9","--shots",str(shots),"--samples",str(samples)), ("build",)),
         Step("projects", "项目兼容、地图模拟和六档布局",
@@ -112,6 +115,20 @@ def plan(out: Path, release: bool, deliver: bool = False) -> list[Step]:
                       (*PY,"scripts.release_bundle",str(out),*(["--deliver"] if deliver else [])),
                       tuple(x.key for x in steps), 300))
     return steps
+
+
+def focused_plan(out: Path, only: str | None, tests: list[str] | None) -> list[Step]:
+    """Run the selected tests, including only the inputs their steps need."""
+    if tests:
+        return [Step("python", "指定 pytest 用例 · " + " ".join(tests), (*PY, "pytest", "-q", "-x", *tests))]
+    if only == "docs":
+        return [Step("docs", "项目文档、链接和发布引用", (*PY, "scripts.check_docs"))]
+    steps = plan(out, release=True)[:-1]  # A partial run must never publish a bundle.
+    selected = {only}
+    for step in reversed(steps):
+        if step.key in selected:
+            selected.update(step.needs)
+    return [step for step in steps if step.key in selected]
 
 
 def clean_env(directory: str) -> dict[str,str]:
@@ -144,8 +161,15 @@ def failure_summary(content: str) -> str:
     return " ".join(lines[-2:])[-330:]
 
 
-def run_one(step: Step, path: Path, env: dict[str,str]) -> Result:
+def run_one(step: Step, path: Path, env: dict[str,str], *, deadline: float | None = None) -> Result:
     start=time.monotonic()
+    end = start + step.timeout
+    if deadline is not None:
+        end = min(end, deadline)
+    if end <= start:
+        return Result(step.key, step.title, "timeout", 0, None, "已用完本次测试预算，未启动该步骤。")
+    timeout_message = ("已用完本次测试预算，已停止该步骤。" if end == deadline
+                       else f"超过 {step.timeout:g} 秒，已停止该步骤。")
     code=None
     status="failed"
     flags=getattr(subprocess,"CREATE_NO_WINDOW",0)
@@ -154,8 +178,8 @@ def run_one(step: Step, path: Path, env: dict[str,str]) -> Result:
             process=subprocess.Popen(step.command,stdout=log,stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL,
                   cwd=ROOT,env=env,creationflags=flags,start_new_session=os.name!="nt")
             try:
-                code=process.wait(timeout=step.timeout)
-                status="passed" if code==0 else "failed"
+                code=process.wait(timeout=max(0, end-time.monotonic()))
+                status="timeout" if time.monotonic()>end else ("passed" if code==0 else "failed")
             except (subprocess.TimeoutExpired, KeyboardInterrupt) as e:
                 if process.poll() is None:
                     if os.name=="nt":
@@ -173,7 +197,7 @@ def run_one(step: Step, path: Path, env: dict[str,str]) -> Result:
                 if isinstance(e, KeyboardInterrupt):
                     raise
                 status="timeout"
-                log.write(("\n超过 "+str(step.timeout)+" 秒\n").encode())
+                log.write(("\n"+timeout_message+"\n").encode())
         except OSError as e:
             log.write(str(e).encode())
     content=path.read_text("utf8",errors="replace")
@@ -190,13 +214,14 @@ def run_one(step: Step, path: Path, env: dict[str,str]) -> Result:
     if status=="passed":
         message=content if step.key in {"node","python"} else ""
     elif status=="timeout":
-        message=f"超过 {step.timeout:g} 秒，已停止该步骤。"
+        message=timeout_message
     else:
         message=failure_summary(content) or f"进程异常结束，退出码 {code}。"
     return Result(step.key,step.title,status,round(time.monotonic()-start,2),code,message)
 
 
-def execute(steps: list[Step], out: Path) -> list[Result]:
+def execute(steps: list[Step], out: Path, budget_seconds: float = DAILY_SECONDS) -> list[Result]:
+    deadline = time.monotonic() + budget_seconds
     results=[]
     (out/"logs").mkdir(parents=True,exist_ok=True)
     states={}
@@ -207,18 +232,30 @@ def execute(steps: list[Step], out: Path) -> list[Result]:
             if dependencies:
                 result=Result(step.key,step.title,"blocked",0,None,"、".join(dependencies))
             else:
-                result=run_one(step,out/"logs"/(step.key+".log"),clean_env(data))
+                result=run_one(step,out/"logs"/(step.key+".log"),clean_env(data),deadline=deadline)
             results.append(result)
             states[step.key]=result.status
             print(f"  {STATES[result.status]}  {result.seconds:g} 秒  {result.message}",flush=True)
+            if result.status != "passed":
+                results.extend(Result(s.key, s.title, "blocked", 0, None,
+                                      f"{step.key} 未通过，后续检查已停止。") for s in steps[i:])
             (out/"progress.json").write_text(json.dumps([asdict(x) for x in results],ensure_ascii=False,indent=2),"utf8")
+            if result.status != "passed":
+                break
     return results
 
-def write_report(out: Path, results: list[Result], release: bool) -> int:
-    ok=bool(results) and all(r.status=="passed" for r in results)
+def write_report(out: Path, results: list[Result], release: bool, *, focused: bool = False,
+                 budget_seconds: int | None = None, elapsed: float | None = None) -> int:
+    mode = "release" if release else ("focused" if focused else "daily")
+    label = {"release":"交付","focused":"定向","daily":"日常"}[mode]
+    budget = budget_seconds if budget_seconds is not None else (RELEASE_SECONDS if release else DAILY_SECONDS)
+    duration = elapsed if elapsed is not None else sum(r.seconds for r in results)
+    ok=bool(results) and duration <= budget and all(r.status=="passed" and r.code==0 for r in results)
+    if release:
+        ok = ok and not focused and [r.key for r in results] == [s.key for s in plan(out, True)]
     passed=sum(r.status=="passed" for r in results)
-    seconds=round(sum(r.seconds for r in results),2)
-    doc={"version":VERSION,"mode":"release" if release else "daily","status":"passed" if ok else "failed",
+    seconds=round(duration,2)
+    doc={"version":VERSION,"mode":mode,"status":"passed" if ok else "failed","budget_seconds":budget,
          "automated_seconds":seconds,"review_budget_seconds":REVIEW_SECONDS,"agent_budget_seconds":AGENT_BUDGET_SECONDS,"manual_required":False,
          "checks":[asdict(r) for r in results]}
     (out/"result.json").write_text(json.dumps(doc,ensure_ascii=False,indent=2)+"\n","utf8")
@@ -229,17 +266,20 @@ def write_report(out: Path, results: list[Result], release: bool) -> int:
         rows.append(f'<li class="{r.status}"><b>{STATES[r.status]}</b><div>{escape(r.title)}'
                     f'<small>{escape(r.message)}</small></div><span>{r.seconds:g} 秒</span>{link}</li>')
     cards=[]
-    for label,name,budget in REVIEW:
+    for caption,name,duration in REVIEW:
         if (out/"shots"/name).is_file():
-            cards.append(f'<figure data-seconds="{budget}"><figcaption>{label} · {budget//60} 分钟</figcaption>'
-                         f'<a href="shots/{name}" target="_blank" rel="noopener"><img alt="{label}" src="shots/{name}"></a></figure>')
-    heading="自动验收通过" if ok else "自动验收未通过"
-    hint="关键流程已自动验证，无需手动重测。" if ok else "先处理下列失败项。修复后重新执行相同命令，无需逐页手动重放。"
+            cards.append(f'<figure data-seconds="{duration}"><figcaption>{caption} · {duration//60} 分钟</figcaption>'
+                         f'<a href="shots/{name}" target="_blank" rel="noopener"><img alt="{caption}" src="shots/{name}"></a></figure>')
+    heading=("定向检查" if focused else "自动验收") + ("通过" if ok else "未通过")
+    hint="结果仅覆盖本次所列检查。" if ok else "请查看首个失败项和日志，修复后只复测该项。"
+    if duration > budget:
+        hint = "本次测试已超出预算，未通过验收。请核对各项用时与未执行的检查。"
+    if not release:
+        hint += "本次未进行完整交付验收。"
     review=""
     if ok and len(cards)==len(REVIEW):
-        review=f"""<h2>可选复核 · 总计不超过 {REVIEW_SECONDS//60} 分钟</h2>
-<p>依次查看 26,400 元的月租建议、考察顺序和双店的 58,600 元资金缺口。点击图片可在新标签页查看原图。
-计时只作提醒，不改变验收结果。</p>
+        review=f"""<h2>可选截图复核</h2>
+<p>可点击任一截图查看原图。{REVIEW_SECONDS//60} 分钟计时器仅提供提醒，不影响自动结果。</p>
 {REVIEW_TIMER}<section>{''.join(cards)}</section>"""
     body=f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -259,8 +299,8 @@ figcaption{{font-size:14px;margin-bottom:7px}}img{{display:block;width:100%;heig
 </style></head><body><main>
 <a href="result.json">机器可读结果</a>
 <h1>{heading}</h1>
-<p>顺路开店 {VERSION} · {'交付' if release else '日常'}检查 · {passed} / {len(results)} 项通过 · 自动执行 {seconds:g} 秒</p>
-<p>{hint} 启动与查看摘要预留 90 秒，含可选抽查的操作预算为 {AGENT_BUDGET_SECONDS//60} 分 {AGENT_BUDGET_SECONDS%60} 秒。</p><ul>{''.join(rows)}</ul>
+<p>顺路开店 {VERSION} · {label}检查 · {passed} / {len(results)} 项通过 · 自动执行 {seconds:g} 秒 · 本次上限 {budget} 秒</p>
+<p>{hint}</p><ul>{''.join(rows)}</ul>
 {review}
 <p>范围限本机测试资料和模拟接口，未验证真实商铺、付费服务或线上部署。</p>
 </main></body></html>"""
@@ -270,13 +310,28 @@ figcaption{{font-size:14px;margin-bottom:7px}}img{{display:block;width:100%;heig
     return 0 if ok else 1
 
 
-def main() -> int:
-    parser=argparse.ArgumentParser(description="自动化验收。默认检查构建、规则、后端及在线和断网流程。")
-    parser.add_argument("--release",action="store_true",help="额外生成及验证全套交付物")
+def parse_args(argv=None):
+    parser=argparse.ArgumentParser(description="不指定范围时执行日常集成检查。开发时可选择单项或 pytest 用例。")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--release",action="store_true",help="额外生成及验证全套交付物")
+    scope.add_argument("--only", choices=["docs", *(s.key for s in plan(ROOT, True)[:-1])],
+                       help="仅执行所选检查及其前置步骤")
+    scope.add_argument("--pytest", nargs="+", metavar="用例", help="指定 pytest 文件或用例编号")
+    parser.add_argument("--budget-seconds", type=int, help="当前任务剩余的自动测试秒数，只能缩短上限")
     parser.add_argument("--deliver",action="store_true",help="完整检查通过后复制到本机 deliverables，不覆盖已有交付")
-    args=parser.parse_args()
+    args=parser.parse_args(argv)
     if args.deliver and not args.release:
         parser.error("--deliver 需要配合 --release")
+    limit = RELEASE_SECONDS if args.release else DAILY_SECONDS
+    if args.budget_seconds is None:
+        args.budget_seconds = limit
+    elif not 1 <= args.budget_seconds <= limit:
+        parser.error(f"--budget-seconds 需在 1 至 {limit} 秒之间")
+    return args
+
+
+def main() -> int:
+    args = parse_args()
     base=ROOT/".artifacts"/"acceptance"
     out=base/datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     out.mkdir(parents=True)
@@ -285,9 +340,12 @@ def main() -> int:
     (base/"index.html").write_text(f'<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url={out.name}/index.html"><a href="{out.name}/index.html">查看本次自动验收</a>',"utf8")
     (out/"index.html").write_text('<!doctype html><meta charset="utf-8"><title>验收进行中</title>本次验收尚未完成。<a href="progress.json">查看已完成步骤</a>',"utf8")
     (out/"progress.json").write_text("[]\n","utf8")
-    steps=plan(out,args.release,args.deliver)
-    results=execute(steps,out)
-    return write_report(out,results,args.release)
+    focused = bool(args.only or args.pytest)
+    steps = focused_plan(out,args.only,args.pytest) if focused else plan(out,args.release,args.deliver)
+    start = time.monotonic()
+    results=execute(steps,out,args.budget_seconds)
+    return write_report(out,results,args.release,focused=focused,budget_seconds=args.budget_seconds,
+                        elapsed=time.monotonic()-start)
 
 
 if __name__=="__main__":
