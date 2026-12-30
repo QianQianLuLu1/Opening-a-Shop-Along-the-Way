@@ -5,6 +5,7 @@ RUN npm ci --no-audit --no-fund
 COPY tsconfig.json vite.config.ts index.html amap.html ./
 COPY public/ public/
 COPY src/ src/
+COPY server/selection_rules.json server/selection_places.json server/
 RUN npm run build
 
 FROM python:3.12-slim-bookworm AS runtime
@@ -13,6 +14,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 COPY requirements.txt ./
 RUN python -m pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: -r requirements.txt
 COPY server/ server/
+COPY docs/china-division-LICENSE.txt docs/
 COPY --from=ui /app/dist/ dist/
 RUN mkdir -p /app/data && chown 10001:10001 /app/data
 USER 10001:10001

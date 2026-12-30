@@ -1,9 +1,11 @@
-import {amount,availabilityLabels,excludedReasons,independentRanking,metrics,periodText,quoteWarning,ratioText,unavailable,yuan,type Project,type Shop} from './project'
+import {amount,canNegotiate,availabilityLabels,excludedReasons,independentRanking,metrics,periodText,quoteWarning,ratioText,unavailable,yuan,type Project,type Shop} from './project'
 import {funding} from './businessMath'
 import {projectYear,period} from './earnings'
 import {checkNames,checkStates,openingNumbers,reviewState} from './opening'
 import {profileFor,type Industry} from './types'
 import {rivalAnalysis} from './sourceData'
+import {selectionReport} from './selectionReport'
+import {scoreSites,type SiteScore} from './scoreSites'
 
 export type Edition='owner'|'partner'
 export type Advice={focus:string,action:string}
@@ -53,25 +55,26 @@ export function openingLines(p:Project,s:Shop){
  else lines.push('补充完整营业日的门前人次和外卖单量后，核对保本所需成交率。')
  if(n.conversion!=null&&n.conversion>100)lines.push('所需订单超过经过人次，请复核采样和经营假设。')
  if((s.delivery??0)>(s.orders??p.ops.orders))lines.push('外卖单量高于预计总订单，需复核。')
+ if(!canNegotiate(p,s))return [...lines,'暂缓谈租。请先复核出租状态和开店条件。']
  lines.push('按目标月结余 '+yuan(s.targetNet??0)+(n.months?'、回本期限 '+n.months+' 个月':'')+' 和项目预算测算，'+
   (n.incomplete?'一次性投入待补齐。':n.offer==null?'免租仍无法达到目标。':'建议月租上限 '+yuan(n.offer)+'。'+(n.reduce?'每月至少需降租 '+yuan(n.reduce)+'。':'')))
  return lines
 }
 export type RouteInfo={inPlan:boolean,summary:string}
-export function businessPlan(p:Project,id:string,edition:Edition,advice?:Advice,route?:RouteInfo){
+export function businessPlan(p:Project,id:string,edition:Edition,advice?:Advice,route?:RouteInfo,scores?:SiteScore[]){
  const s=shopOf(p,id)
  const rows=metrics(p),m=rows.find(r=>r.shop.id===id)!,f=m.finance
  const year=projectYear(s,p.ops),money=funding(s)
  const industry=profileFor(p).name
  const [equipment,staff,market]=guides[p.customProfile?'custom':p.industry]
  const {keys,failed,pending}=reviewState(p,s)
- const reasons=excludedReasons(m,p.applied?.rules??{maxCapital:p.goals.cash,maxPayback:p.goals.months})
- if(!p.count||s.rent!=null&&s.rent>p.budget)reasons.push(!p.count?'开店名额为零':'超过项目月租预算')
- if(year.stable&&year.stable.profit<=0)reasons.push('稳定经营结余不为正')
- if(money.fullCash!=null&&year.needed!=null&&p.goals.cash!=null&&year.needed>p.goals.cash)reasons.push('建议备款超出资金目标')
+ const evaluated=scores??scoreSites(p)
+ const site=evaluated.find(r=>r.shop.id===s.id)
+ const reasons=excludedReasons(m,p.applied?.rules??{maxCapital:p.goals.cash})
+ if(site)for(const reason of site.blocked)if(!reasons.includes(reason))reasons.push(reason)
  const lease=quoteWarning(s,p.reviewDays)
  const action=reasons.length?'暂缓签约，'+reasons.join('、')+'。':
-    pending.length||s.availability!=='available'||lease||m.level!=='正常'?'先核实风险与报价，再决定是否签约。':'可进入合同复核，签约前再次确认租赁条件。'
+    pending.length||site?.pending.length||site?.warnings.length||s.availability!=='available'||lease||m.level!=='正常'?'先核实风险与报价，再决定是否签约。':'可进入合同复核，签约前再次确认租赁条件。'
  const current=route?'当前地图方案为 '+safe(route.summary)+'。该铺位'+(route.inPlan?'入选':'未入选')+'。路线样本不代表实测人流。':'未引用地图推荐，以下按单店经营假设核算。'
  const lines=['# '+safe(p.name)+' · '+editionNames[edition],
     safe(p.city)+' · '+safe(p.area)+' · '+safe(industry)+'　'+(p.demo?'合成演示，不能作为投资依据':'项目资料与经营假设，金额单位为人民币元'),
@@ -79,8 +82,10 @@ export function businessPlan(p:Project,id:string,edition:Edition,advice?:Advice,
     '报价 '+yuan(s.rent)+' / 月，来源 '+safe(s.source??'待核实')+'，日期 '+(s.date??'待补充')+'。'+(lease?lease+'。':''),
     '计划日均 '+amount(s.orders??p.ops.orders)+' 单，客单价 '+yuan(s.price??p.ops.price)+'，每单成本 '+yuan(s.variable??p.ops.variable)+'，月固定支出 '+yuan(s.fixed??p.ops.fixed)+'，每月营业 '+(s.days??p.ops.days)+' 天。',
     f?'基准月结余 '+yuan(f.base)+'，每日保本 '+(f.breakEven==null?'不可达':amount(f.breakEven)+' 单')+'，基准静态回本期 '+periodText(f)+'。':'请补充月租，再计算保本和回本期。',
+    ...(f?['基准日订单达到 80%、100%、120% 时，月结余依次为 '+[f.conservative,f.base,f.optimistic].map(yuan).join('、')+'。']:[]),
     ...openingLines(p,s)]
  if(advice)lines.push('## AI 建议 · 仅供核对',safe(advice.focus),safe(advice.action))
+ lines.push(...selectionReport(p,evaluated))
  lines.push('## 资金安排与现金流',
    '一次性投入 '+yuan(money.investment)+'，可退押金 '+yuan(s.deposit)+'，完整开店资金 '+yuan(money.fullCash)+'。首年额外资金缺口 '+yuan(year.gap)+'，建议备款 '+yuan(year.needed)+'。',
    '订单分流假设 '+amount(s.loss??0)+'%，计入已采用压力条件后，稳定月结余 '+yuan(year.stable?.profit)+'。')
@@ -100,7 +105,10 @@ export function businessPlan(p:Project,id:string,edition:Edition,advice?:Advice,
  if(!marketRows.length)lines.push('暂无商圈汇总数据，请补充统计口径、范围和来源。')
  if(marketRows.length>6)lines.push('这里只列出最近的六条记录，完整资料请查看商圈数据。')
  lines.push(rivals.count?'调查 '+rivals.count+' 家竞品，按同名门店最近一次调查比较。价格中位数 '+yuan(rivals.median)+'，评分中位数 '+amount(rivals.rating)+'，排队中位数 '+amount(rivals.queue)+' 人。':'暂无竞品实勘，需核对附近同业的价格、营业时段和主推品。')
- for(const x of rivals.latest.slice(0,5))lines.push('- '+safe(x.name)+' · '+safe(x.product??'主推产品待核实')+' · '+yuan(x.price)+' · '+safe(x.review??'评价待补充')+'（'+safe(x.source)+'，'+x.date+'）')
+ if(rivals.closed)lines.push('暂停营业或已停业 '+rivals.closed+' 家，不计入价格、评分与排队中位数。')
+ if(rivals.future)lines.push(rivals.future+' 条调查日期晚于今天，未纳入统计。')
+ if(rivals.bands.some(b=>b.shops.length))lines.push('已记录距离的竞品样本 · '+rivals.bands.map(b=>b.label+' '+b.shops.length+' 家').join('，')+'。按区间上限归组，未确认的营业状态需另行核实。')
+ for(const x of rivals.latest.slice(0,5))lines.push('- '+safe(x.name)+' · '+(x.status??'状态待核实')+' · '+amount(x.distance)+' 米 · '+safe(x.product??'主推产品待核实')+' · '+yuan(x.price)+' · '+safe(x.review??'评价待补充')+'（'+safe(x.source)+'，'+x.date+'）')
  if(edition==='owner'){
    lines.push('## 开业排期 · 按实际审批与交付时间调整',
      '- 签约前　复查租约、物业费、转让费和押金返还条款。'+(failed.length?'先解决未通过的开店条件，期间暂停不可退支出。':'许可条件明确后再安排装修。'),
@@ -122,7 +130,6 @@ export function businessPlan(p:Project,id:string,edition:Edition,advice?:Advice,
    }
    lines.push('## 敏感性分析')
    if(f&&s.rent!=null){
-     lines.push('基准日订单减少 20%、维持不变、增加 20% 时，月结余依次为 '+[f.conservative,f.base,f.optimistic].map(yuan).join('、')+'。')
      const downside=period(year.input,s.rent,80)
      lines.push('叠加分流和已采用的压力条件，订单达成率为 80% 时，月结余 '+yuan(downside.profit)+'。'+(downside.profit<0?'下行情景会亏损，需先明确可承受亏损期与补资方案。':'结合淡旺季实测核对经营假设。'))
    }else lines.push('补齐租金后对照订单上下波动时的经营结余。')

@@ -10,6 +10,10 @@
 !requirements.txt
 !server/
 !server/*.py
+!server/selection_rules.json
+!server/selection_places.json
+!docs/
+!docs/china-division-LICENSE.txt
 !src/
 !src/**
 !public/

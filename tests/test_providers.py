@@ -366,6 +366,9 @@ def test_matrix_cancels_and_joins_siblings_before_returning(monkeypatch, failure
         assert 3 <= len(attempts) <= 4
         assert sorted(finished) == list(range(1, len(attempts) + 1))
 
+    # No real TLS setup or operating-system certificate I/O in this timing
+    # test. Keep the same two-second deadline and real matrix task handling.
+    mock(monkeypatch, lambda request: pytest.fail("unexpected network request"))
     # Simulate the terminal failure after any retries inside AMap.rest.
     monkeypatch.setattr(amap.AMap, "rest", rest)
     run(asyncio.wait_for(check(), timeout=2))

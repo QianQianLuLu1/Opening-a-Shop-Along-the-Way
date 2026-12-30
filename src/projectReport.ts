@@ -2,6 +2,8 @@ import {profileFor} from './types'
 import {projectYear,reviewFor} from './forecast'
 import {funding} from './businessMath'
 import {marketLine,openingLines} from './businessPlan'
+import {selectionReport} from './selectionReport'
+import type {SiteScore} from './scoreSites'
 import {checkNames,checkStates,type CheckKey} from './opening'
 import {compareFlow,assessmentText,independentRanking,amount,availabilityLabels,costFields,demographicLabels,groups,ages,mean,metrics,periodText,ratioText,weekend,yuan,type Project} from './project'
 
@@ -15,13 +17,14 @@ export function download(file:string,content:string){
  setTimeout(()=>URL.revokeObjectURL(url),1000)
 }
 const safe=(v:string)=>v.replace(/[|<>\r\n\\\[\]*\x60]/g,' ')
-export function projectReport(p:Project,append=false){
+export function projectReport(p:Project,append=false,scores?:SiteScore[]){
  const rows=metrics(p)
  const lines=[(append?'## 项目经营附录 · ':'# 选址经营决策书 · ')+safe(p.name),
     safe(p.city)+' · '+safe(p.area)+' · '+safe(profileFor(p).name)+' · '+(p.demo?'合成演示，金额与客流仅供试算。':'用户录入资料，签约前请核实。'),
     ...(p.customProfile?['自定义业态 · '+profileFor(p).from+' → '+profileFor(p).to+'，竞品关键词 '+safe(p.customProfile.rival)+'，周边配套 '+p.customProfile.amenities.join('、')+'。默认权重为覆盖 '+p.customProfile.priorities.coverage+'、配套 '+p.customProfile.priorities.amenities+'、竞争 '+p.customProfile.priorities.competition+'。']:[]),
     '月租预算 '+yuan(p.budget)+'，最多开 '+p.count+' 家。'+(p.summary?'上次路线测算 '+safe(p.summary)+'。':'尚未核对步行路线。'),
     '经营目标 · 回本期 '+(p.goals.months??'未设')+' 个月，资金上限 '+(p.goals.cash==null?'未设':yuan(p.goals.cash))+'，最低客流 '+(p.goals.minFlow??'未设')+' 人次 / 15 分钟，同业上限 '+(p.goals.maxRivals??'未设')+' 家。',
+    ...selectionReport(p,scores),
     '## 开店资金与静态回本',
     '按日订单假设的 80%、100%、120% 估算三档月结余。年回报率按 12 个月结余除以一次性投入。可退押金单列，不计入回本成本。',
     '|铺位|月租|一次投入|启动资金|保本单/日|基准月结余|基准回本|年回报率|','|---|---:|---:|---:|---:|---:|---:|---:|']
@@ -92,7 +95,7 @@ export function projectReport(p:Project,append=false){
     for(const v of p.visits.filter(v=>v.id===s.id))for(const row of v.assessments??[]){
        lines.push('- '+v.date+' '+v.time+' '+safe(v.source)+' · '+safe(assessmentText(row)))
     }
-    for(const x of p.surveys.filter(a=>a.id===s.id))lines.push('- 竞品 '+safe(x.name)+' · '+x.date+' '+safe(x.source)+' '+safe(x.product??'')+' '+safe(x.review??'')+'，价格 '+yuan(x.price)+'，排队 '+amount(x.queue)+' 人，'+(x.sales==null?'销量待核':safe(x.period!)+' '+x.sales+' 单')+'。')
+    for(const x of p.surveys.filter(a=>a.id===s.id))lines.push('- 竞品 '+safe(x.name)+' · '+(x.status??'状态待核实')+' · '+amount(x.distance)+' 米 · '+x.date+' '+safe(x.source)+' '+safe(x.product??'')+' '+safe(x.review??'')+'，价格 '+yuan(x.price)+'，排队 '+amount(x.queue)+' 人，'+(x.sales==null?'销量待核':safe(x.period!)+' '+x.sales+' 单')+'。')
     if(s.note)lines.push('现场备注 · '+safe(s.note))
     for(const x of risks)lines.push('- '+x.level+' · '+x.title+'。'+x.text)
  }

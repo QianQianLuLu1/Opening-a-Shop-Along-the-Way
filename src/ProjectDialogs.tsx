@@ -105,7 +105,7 @@ function Wizard({startCustom=false,find=false}:{startCustom?:boolean,find?:boole
 function RulesForm({p}:{p:Project}){
  const [custom,toggle]=useState(Boolean(p.customProfile))
  return <Form label="保存参数" submit={async v=>{
-   const next={...p,...targets(v),reviewDays:Number(v.reviewDays),ops:validateOps(v),applied:undefined,
+   const next={...p,...targets({...v,strictPayback:p.goals.strictPayback}),reviewDays:Number(v.reviewDays),ops:validateOps(v),applied:undefined,
      customProfile:custom?formProfile(v):undefined}
    const changed=samplingKey(p)!==samplingKey(next)
    if(changed){next.summary=undefined;next.routeBase=undefined}
@@ -149,6 +149,15 @@ function ShopForm({p,shop,back}:{p:Project,shop?:Shop,back?:()=>void}){
      <Entry title="等待秒数" name="waiting" step={1} max={3600} v={shop?.waiting}/>
    </div>
    <Entry title="招租原始链接" name="sourceUrl" kind="text" max={600} v={shop?.sourceUrl} hint="https://…"/>
+   <details className="v5-fold"><summary>实走路线 · 用于步行便利度评分</summary>
+     <p>选择相同的起点和终点，记录经店比直达多走的秒数，不含排队。四项一起填，留空可使用已关联的高德路线。</p>
+     <div className="v5-grid">
+       <Entry title="步行起终点" kind="text" name="walkPath" max={120} v={shop?.walkPath} hint="如 地铁 C 口到写字楼北门"/>
+       <Entry title="绕行秒数" name="walkSeconds" step={1} max={86400} v={shop?.walkSeconds}/>
+       <Entry title="步行来源" kind="text" name="walkSource" max={100} v={shop?.walkSource} hint="如 现场计时"/>
+       <Entry title="步行日期" kind="date" name="walkDate" v={shop?.walkDate}/>
+     </div>
+   </details>
    <details className="v5-fold"><summary>押付方式与联系人</summary>
      <p>联系人仅用于租赁跟进。默认导出和同步均不包含联系人与联系方式。</p>
      <div className="v5-grid three">
@@ -306,7 +315,7 @@ function DialogBody({p,d}:{p:Project,d:Data}){
  if(dialog==='survey')return <SurveyDialog p={p} id={subject}/>
  if(dialog==='listing')return <ListingImport p={p} read={fileText}/>
  if(dialog==='sources')return <SourceManager p={p} initial={subject}/>
- if(dialog==='lead')return <LeadEditor p={p} lead={p.listings?.find(x=>x.id===subject)}/>
+ if(dialog==='lead')return <LeadEditor p={p} paste={subject===':notice'} lead={p.listings?.find(x=>x.id===subject)}/>
  if(dialog==='market'){
    const existing=p.markets.find(m=>m.id===subject)
    return <Form label="保存商圈数据" submit={raw=>{

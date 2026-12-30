@@ -75,7 +75,7 @@ const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b)
 const minutes=(t:string)=>parseInt(t)*60+Number(t.slice(3))
 const overlaps=(a:Flow,b:Flow)=>a.id===b.id&&a.kind===b.kind&&a.date===b.date&&Math.abs(minutes(a.time)-minutes(b.time))<15
 const matchedSurvey=(a:Survey,b:Survey)=>a.key===b.key||a.id===b.id&&a.name===b.name&&a.date===b.date&&a.period===b.period
-const fieldKeys=['name','address','rent','area','lease','availability','source','date','rivals','waiting','transfer','deposit','note','contact','phone','payment','validUntil','sourceUrl'] as const
+const fieldKeys=['name','address','rent','area','lease','availability','source','date','rivals','waiting','transfer','deposit','note','contact','phone','payment','validUntil','sourceUrl','walkSeconds','walkPath','walkDate','walkSource'] as const
 export function mergeField(local:Project,incoming:Project,take=new Set<string>()){
  let p=checkedProject(local)
  const remote=checkedProject(incoming)

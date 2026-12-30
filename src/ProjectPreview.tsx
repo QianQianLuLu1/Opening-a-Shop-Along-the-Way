@@ -40,7 +40,7 @@ export function ConditionPreview({p,data,profitFirst,ShopEditor}:{
  const [lease,leaseOnly]=useState(p.applied?.rules.availableOnly??false)
  const [fullCapital,useFull]=useState(p.applied?.rules.fullCapital??false)
  const [weighted,setWeighted]=useState(p.applied?.rules.weighted??false)
- const [months,setMonths]=useState(p.applied?.rules.maxPayback?.toString()??p.goals.months?.toString()??'')
+ const [months,setMonths]=useState(p.applied?.rules.maxPayback?.toString()??(!p.selection||p.goals.strictPayback?p.goals.months?.toString():'')??'')
  const [cash,setCash]=useState(p.applied?.rules.maxCapital?.toString()??p.goals.cash?.toString()??'')
  const measures=metrics(p)
  const {evidence,manual:manualExclusions}=routePreview(p,data,links,{})

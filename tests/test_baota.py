@@ -193,7 +193,12 @@ def test_deployment_zip_has_only_public_runtime_files(tmp_path):
         assert {"shunlu/server/main.py","shunlu/server/team.py","shunlu/server/webdav.py",
                 "shunlu/server/data_sources.py","shunlu/server/planning.py",
                 "shunlu/dist/index.html", "shunlu/dist/amap.html","shunlu/dist/field-sw.js"} <= names
-        assert all(name.endswith(".py") for name in names if name.startswith("shunlu/server/"))
+        datasets = {"shunlu/server/selection_rules.json", "shunlu/server/selection_places.json"}
+        assert {"shunlu/server/selection.py", *datasets} <= names
+        notices = archive.read("shunlu/THIRD_PARTY_NOTICES.txt").decode("utf-8-sig")
+        assert all(t in notices for t in ("china-division", "CN.zip", "CC BY 4.0", "WTFPL"))
+        assert all(name.endswith(".py") or name in datasets
+                   for name in names if name.startswith("shunlu/server/"))
         assert all(item.external_attr >> 16 & 0o004 for item in archive.infolist())
         dependencies = archive.read("shunlu/requirements.txt").decode("utf-8-sig").split()
         assert "python-dotenv==1.2.4" in dependencies

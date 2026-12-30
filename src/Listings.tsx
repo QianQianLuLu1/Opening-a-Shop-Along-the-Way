@@ -1,32 +1,55 @@
 import {useState} from 'react'
-import {ExternalLink,FileUp,Plus,Search,Trash2} from 'lucide-react'
-import {amount,availabilityLabels,quoteWarning,readLead,today,unavailable,yuan,type Listing,type Project} from './project'
-import {openDialog,saveProject,say,selectSite} from './projectStore'
+import {FileUp,Plus,Search,Trash2} from 'lucide-react'
+import {amount,availabilityLabels,readLead,today,unavailable,yuan,type Listing,type Project} from './project'
+import {openDialog,saveProject,say,selectSite,useProjects} from './projectStore'
 import {addCandidate,updateCandidate,effectiveStatus,findLeads,leadColumns} from './sourceData'
 import {standAlone} from './store'
+import {parseNotice,leadWarnings} from './listingNotice'
+import {OfficialSources} from './OfficialSources'
+import {sameCity} from './selectionAreas'
 
-export function LeadEditor({p,lead}:{p:Project,lead?:Listing}){
+export function LeadEditor({p,lead,stage,paste=false}:{p:Project,lead?:Listing,paste?:boolean,stage?:{accept:(next:Project)=>void,cancel:()=>void}}){
+ const [notice,setNotice]=useState('')
+ const [parsedText,remember]=useState('')
+ const [parsed,preview]=useState<ReturnType<typeof parseNotice>>()
+ const [revision,rerender]=useState(0)
  const [error,fail]=useState('')
  const all=p.listings??[]
  let index=1
  while(all.some(x=>x.id==='L'+index)||p.shops.some(x=>x.id==='L'+index))index++
- const initial:Partial<Listing>=lead??{id:'L'+index,city:p.city,district:p.area,date:today(),availability:'unknown'}
+ const initial:Partial<Listing>=lead??{id:'L'+index,city:p.city,district:p.area,date:today(),availability:'unknown',...parsed?.fields}
  return <form className="v7-shell" onSubmit={e=>{
     e.preventDefault()
     try{
+      if(notice.trim()&&notice!==parsedText)throw Error('公告原文已更改，请先提取公告字段，或清空原文后手动录入。')
       const row=readLead(Object.fromEntries(new FormData(e.currentTarget)))
       if(!lead&&all.length>=1000)throw Error('招租线索不能超过 1000 条')
       if(all.some(x=>x!==lead&&x.id===row.id))throw Error('线索编号重复，请调整编号')
       if(!lead&&p.shops.some(x=>x.id===row.id))throw Error('编号已被候选铺位使用，请更换')
-      saveProject({...p,listings:lead?all.map(x=>x===lead?row:x):[...all,row]})
+      const updated={...p,listings:lead?all.map(x=>x===lead?row:x):[...all,row]}
+      if(stage){
+        if(!sameCity(row.city,p.city))throw Error('请仅导入'+p.city+'的招租资料')
+        stage.accept(updated)
+        return
+      }
+      saveProject(updated)
       openDialog();say('已保存线索，可在招租列表中加入候选')
     }catch(e){fail((e as Error).message)}
  }}>
-  <p>可从招租公告摘录。仅在确认后选择“确认在租”，年租金请先换算为月租。未公开的价格留空。</p>
-  <div className="v5-grid">
+  {!lead&&<details className="v9-notice" open={paste||!!stage}>
+    <summary>粘贴招租公告</summary>
+    <label>公告原文<textarea placeholder="如 标题：沿街商铺出租，面积 55 平米，年租金 24 万元，租期 3 年" maxLength={12000} rows={4}
+       value={notice} onChange={e=>setNotice(e.target.value)}/></label>
+    <div className="v5-actions"><button type="button" className="v5-btn" onClick={()=>{
+      try{preview(parseNotice(notice));remember(notice);rerender(v=>v+1);fail('')}catch(e){fail((e as Error).message)}
+    }}>提取公告字段</button><small>仅在本机提取，原文不保存。解析会替换下方草稿，请先去掉个人信息。</small></div>
+    {parsed&&<p role="status">已填入可识别字段，逐项核对后保存。{parsed.notes.join('')}</p>}
+  </details>}
+  <p>确认仍可租后再选“确认在租”。金额按元填写，未公开的价格留空。</p>
+  <div className="v5-grid" key={revision}>
     {(Object.keys(leadColumns) as (keyof Listing)[]).map(k=>{
       const label=leadColumns[k]
-      const type=['rent','area','lease'].includes(k)?'number':['date','validUntil'].includes(k)?'date':'text'
+      const type=['rent','area','lease','transfer'].includes(k)?'number':['date','validUntil'].includes(k)?'date':'text'
       return <label key={k}>{label}{k==='availability'?
        <select name={k} aria-label={label} defaultValue={initial.availability}>{Object.entries(availabilityLabels).map(([v,t])=><option value={v} key={v}>{t}</option>)}</select>:
        <input type={type} name={k} aria-label={label} readOnly={!!lead&&k==='id'} defaultValue={initial[k]??''}
@@ -34,7 +57,7 @@ export function LeadEditor({p,lead}:{p:Project,lead?:Listing}){
     })}
   </div>
   {error&&<p role="alert" className="v5-warn">{error}</p>}
-  <div className="v5-cta"><button type="button" onClick={()=>openDialog()}>取消</button><button className="v5-btn main">保存线索</button></div>
+  <div className="v5-cta"><button type="button" onClick={()=>stage?stage.cancel():openDialog()}>取消</button><button className="v5-btn main">{stage?'用于本次比较':'保存线索'}</button></div>
  </form>
 }
 export default function Listings({p}:{p:Project}){
@@ -42,7 +65,6 @@ export default function Listings({p}:{p:Project}){
  const [limit,setLimit]=useState(20)
  const all=p.listings??[]
  const rows=findLeads(all,q)
- const hangzhou=p.city.replace(/市$/,'')==='杭州'
  function add(x:Listing){
    try{
      const candidate=p.shops.find(s=>s.id===x.id)
@@ -62,17 +84,16 @@ export default function Listings({p}:{p:Project}){
     <h2><Search size={18}/>商铺招租 <small>{rows.length} / {all.length} 条</small></h2>
     <div className="v5-actions">
      <button className="v5-btn" onClick={()=>openDialog('sources','listings')}><FileUp size={15}/>表格与接口导入</button>
+     <button className="v5-btn" onClick={()=>openDialog('lead',':notice')}>粘贴招租公告</button>
      <button className="v5-btn main" onClick={()=>openDialog('lead')}><Plus size={15}/>录入招租线索</button>
     </div>
   </div>
   <p>筛选已收集的线索。公告仅供核实，地图上的店铺也可能正在营业。加入候选后才会参与经营测算。</p>
-  {!standAlone&&<div className="v7-sources-row">
-   <b>查找公开公告</b>
-   {hangzhou&&<><a href="https://ggzy.hzctc.hangzhou.gov.cn/" target="_blank" rel="noopener noreferrer">杭州公共资源交易平台 <ExternalLink size={13}/></a>
-     <a href="https://www.hzaee.com/" target="_blank" rel="noopener noreferrer">杭州产权交易所 <ExternalLink size={13}/></a></>}
-   <a href="https://www.ggzy.gov.cn/" target="_blank" rel="noopener noreferrer">全国公共资源交易平台 <ExternalLink size={13}/></a>
-   <small>在官方平台搜索“{p.area} 商铺出租”，核对起租价、用途、面积和截止日后录入。</small>
+  {p.selection&&<div className="v8-lead-actions v5-actions">
+    <button className="v5-btn" disabled={p.shops.length>=20} onClick={()=>{useProjects.setState({propertyTab:'scores'});openDialog('shop')}}>直接添加候选铺位</button>
+    {p.shops.length>0&&<button className="v5-text" onClick={()=>useProjects.setState({propertyTab:'scores'})}>查看 {p.shops.length} 处候选评分</button>}
   </div>}
+  <OfficialSources city={p.city} area={p.area} offline={standAlone}/>
   <div className="v7-filter">
     {Object.entries({city:'城市',district:'区域或名称',minArea:'最小面积 ㎡',maxArea:'最大面积 ㎡',minRent:'最低月租',maxRent:'最高月租'}).map(([k,t])=>
       <label key={k}>{t}<input type={k==='city'||k==='district'?'text':'number'} min={0} value={q[k]??''} onChange={e=>set(k,e.target.value)} placeholder="不限"/></label>)}
@@ -82,7 +103,7 @@ export default function Listings({p}:{p:Project}){
   {!rows.length&&<p className="v5-note">{all.length?'没有符合条件的记录。':'尚未收集招租线索。可录入公告、导入自己的表格，或在网站上查询已授权的数据接口。'}</p>}
   {rows.slice(0,limit).map(x=>{
    const matched=p.shops.find(y=>y.id===x.id)
-   const reason=quoteWarning(x,p.reviewDays)
+   const reason=leadWarnings(x,all,p.reviewDays).join('。 ')
    return <div className="v7-lead" key={x.id}>
      <div><b>{x.name}</b>　{availabilityLabels[effectiveStatus(x)]}
        <p>{x.city} · {x.district}　{x.address}　{x.area==null?'面积待核':amount(x.area)+' ㎡'}</p>

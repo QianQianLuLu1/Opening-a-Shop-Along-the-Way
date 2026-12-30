@@ -1,5 +1,6 @@
-import {useState} from 'react'
-import {ArrowRight,ArrowUpRight,TrainFront,Building2,ChevronRight,Coffee,FolderOpen,MapPin,Columns3,Play,Route} from 'lucide-react'
+import {lazy,Suspense,useRef,useState} from 'react'
+import {ArrowRight,ArrowUpRight,TrainFront,Building2,ChevronRight,Coffee,FolderOpen,MapPin,Columns3,Play,Route,Sparkles,PenLine} from 'lucide-react'
+const SelectionWizard=lazy(()=>import('./SelectionWizard'))
 import {loadProject,openDialog,say,useDemo,useProjects} from './projectStore'
 import {amount,yuan} from './project'
 import {shopFinance} from './businessMath'
@@ -27,6 +28,7 @@ function BlockMap(){
        <path d="M2 12h18" stroke="#e6f6f8" strokeWidth="1.5"/>
       </pattern>
       <radialGradient id="shunlu-radius"><stop stopColor="#0c9c76" stopOpacity=".23"/><stop offset="1" stopColor="#12a376" stopOpacity=".08"/></radialGradient>
+      <mask id="shunlu-route"><path className="v8-walk" d="M92 264L146 240L293 178L341 157L319 104L438 51" pathLength="1" stroke="white" strokeWidth="14" strokeLinecap="round" fill="none"/></mask>
     </defs>
     <rect width="560" height="348" fill="#fafbf6"/>
     <g transform="translate(280 152) rotate(-24)"><rect x="-620" y="-465" width="1250" height="935" fill="url(#shunlu-blocks)"/></g>
@@ -39,60 +41,103 @@ function BlockMap(){
     <path d="M208 -35L379 355" fill="none" stroke="#fafbf3" strokeWidth="15"/>
     <circle cx="293" cy="178" r="106" fill="url(#shunlu-radius)" stroke="#3b9e7c" strokeWidth="1.5" strokeDasharray="5 5"/>
     <path d="M92 264L146 240L293 178L341 157L319 104L438 51" fill="none" stroke="white" strokeWidth="12" strokeLinejoin="round"/>
-    <path d="M92 264L146 240L293 178L341 157L319 104L438 51" fill="none" stroke="#087859" strokeLinecap="round" strokeWidth="6" strokeDasharray="1 11"/>
+    <path d="M92 264L146 240L293 178L341 157L319 104L438 51" fill="none" stroke="#087859" strokeLinecap="round" strokeWidth="6" strokeDasharray="1 11" mask="url(#shunlu-route)"/>
     <g fill="#fff" stroke="#085744" strokeWidth="4"><circle cx="92" cy="264" r="6"/><circle cx="438" cy="51" r="6"/></g>
     <ellipse cx="293" cy="178" rx="23" ry="7" fill="#055337" opacity=".21"/>
   </svg>
   <span className="v7-stop"><TrainFront size={15}/>地铁站</span>
   <span className="v7-destination"><Building2 size={15}/>写字楼</span>
-  <span className="v7-pin"><Coffee size={30} strokeWidth={2.2}/></span>
+  <span className="v7-pin"><svg className="v8-drop" viewBox="0 0 54 62" aria-hidden="true">
+    <path fill="#067c5b" stroke="white" strokeWidth="3.5" d="M27 59C20 53 3 40 3 26a24 24 0 1 1 48 0C51 40 34 53 27 59Z"/>
+  </svg><Coffee size={23} strokeWidth={2.2}/></span>
  </div>
 }
-function TryRent(){
+function TryRent({open,locked}:{open:()=>void,locked:boolean}){
  const [rent,change]=useState(29000)
  const f=shopFinance('C',rent,{...profiles.coffee.finance,days:30})
- return <section className="v7-try" aria-label="咖啡店保本试算">
-   <BlockMap/>
-   <div className="v7-try-head"><Route size={16}/> 杭州 · 咖啡店示例</div>
+ return <aside className="v7-try" data-visual="" aria-label="咖啡店保本试算">
+   <div className="v8-illustration"><BlockMap/></div>
+   <div className="v8-try-body">
+   <div className="v7-try-head"><Route size={17}/> 杭州 · 咖啡店模拟</div>
    <div className="v7-try-math">
     <div><label htmlFor="trialRent">每月租金</label><strong>{yuan(rent)}</strong></div>
     <ArrowRight size={22}/>
     <div>每日保本<strong>{amount(f.breakEven)} <em>单</em></strong></div>
     <input id="trialRent" type="range" step={500} min={5000} max={45000} value={rent} onChange={e=>change(e.target.valueAsNumber)} aria-valuetext={rent+' 元'}/>
-    <p>按每单贡献 14 元、每月营业 30 天、其他固定支出 2.4 万元试算。</p>
+    <p>每单贡献 14 元，每月营业 30 天，另有 2.4 万元固定支出。</p>
    </div>
- </section>
+   <button className="v8-trial" disabled={locked} onClick={open}>体验杭州三商圈 <ArrowRight size={16}/></button>
+   </div>
+ </aside>
 }
 export default function Welcome({brand}:{brand?:string}){
+ const [text,write]=useState('')
+ const [error,setError]=useState('')
+ function updateBrief(value:string){
+   write(value)
+   setError('')
+   field.current?.setCustomValidity('')
+ }
+ const [screen,set]=useState<'home'|'compare'|'demo'>('home')
+ const field=useRef<HTMLTextAreaElement>(null)
+ const container=useRef<HTMLDivElement>(null)
+ const hint='我有30万元，想在杭州开一家咖啡店，希望一年半回本。'
+ function next(v:typeof screen){
+   set(v)
+   container.current?.scrollTo(0,0)
+   requestAnimationFrame(()=>document.getElementById('main-panel')?.focus({preventScroll:true}))
+ }
  const {projects,active,issue}=useProjects()
  const {busy,pending,checking}=useApp()
  const locked=busy||pending||checking
  const recent=Object.values(projects).map(x=>x.value).sort((a,b)=>b.updated-a.updated)[0]
  const exit=()=>useProjects.setState({home:false})
  const options=[
-  {title:'寻找商铺',note:'选定城市和商圈，筛选招租线索',Icon:MapPin,action:()=>openDialog('create','find')},
-  {title:'对比已有铺位',note:'输入租金、客流和成本，估算多久能回本',Icon:Columns3,action:()=>openDialog('create')},
-  {title:'体验示例',note:'用杭州的 8 处模拟铺位试选咖啡店',Icon:Play,action:async()=>{await useDemo();await useApp.getState().startTour()}}
+  {title:'寻找商铺',note:'查公开公告，粘贴或导入招租线索',Icon:MapPin,action:()=>openDialog('create','find')},
+  {title:'对比已有铺位',note:'算保本单量、回本期和开店资金',Icon:Columns3,action:()=>openDialog('create')},
+  {title:'体验示例',note:'跟着地图导览试选 8 处模拟铺位',Icon:Play,action:async()=>{await useDemo();await useApp.getState().startTour()}}
  ]
- return <div className="v7-home">
-  <header><div className="brand"><img src={brand} alt=""/>顺路开店</div>
+ return <div className="v7-home v8-home" ref={container}>
+  <header className="nav"><a className="skip skip-link" href="#main-panel">跳至选址</a>
+    <button className="brand" onClick={()=>next('home')} aria-label="返回选址首页"><img src={brand} width="34" height="34" alt=""/>顺路开店</button>
     <nav><button onClick={()=>openDialog('library')} disabled={locked} aria-label="项目管理"><FolderOpen size={17}/>我的项目</button>
       <button className="v7-enter" disabled={locked} onClick={exit}>{active?'继续项目':'进入工作台'}<ArrowUpRight size={16}/></button></nav>
   </header>
-  <main id="main-panel" tabIndex={-1}>
-   <section className="v7-start">
-    <h1>从哪里开始选址？</h1>
-    <p>看看顾客是否顺路，算清每天卖多少单能保本。</p>
+  {screen==='home'?<main id="main-panel" className="v8-landing" tabIndex={-1}>
+   <section className="hero v8-intro" data-enter="">
+   <div className="wrap v8-hero-content">
+   <div className="hero-text v7-start">
+    <h1>开店选址助手</h1>
+    <p>说说城市、店型和预算，比较商圈与租金，找出值得实地看的铺位。</p>
+    <form className="v8-prompt" onSubmit={e=>{e.preventDefault();if(text.trim())next('compare');else{field.current?.setCustomValidity('请写下开店需求');field.current?.reportValidity()}}}>
+     <label htmlFor="selectionBrief"><Sparkles size={17}/> 开店需求</label>
+     <textarea id="selectionBrief" placeholder={'例如，'+hint} rows={2} maxLength={500} required value={text} ref={field}
+       aria-invalid={!!error} aria-describedby="brief-status" onChange={e=>updateBrief(e.target.value)}
+       onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit()}}}
+       onInvalid={e=>{const hint='写下城市、店型或预算，也可以先填入示例。';setError(hint);e.currentTarget.setCustomValidity(hint)}}/>
+     <p role="status" className="v8-brief-status" id="brief-status">{error}</p>
+     <div><button type="button" className="v8-fill" onClick={()=>{updateBrief(hint);field.current?.focus()}}><PenLine size={15}/>填入示例</button>
+       <button className="v8-main" disabled={locked}>开始智能选址 <ArrowRight size={17}/></button>
+     </div>
+    </form>
+    {recent&&<button className="v7-recent" disabled={locked} onClick={()=>active===recent.id?exit():loadProject(recent,false).catch(e=>say(e.message,'error'))}>最近打开 · {recent.name} <ArrowRight size={16}/></button>}
+    {issue&&<p className="v5-warn">{issue}</p>}
+   </div>
+   <div className="v8-launch">
+    <TryRent locked={locked} open={()=>next('demo')}/>
     <div className="v7-tasks">
      {options.map(({title,note,Icon,action})=><button key={title} aria-label={title} disabled={locked}
        onClick={()=>void Promise.resolve(action()).catch(e=>say(e.message,'error'))}>
-        <span><Icon size={23}/></span><div><b>{title}</b><small>{note}</small></div><ChevronRight size={20}/></button>)}
+        <span><Icon size={20}/></span><div><b>{title}</b><small>{note}</small></div><ChevronRight size={18}/></button>)}
     </div>
-    {recent&&<button className="v7-recent" disabled={locked} onClick={()=>active===recent.id?exit():loadProject(recent,false).catch(e=>say(e.message,'error'))}>最近打开 · {recent.name} <ArrowRight size={16}/></button>}
-    {issue&&<p className="v5-warn">{issue}</p>}
+   </div>
+   </div>
    </section>
-   <TryRent/>
-  </main>
+  </main>:<main id="main-panel" tabIndex={-1} className="v8-flow">
+   <Suspense fallback={<p role="status">正在整理选址条件…</p>}>
+    <SelectionWizard key={screen} text={text.trim()} demo={screen==='demo'} back={()=>next('home')}/>
+   </Suspense>
+  </main>}
  </div>
 }
 

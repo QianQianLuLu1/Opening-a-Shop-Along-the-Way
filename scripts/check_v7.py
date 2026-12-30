@@ -213,7 +213,9 @@ def verify_print(page,mode):
     page.wait_for_function('Boolean(window.printRecord)')
     title,body,tables=page.evaluate('window.printRecord')
     assert mode in title and '27,000' in body and '早间拿铁' in body
-    assert tables==(1 if mode=='店主行动版' else 2)
+    assert '铺位综合评分' in body and '现场核实清单' in body
+    assert tables==(2 if mode=='店主行动版' else 3)
+    assert ('备选方案对照' in body)==(mode=='合伙人决策版')
     assert '209,000' in body and '订单达成率' in body
 
 def run(browser,url,dest):
@@ -263,7 +265,26 @@ def run(browser,url,dest):
     page.reload()
     click(page,'开店核查')
     expect(field(page,'排烟与油烟处理')).to_have_value('failed')
-    if not url.startswith("file:"):
+    # A failed opening check must suppress the rent offer, including in the download.
+    click(page,'决策报告')
+    field(page,'规划书铺位').select_option('P01')
+    click(page,'店主行动版')
+    expect(page.locator('.v7-document')).to_contain_text('暂缓谈租')
+    with page.expect_download() as blocked:
+        click(page,'下载规划书')
+    blocked_text=blocked.value.path().read_text('utf8')
+    assert '暂缓谈租' in blocked_text and '没有专用烟道' in blocked_text and '27,000' not in blocked_text
+    click(page,'铺位对比')
+    click(page,'开店核查')
+    if url.startswith("file:"):
+        # Offline files have no companion phone service. Resolve the same check locally.
+        field(page,'排烟与油烟处理').select_option('passed')
+        field(page,'排烟与油烟处理核查依据').fill('物业已确认改造方案')
+        click(page,'保存核查')
+        page.reload()
+        click(page,'开店核查')
+        expect(field(page,'排烟与油烟处理')).to_have_value('passed')
+    else:
         fieldpage=ctx.new_page()
         fieldpage.set_viewport_size({"width":390,"height":844})
         fieldpage.goto(url+'?field=1')

@@ -27,7 +27,7 @@ if not PUBLIC_MODE:
 
     load_dotenv(ROOT / ".env")
 
-from . import amap_config, llm_config, providers, inspection, data_sources, planning
+from . import amap_config, llm_config, providers, inspection, data_sources, planning, selection
 from .llm_config import CurrentModel, ModelConfig, ModelInput
 from .amap import AuthError, ConfigError, NetworkError, ProviderError, Throttled
 from .amap_config import AMapConfig, COOKIE, KEY_LABELS
@@ -37,7 +37,7 @@ from .sample import demo_network, refresh_demo
 from .engine import solve
 from .advisor import scenario_intent, scenario_answer, respond, report
 
-app = FastAPI(title="顺路开店", version="7.0.0")
+app = FastAPI(title="顺路开店", version="9.0.0")
 providers_lock = asyncio.Semaphore(2)
 ledger = deque()
 sessions = amap_config.Sessions[AMapConfig]()
@@ -155,6 +155,8 @@ async def boundaries(request: Request, call_next):
 @app.exception_handler(RequestValidationError)
 async def invalid(request, exc):
     err = exc.errors()[0]
+    if request.url.path == "/api/selection/intent":
+        return JSONResponse({"code":"data", "detail":"请用 1 至 500 个字描述开店需求。"}, 422)
     if request.url.path.startswith("/api/data/"):
         return JSONResponse({"code":"data","detail":"请核对数据源参数，使用无查询串的公网 HTTPS 地址。"},422)
     if request.url.path.startswith("/api/team/"):
@@ -322,6 +324,22 @@ def _check_storage(storage: Storage):
 
 class ModelConfigInput(ModelInput):
     storage: Storage = Field(default_factory=_default_storage)
+
+
+@app.post("/api/selection/intent")
+async def selection_intent(req: selection.Request, request: Request, response: Response):
+    draft = selection.parse(req.text)
+    if not req.useModel:
+        return {"source": "rules", "intent": draft}
+    if request.headers.get("X-Selection-Consent") != "once":
+        raise HTTPException(403, "请确认本次发送的选址需求。")
+    if not request.headers.get("X-LLM-Revision"):
+        raise ModelChanged("请先确认当前模型服务。")
+    config = resolve_model(request, response)
+    if not config.key:
+        raise ConfigError("请先配置选址助手。")
+    charge()
+    return await selection.augment(config, req.text, draft)
 
 
 @app.post("/api/data/test")

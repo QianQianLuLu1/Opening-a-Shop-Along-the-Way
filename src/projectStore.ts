@@ -4,13 +4,14 @@ import {samplingKey,type Data,type Industry,type View} from './types'
 import {adoptCalculation,restoreDemo,standAlone,useApp,ui} from './store'
 import {industryTemplate,type IndustryTemplate,recordQuote,linkShops,projectFor,routeOnly,planSummary,uniqueId,type Project,type Section,type Shop,checkedProject} from './project'
 import {replaceSiteDraft,siteKey} from './siteDraft'
+import {scoreSites} from './scoreSites'
 
 type RecordSet={value:Project,versions:Project[]}
 export type Dialog='sources'|'lead'|'market'|'listing'|'library'|'create'|'rules'|'shop'|'flow'|'audience'|'import'|'preview'|'assistant'|'history'|'versions'|'delete'|'rename'|'remove'|'guide'|'exchange'|'survey'|'team'
 type Change={before:Project,after:Project,route?:Data,next?:Data}
 type Catalog={
  templates:IndustryTemplate[],guiding?:string,ready:boolean,projects:Record<string,RecordSet>,active?:string,selected?:string,dialog?:Dialog,subject?:string,
- home?:boolean,propertyTab?:'checks'|'listings'|'visits',section:Section,issue:string,saving:number,undo?:Change,links?:Record<string,string>,readyForMap?:string,linkedNetwork?:Data['network']
+ home?:boolean,propertyTab?:'checks'|'listings'|'visits'|'areas'|'scores'|'trial',section:Section,issue:string,saving:number,undo?:Change,links?:Record<string,string>,readyForMap?:string,linkedNetwork?:Data['network']
 }
 export const useProjects=create<Catalog>(()=>({templates:[],ready:false,projects:{},section:'shops',issue:'',saving:0}))
 const set=useProjects.setState
@@ -231,14 +232,36 @@ export async function loadProject(p:Project,save=true){
  if(state.busy||state.pending||state.tour||state.checking||loading)throw Error('请先结束演示或等待计算完成')
  loading=true
  try{
-   if(p.demo)await restoreDemo(p.industry,p.route)
+   if(p.demo&&!p.selection)await restoreDemo(p.industry,p.route)
    else if(state.data?.network.source==='live')state.returnDemo()
-   set({active:p.id,dialog:undefined,subject:undefined,undo:undefined,home:false,propertyTab:undefined,section:'shops',
-     selected:p.shops[0]?.id,links:undefined,linkedNetwork:undefined,readyForMap:undefined})
+   set({active:p.id,dialog:undefined,subject:undefined,undo:undefined,home:false,propertyTab:p.selection?(p.shops.length?'scores':'listings'):undefined,section:'shops',
+     selected:p.selection?scoreSites(p)[0]?.shop.id:p.shops[0]?.id,links:undefined,linkedNetwork:undefined,readyForMap:undefined})
    if(save)saveProject(p)
    else if(get().ready)write()
    go('properties')
  }finally{loading=false}
+}
+// Create every district in one transaction so a storage failure cannot leave
+// half a comparison in the catalog. Existing projects are never overwritten.
+export async function startStudy(items:Project[],area:string){
+ const records=items.map(p=>({value:checkedProject(p),versions:[] as Project[]}))
+ const chosen=records.find(x=>x.value.area===area)?.value
+ if(!chosen?.selection||items.length>3||records.some(x=>x.value.selection?.group!==chosen.selection!.group||get().projects[x.value.id]))
+   throw Error('请重新核对商圈后保存')
+ const state=useApp.getState()
+ if(loading||state.busy||state.pending||state.tour||state.checking)throw Error('请等待当前操作完成')
+ loading=true
+ try{
+   if(db){
+     const tx=db.transaction(['projects','meta'],'readwrite'),done=finished(tx)
+     for(const record of records)tx.objectStore('projects').add(record,record.value.id)
+     tx.objectStore('meta').put(chosen.id,'last')
+     await done
+   }
+   set(s=>({projects:{...s.projects,...Object.fromEntries(records.map(x=>[x.value.id,x]))},
+     issue:db?'':'本机存储不可用，关闭页面前请导出项目。'}))
+ }finally{loading=false}
+ await loadProject(chosen,false)
 }
 export async function useDemo(industry:Industry='coffee'){
  loading=true
@@ -249,7 +272,7 @@ export async function useDemo(industry:Industry='coffee'){
  }finally{loading=false}
 }
 export function cloneProject(p:Project){
- return {...p,id:uniqueId(),name:(p.name.slice(0,105)+' · 副本'),updated:Date.now()}
+ return {...p,id:uniqueId(),selection:p.selection?{...p.selection,group:uniqueId()}:undefined,name:(p.name.slice(0,105)+' · 副本'),updated:Date.now()}
 }
 export async function removeProject(p:Project){
  if(get().projects[p.id]?.value!==p)throw Error('本机项目已更改，请重新核对')
@@ -319,7 +342,7 @@ export function rebindProject(p:Project,shops:Shop[]){
 // Persist only user measurements and the calculation summary. Map material is session-only.
 useApp.subscribe((state,prior)=>{
  const d=state.data,old=prior.data,p=activeProject()
- if(loading||!p||!d||!old||state.tour||prior.tour||d===old||state.opening)return
+ if(loading||!p||p.demo&&p.selection||!d||!old||state.tour||prior.tour||d===old||state.opening)return
  if(get().undo?.route===d&&get().undo?.next===old){saveProject(get().undo!.before);return}
  const n=d.network
  if(n!==old.network){

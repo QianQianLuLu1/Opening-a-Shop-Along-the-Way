@@ -3,17 +3,11 @@ import {Check,Database,Download,FileUp,Plus,Trash2} from 'lucide-react'
 import {api,standAlone} from './store'
 import {type Project,type Indicator,csvFile,leadTemplate} from './project'
 import {go,openDialog,rebindProject,saveProject,say,selectSite,useProjects} from './projectStore'
-import {autoMap,columnsFor,importRows,kindNames,profileCopy,type Definition,type ImportKind,type RawRow,type SourceProfile} from './sourceData'
+import {templates,templateKey as key,autoMap,columnsFor,importRows,kindNames,profileCopy,type Definition,type ImportKind,type RawRow,type SourceProfile} from './sourceData'
 import {readTable} from './tables'
 import {download} from './projectReport'
+import {sameCity} from './selectionAreas'
 
-const key='shunlu.source.templates.v1'
-function templates():SourceProfile[]{
- try{
-    const list=JSON.parse(localStorage.getItem(key)??'[]')
-    return Array.isArray(list)?list.flatMap(x=>{try{return [profileCopy(x)]}catch{return []}}):[]
- }catch{return []}
-}
 function start(kind:ImportKind):SourceProfile{
  return {title:'',kind,mapping:{},extras:[],url:'',path:'',format:'json',areaParams:false}
 }
@@ -38,8 +32,11 @@ export function MarketIndicators({data}:{data?:Indicator[]}){
    <input type="hidden" name="extra" value={JSON.stringify(extras)}/>
  </div>
 }
-export default function SourceManager({p,initial}:{p:Project,initial?:string}){
- const [profiles,remember]=useState(templates)
+type Stage={accept:(next:Project)=>void,cancel:()=>void}
+export default function SourceManager({p,initial,stage}:{p:Project,initial?:string,stage?:Stage}){
+ const [allProfiles,remember]=useState(templates)
+ const allowed=(kind:string)=>!stage||kind==='listings'||kind==='markets'
+ const profiles=allProfiles.filter(x=>allowed(x.kind))
  const [cfg,settings]=useState(()=>start(initial&&Object.hasOwn(kindNames,initial)?initial as ImportKind:'markets'))
  const [rows,fill]=useState<RawRow[]>([]),[cols,fields]=useState<string[]>([])
  const [token,secret]=useState(''),[web,online]=useState(false),[busy,loading]=useState(false)
@@ -59,12 +56,18 @@ export default function SourceManager({p,initial}:{p:Project,initial?:string}){
  function save(){
   try{
     const copy=profileCopy(cfg)
-    const list=[copy,...profiles.filter(x=>x.title!==copy.title)]
+    if(allProfiles.some(x=>x.title===copy.title&&!allowed(x.kind)))throw Error('其他类型的模板已使用此名称，请换一个名称')
+    const list=[copy,...allProfiles.filter(x=>x.title!==copy.title)]
     if(list.length>40)throw Error('本机最多保存 40 份模板')
     keep(list);fail('');feedback('模板已保存到本机，未保存令牌与数据内容。')
   }catch(e){fail((e as Error).message)}
  }
  function receive(names:string[],data:RawRow[]){
+   if(stage&&kind==='markets'){
+     const city=names.find(s=>['城市','city','城市名称'].includes(s.trim().toLowerCase()))
+     if(city&&data.some(x=>x[city]!=null&&String(x[city]).trim()&&!sameCity(String(x[city]),p.city)))
+       throw Error('请仅导入'+p.city+'的商圈资料，其他城市请分开比较')
+   }
    const next=autoMap(names,kind,extras)
    for(const col of names)if(Object.hasOwn(mapping,col))next[col]=mapping[col]
    fields(names);fill(data);settings({...cfg,mapping:next})
@@ -81,7 +84,7 @@ export default function SourceManager({p,initial}:{p:Project,initial?:string}){
        const {url,path,format,areaParams}=profileCopy({...cfg,title:'本次连接'})
        if(!url)throw Error('请填写 HTTPS 接口地址')
        const result=await api<{count:number,columns:string[],rows?:RawRow[]}>('data/'+(probe?'test':'query'),{
-         url,token,path:format==='json'?path:'',format,...(areaParams?{city:p.city,district:p.area}:{})
+         url,token,path:format==='json'?path:'',format,...(areaParams?{city:p.city,district:p.area||undefined}:{})
        })
        receive(result.columns,result.rows??[])
        feedback(probe?'连接成功，共 '+result.count+' 条。点击查询数据后可预览。':'已查询 '+result.count+' 条，未写入项目。')
@@ -93,6 +96,10 @@ export default function SourceManager({p,initial}:{p:Project,initial?:string}){
    if(!draft)return
    if(draft.before!==p){fail('项目内容已变化，请重新预览');preview(undefined);return}
    const next=draft.next
+   if(stage){
+     try{stage.accept(next)}catch(e){fail((e as Error).message)}
+     return
+   }
    rebindProject(p,next.shops)
    saveProject(next)
    if(kind==='shops')selectSite(next.shops.at(-1)!.id)
@@ -103,12 +110,12 @@ export default function SourceManager({p,initial}:{p:Project,initial?:string}){
  }
  const selected=profiles.find(x=>x.title===cfg.title)
  return <div className="v7-shell v7-sources">
-   <p>数据先在这里预览，确认后写入「{p.name}」。只使用可合法处理的资料，跳过联系人和内部凭据。</p>
+   <p>{stage?'仅导入'+p.city+'的资料。招租线索需填区域，商圈数据需填统计范围。选定商圈后才保存对应资料。':'数据先在这里预览，确认后写入「'+p.name+'」。'}只使用可合法处理的资料，跳过联系人和内部凭据。</p>
    {p.demo&&<div className="v5-warn">当前为合成演示，真实资料请先<button className="v5-text" onClick={()=>openDialog('create')}>新建实勘项目</button>。</div>}
    <fieldset disabled={busy}>
    <div className="v5-grid">
     <label>目标资料<select aria-label="目标资料" value={kind} onChange={e=>{change(start(e.target.value as ImportKind),true);secret('')}}>
-      {Object.entries(kindNames).map(([k,t])=><option key={k} value={k}>{t}</option>)}</select></label>
+      {Object.entries(kindNames).filter(([k])=>allowed(k)).map(([k,t])=><option key={k} value={k}>{t}</option>)}</select></label>
     <label>使用本机模板<select aria-label="使用本机模板" value={selected?.title??''} onChange={e=>{
       const x=profiles.find(t=>t.title===e.target.value)
       change(x??start(kind),true);online(!!x?.url&&!standAlone);secret('')
@@ -130,7 +137,7 @@ export default function SourceManager({p,initial}:{p:Project,initial?:string}){
       <label>响应格式<select aria-label="响应格式" value={cfg.format} onChange={e=>change({format:e.target.value as SourceProfile['format']},true)}><option value="json">JSON 数组</option><option value="csv">UTF-8 CSV</option></select></label>
       {cfg.format==='json'&&<label>数组路径<input value={cfg.path} placeholder="如 data.items，顶层数组留空" onChange={e=>change({path:e.target.value},true)}/></label>}
      </div>
-     <label className="v5-check"><input type="checkbox" checked={cfg.areaParams} onChange={e=>change({areaParams:e.target.checked},true)}/>附带城市 city={p.city} 和区域 district={p.area}</label>
+     <label className="v5-check"><input type="checkbox" checked={cfg.areaParams} onChange={e=>change({areaParams:e.target.checked},true)}/>附带城市 city={p.city}{p.area&&' 和区域 district='+p.area}</label>
      <div className="v5-actions"><button className="v5-btn" onClick={()=>void read(undefined,true)}>测试连接</button><button className="v5-btn" onClick={()=>void read()}><Database size={15}/>查询数据</button></div>
     </>}
    {kind==='markets'&&<div className="v7-ext"><IndicatorFields extras={extras} set={next=>change({extras:next})}/></div>}
@@ -148,7 +155,7 @@ export default function SourceManager({p,initial}:{p:Project,initial?:string}){
     <label>模板名称<input aria-label="模板名称" value={cfg.title} maxLength={60} onChange={e=>change({title:e.target.value})} placeholder="可选，保存后复用"/></label>
     <button className="v5-btn" onClick={save}>{selected?'更新模板':'保存模板'}</button>
     {selected&&<button className="v5-icon" title="删除本机模板" onClick={()=>{
-      if(window.confirm('删除本机模板「'+selected.title+'」？'))try{keep(profiles.filter(t=>t!==selected));change({title:''})}catch(e){fail((e as Error).message)}
+      if(window.confirm('删除本机模板「'+selected.title+'」？'))try{keep(allProfiles.filter(t=>t!==selected));change({title:''})}catch(e){fail((e as Error).message)}
     }}><Trash2 size={16}/></button>}
    </div>
    </fieldset>
@@ -159,10 +166,10 @@ export default function SourceManager({p,initial}:{p:Project,initial?:string}){
     <h3>将新增 {rows.length} 条{kindNames[kind]}</h3>
     <div className="v5-scroll"><table><thead><tr>{cols.filter(k=>mapping[k]).map(k=><th key={k}>{labels[mapping[k]]??mapping[k].replace(/^@/,'')} · {k}</th>)}</tr></thead>
     <tbody>{rows.slice(0,5).map((r,i)=><tr key={i}>{cols.filter(k=>mapping[k]).map(k=><td key={k}>{String(r[k]??'—').slice(0,80)}</td>)}</tr>)}</tbody></table></div>
-    {kind==='listings'&&<p>未指定城市和区域时沿用当前项目。写入招租线索后可逐条加入候选。</p>}
+    {kind==='listings'&&<p>{stage?'未填城市时使用'+p.city+'。':'未指定城市和区域时沿用当前项目。'}写入招租线索后可逐条加入候选。</p>}
    </>}
-   <div className="v5-cta"><button onClick={()=>openDialog()}>取消</button>
-    {draft?<button className="v5-btn main" onClick={apply}><Check size={15}/>确认写入</button>:
+   <div className="v5-cta"><button onClick={()=>stage?stage.cancel():openDialog()}>取消</button>
+    {draft?<button className="v5-btn main" onClick={apply}><Check size={15}/>{stage?'用于本次比较':'确认写入'}</button>:
      <button disabled={!rows.length||busy} className="v5-btn main" onClick={()=>{
        try{fail('');preview({before:p,next:importRows(p,rows,cfg)})}catch(e){fail((e as Error).message)}
      }}>预览导入</button>}

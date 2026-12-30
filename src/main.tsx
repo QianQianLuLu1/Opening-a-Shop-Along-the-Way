@@ -29,19 +29,21 @@ import './projects.css'
 import './field.css'
 import Welcome,{ProjectEntry,StartActions} from './Welcome'
 import './v7.css'
+import './selection.css'
+import './selectionV9.css'
 import {solve} from './browserEngine'
 
 const tabs=[['desk','选址工作台',Map],['properties','铺位对比',Columns3],['analysis','经营分析',Wallet],['lab','验证实验室',FlaskConical],['report','决策报告',FileText]] as const
 function Top(){
  const {data,view,goto,show,opening,onlineError,taskSource,tour}=useApp()
  const active=useProjects(s=>s.projects[s.active??""]?.value)
- const real=!!active&&!active.demo&&!tour
+ const real=!!active&&(!active.demo||!!active.selection)&&!tour
  const nav=useIndicator<HTMLElement>(view)
  return <header className="top" data-surface="bar">
   <a className="skip" href="#main-panel">跳至内容</a>
   <h1><button className="brand" title="返回选址首页" onClick={()=>tour?goto('desk'):useProjects.setState({home:true})}><img src={brandMark} alt=""/>顺路开店</button></h1>
   <nav ref={nav} aria-label="主导航">{tabs.map(([id,name,Icon])=><button key={id} data-view={id} disabled={!!opening||taskSource==='city'||!!tour&&['properties','analysis'].includes(id)} aria-current={view===id?'page':undefined} className={view===id?'current':''} onClick={()=>goto(id)}><Icon size={17}/><span>{name}</span></button>)}</nav>
-  <div className="right"><ProjectEntry/>{(!real||data!.network.source==='live')&&<SessionTools/>}{!tour&&!real&&<IndustrySwitch/>}<button title={standAlone?'演示模式与外观':'切换演示模式与配置高德地图'} disabled={!!tour} aria-haspopup="dialog" className={'sample '+(data!.network.source==='live'?'connected':'')+(onlineError?' has-warning':'')} onClick={()=>real&&data!.network.source==='demo'?openDialog('library'):show('city')}><i/>{real&&data!.network.source==='demo'?'实勘项目':data!.network.source==='demo'?'合成演示':'在线演示'}<ChevronDown size={13}/></button>
+  <div className="right"><ProjectEntry/>{(!real||data!.network.source==='live')&&<SessionTools/>}{!tour&&!real&&<IndustrySwitch/>}<button title={real&&data!.network.source==='demo'?'管理本机项目':standAlone?'演示模式与外观':'切换演示模式与配置高德地图'} disabled={!!tour} aria-haspopup="dialog" className={'sample '+(data!.network.source==='live'?'connected':'')+(onlineError?' has-warning':'')} onClick={()=>real&&data!.network.source==='demo'?openDialog('library'):show('city')}><i/>{real&&!active?.demo&&data!.network.source==='demo'?'实勘项目':data!.network.source==='demo'?'合成演示':'在线演示'}<ChevronDown size={13}/></button>
   <button className="help" aria-label="使用帮助" onClick={()=>real?openDialog('guide'):show('help')}><CircleHelp size={20}/></button>
   <button className="head-user" aria-label="经营参数" disabled={!!tour} onClick={()=>real?openDialog('rules'):show('cost')}><Coffee size={18}/></button></div>
  </header>
@@ -278,6 +280,7 @@ function LoadedApp({entry}:{entry:NonNullable<ReturnType<typeof useApp.getState>
  const projectDialog=useProjects(s=>s.dialog)
  const home=useProjects(s=>s.home)
  const ready=useProjects(s=>s.ready)
+ useLayoutEffect(()=>{if(home&&opening)useProjects.setState({home:false})},[home,opening])
  const locked=useApp(s=>s.busy||s.pending||s.checking||!!s.tour)
  // A map change, restore or manual toggle cannot bring a rejected location back.
  useLayoutEffect(()=>{
@@ -292,7 +295,7 @@ function LoadedApp({entry}:{entry:NonNullable<ReturnType<typeof useApp.getState>
    const updated=activeProject()
    if(updated?.id===p.id)saveProject({...updated,routeBase})
  },[entry,locked,p,links])
- const detached=!p.demo&&!Object.keys(links).length&&!opening
+ const detached=(!p.demo||!!p.selection)&&!Object.keys(links).length&&!opening
 
  const {view,panel,data,init,failure,traceRoute,goto,show,modal,tipKind,reviewSite,tour}=useApp()
  function selectPanel(next:typeof panel){
@@ -315,7 +318,7 @@ function LoadedApp({entry}:{entry:NonNullable<ReturnType<typeof useApp.getState>
   <div className="mobile-nav" data-surface="bar" role="group" aria-label="工作台面板">{([['chat',MessageCircle,'助手'],['map',Map,'地图'],['result',ChartNoAxesCombined,'方案']] as const).map(([p,I,l])=><button key={p} aria-pressed={p===panel} data-nav={p} className={p===panel?'selected':''} onClick={()=>selectPanel(p)}><I size={18}/>{l}</button>)}</div>
  </main>}
  {!welcome&&(view==='properties'||view==='analysis'||detached?<React.Suspense fallback={<div className="v5-wait" role="status">载入项目…</div>}><ProjectPages data={entry} p={p} key={p.id+'-'+view}/></React.Suspense>:view!=='desk'&&<main id="main-panel"  tabIndex={-1} className="insight-body"><AnalysisView key={view} page={view} data={data} onBack={()=>goto('desk')} onSite={id=>{goto('desk');show('site',id)}} onRoute={traceRoute}/></main>)}
- {!welcome&&<Modals/>}
+ {(!welcome||modal==='city')&&<Modals/>}
  {projectDialog&&<React.Suspense fallback={<div className="v5-wait" role="status">载入项目…</div>}><ProjectDialogs data={entry}/></React.Suspense>}
  {!welcome&&review.item&&!modal&&<FieldDialog key={review.item} id={review.item} closing={review.closing}/>}
  <Notice/>

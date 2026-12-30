@@ -1,7 +1,11 @@
 """Keep every test away from the real local credential directory."""
+from unittest.mock import patch
+
 import pytest
 
-from server import main
+# Collection imports the application before any per-test fixture has started.
+with patch("dotenv.load_dotenv"):
+    from server import main
 
 
 @pytest.fixture(autouse=True)

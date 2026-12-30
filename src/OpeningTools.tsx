@@ -1,7 +1,7 @@
 import {useState} from 'react'
 import {Calculator,Check,FileCheck2,PenLine} from 'lucide-react'
 import {checkHelp,checkNames,checkStates,openingNumbers,reviewState,type Checks} from './opening'
-import {amount,withOpeningChecks,readShop,today,yuan,type Project,type Shop} from './project'
+import {amount,canNegotiate,withOpeningChecks,readShop,today,yuan,type Project,type Shop} from './project'
 import {openDialog,saveProject,say,selectSite} from './projectStore'
 
 // Desktop drafts live only as long as the corresponding shop. The phone
@@ -99,7 +99,7 @@ export function OpeningTool({p,site,rent}:{p:Project,site:Shop,rent:boolean}){
      <div className="v5-actions"><button disabled={!s} className="v5-btn main" type="submit">{rent?'保存谈租目标':'保存转化率参数'}</button>{saved&&<span role="status">已保存</span>}</div>
     </form>
     <div className="v7-result" aria-live="polite">
-     {n&&s?(rent?<><span>建议月租上限</span><strong>{n.incomplete?'待补充投入':n.offer==null?'免租仍未达标':yuan(n.offer)}</strong>
+     {n&&s?(rent&&!canNegotiate(p,s)?<p>暂停谈租。请先核对出租状态和开店条件。</p>:rent?<><span>建议月租上限</span><strong>{n.incomplete?'待补充投入':n.offer==null?'免租仍未达标':yuan(n.offer)}</strong>
        <p>{n.incomplete?'请在单店参数中补齐装修、设备、加盟和转让费。':n.offer==null?'先核对成本、订单与目标，再决定是否继续谈租。':n.reduce==null?'补充月租可测算降租幅度。':n.reduce>0?'每月至少需降租 '+yuan(n.reduce)+'。建议以同类铺位报价为依据，先谈固定租金，再确认物业费与递增条款。':'当前报价在目标内。建议确认租期、免租期和续租涨幅。'}</p>
        <div className="v5-kv">保本月租上限<b>{yuan(n.maxRent)}</b></div>
        <div className="v5-kv">按目标结余<b>{yuan(n.incomeCap)}</b></div>

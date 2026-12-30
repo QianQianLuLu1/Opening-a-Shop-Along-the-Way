@@ -46,7 +46,7 @@ def _section(token, *, minor=False):
     return int(thousands or 0)*1000 + int(hundreds or 0)*100 + int(tens or 0)*10 + int(ones or 0)
 
 
-def _literal(token):
+def literal_cents(token):
     token = token.translate(_DIGITS)
     if len(token) > 40:
         return None
@@ -84,7 +84,7 @@ def money_text(text: str) -> str | None:
     text = re.sub(r"(?<=[0-9]),(?=[0-9])", "", text)
     out, start = [], 0
     for m in _PRICE.finditer(text):
-        cents = _literal(m["number"])
+        cents = literal_cents(m["number"])
         tail = text[m.end():]
         if (cents is None or cents > 100_000_000_000
                 or _INVALID_TAIL.match(tail)

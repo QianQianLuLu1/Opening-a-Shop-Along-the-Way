@@ -5,6 +5,8 @@ import react from '@vitejs/plugin-react'
 const backend = {target:'http://localhost:8000',changeOrigin:false}
 
 export default defineConfig({
+ // Acceptance runs use disposable configuration, independently of the developer's local setup.
+ envDir:process.env.SHUNLU_ACCEPTANCE==='1'?false:undefined,
  build:{rollupOptions:{
    input:['index.html','amap.html'],
    output:{

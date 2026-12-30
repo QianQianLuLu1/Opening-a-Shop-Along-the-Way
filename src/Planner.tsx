@@ -6,6 +6,7 @@ import {download,printText} from './projectReport'
 import {api,standAlone,useApp} from './store'
 import {useBound,useProjects} from './projectStore'
 import {currentPlan,profiles,type Data} from './types'
+import {scoreSites,type SiteScore} from './scoreSites'
 
 type Target={enabled:boolean,host:string,model:string,revision:string}
 function Contents({text}:{text:string}){
@@ -23,13 +24,13 @@ function Contents({text}:{text:string}){
   })}
  </article>
 }
-function Draft({p,id,edition,route}:{p:Project,id:string,edition:Edition,route?:RouteInfo}){
+function Draft({p,id,edition,route,scores}:{p:Project,id:string,edition:Edition,route?:RouteInfo,scores:SiteScore[]}){
  const [target,review]=useState<Target>(),[advice,set]=useState<Advice>()
  const [error,fail]=useState(''),[busy,lock]=useState(false)
  const controller=useRef<AbortController>()
  useEffect(()=>()=>controller.current?.abort(),[])
  const digest=useMemo(()=>planDigest(p,id,edition),[p,id,edition])
- const content=useMemo(()=>businessPlan(p,id,edition,advice,route),[p,id,edition,advice,route])
+ const content=useMemo(()=>businessPlan(p,id,edition,advice,route,scores),[p,id,edition,advice,route,scores])
  async function ai(send?:Target){
    if(busy||standAlone)return
    const ctrl=new AbortController()
@@ -84,6 +85,7 @@ export default function Planner({p,data}:{p:Project,data:Data}){
  const selected=useProjects(s=>s.selected)
  const waiting=useApp(s=>s.pending||s.busy)
  const bound=useBound(p,data)
+ const scores=useMemo(()=>edition?scoreSites(p,data,bound):[],[p,data,bound,edition])
  const ids=currentPlan(data).ids
  const valid=Object.keys(bound).length>0&&!profitOutdated(p,data)
  const chosen=p.shops.find(x=>x.id===id)??p.shops.find(x=>x.id===selected)??p.shops.find(x=>valid&&ids.includes(bound[x.id]))??p.shops[0]
@@ -102,6 +104,6 @@ export default function Planner({p,data}:{p:Project,data:Data}){
        <div><b>{editionNames[v]}</b><small>{v==='owner'?'装修采购、招聘培训和开业排期':'备选铺位、现金流和敏感性分析'}</small></div><ArrowRight size={17}/>
      </button>)}
     </div>
-    {edition&&!waiting&&<Draft key={[p.id,p.updated,chosen.id,edition].join('/')} p={p} id={chosen.id} edition={edition} route={route}/>}
+    {edition&&!waiting&&<Draft key={[p.id,p.updated,chosen.id,edition].join('/')} p={p} id={chosen.id} edition={edition} route={route} scores={scores}/>}
  </section>
 }

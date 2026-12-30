@@ -255,11 +255,12 @@ def once(seen,key):
 
 
 OPS={"orders":(10**6,0,0),"price":(10**6,),"variable":(10**6,),"days":(31,1,0),"fixed":()}
-SHOP_AMOUNTS={**OPS,"area":(10**6,.01),"lease":(1200,1,0),"waiting":(3600,0,0),"rivals":(10000,0,0),
+SHOP_AMOUNTS={**OPS,"area":(10**6,.01),"lease":(1200,1,0),"waiting":(3600,0,0),"rivals":(10000,0,0),"walkSeconds":(86400,0,0),
               "lng":(180,-180,9),"lat":(90,-90,9),"loss":(100,),
               "passers":(10**9,0,0),"delivery":(10**6,0,0),"targetNet":(10**12,),"rentMonths":(1200,1,0)}
 OPTIONAL_LABELS={"address":160,"payment":64,"contact":64,"phone":64,"source":100,"note":160,
-                 "brand":160,"hours":160,"period":160,"product":160,"review":160}
+                 "brand":160,"hours":160,"period":160,"product":160,"review":160,
+                 "walkPath":120,"walkDate":10,"walkSource":100}
 
 
 def check_public_link(value):
@@ -287,7 +288,11 @@ def validate_rows(p):
         number(p["ops"].get(k),*bounds)
     goals={"cash":(2*10**10,),"months":(1200,1,0),"minFlow":(999999,0,0),"maxRivals":(10000,0,0)}
     for k,v in p["goals"].items():
-        number(v,*goals[k])
+        if k=="strictPayback":
+            if type(v) is not bool or (v and "months" not in p["goals"]):
+                invalid()
+        else:
+            number(v,*goals[k])
 
     if "reviewDays" in p:
         number(p["reviewDays"],365,1,0)
@@ -335,7 +340,7 @@ def validate_rows(p):
             check_public_link(lead["sourceUrl"])
         if lead.get("availability","unknown") not in ("available","unavailable","unknown","leased","expired"):
             invalid()
-        for k in ("rent","area","lease"):
+        for k in ("rent","area","lease","transfer"):
             if k in lead:
                 number(lead[k],*SHOP_AMOUNTS.get(k,()))
         for k in ("address","payment"):
@@ -344,6 +349,11 @@ def validate_rows(p):
     shops,locations,keys,profiles,launches,months,surveys=set(),set(),set(),set(),set(),set(),set()
     for s in p["shops"]:
         once(shops,s["id"])
+        walk = {"walkSeconds","walkPath","walkDate","walkSource"}
+        if walk.intersection(s):
+            if not walk.issubset(s):
+                invalid()
+            check_date(s["walkDate"])
         if "checks" in s:
             checks=s["checks"]
             allowed="title use fire license power drain exhaust cold pharmacy".split()
@@ -435,6 +445,8 @@ def validate_rows(p):
                     number(pos.get("accuracy"),10**8)
             elif section=="surveys":
                 check_text(r.get("name"))
+                if "status" in r and r["status"] not in ("营业中","暂停营业","已停业","待核实"):
+                    invalid()
                 if "sales" in r and "period" not in r:
                     invalid()
                 for k in ("rating","price","queue","distance","sales"):
@@ -480,24 +492,77 @@ def validate_rows(p):
                     invalid()
 
 
+def check_selection(v, area):
+    fields(v, "group budget district minArea maxArea investment comparedOn budgetOrigin", ("areas",))
+    if "district" in v:
+        check_text(v["district"],40)
+    if "comparedOn" in v:
+        check_date(v["comparedOn"])
+    if "investment" in v:
+        number(v["investment"],2*10**10)
+    if "budgetOrigin" in v and v["budgetOrigin"] not in ("guidance","entered"):
+        invalid()
+    for key in ("minArea","maxArea"):
+        if key in v:
+            number(v[key],10**6,0.01)
+    if v.get("minArea",0)>v.get("maxArea",10**6):
+        invalid()
+    if "budget" in v:
+        number(v["budget"])
+    rows = v.get("areas")
+    if (not isinstance(v.get("group"),str) or not ID.fullmatch(v["group"]) or
+            not isinstance(rows,list) or not 1 <= len(rows) <= 3):
+        invalid()
+    seen = set()
+    for row in rows:
+        fields(row, "name source date count rent leadSource leadDate people period spend residents workers "
+                    "verified stops destinations rivals mapDate anchor")
+        check_text(row.get("name"),80)
+        once(seen, row["name"].strip())
+        check_date(row.get("date"))
+        check_text(row.get("source"))
+        for k in ("count","people","workers","residents","stops","destinations","rivals"):
+            if k in row:
+                number(row[k],10**9,0,0)
+        if "verified" in row and type(row["verified"]) is not bool:
+            invalid()
+        if "rent" in row:
+            number(row["rent"])
+        if "spend" in row:
+            number(row["spend"],10**6)
+        if "people" in row and "period" not in row:
+            invalid()
+        for k in ("period","leadSource","anchor"):
+            if k in row:
+                check_text(row[k])
+        for k in ("mapDate","leadDate"):
+            if k in row:
+                check_date(row[k])
+    if not isinstance(area, str) or area not in seen:
+        invalid()
+
+
 def clean(body:Submission):
     p = body.project
     allowed = "id name city area industry demo updated budget count limit summary reviewDays"
     sections={
         "markets":(1000,"id scope date source period residents workers spend people amenities verified sourceUrl",("extra",)),
-        "listings":(1000,"id name city district address date source sourceUrl availability rent lease area payment validUntil",()),
+        "listings":(1000,"id name city district address date source sourceUrl availability rent lease area payment validUntil transfer",()),
         "shops":(20,"id name address availability rent area lease lng lat source date note rivals waiting payment "
                     "contact phone price orders variable days fixed renovation equipment franchise transfer deposit "
-                    "stock prepaid promotion reserve loss validUntil sourceUrl passers delivery targetNet rentMonths",('curve','stress','checks')),
+                    "stock prepaid promotion reserve loss validUntil sourceUrl passers delivery targetNet rentMonths "
+                    "walkSeconds walkPath walkDate walkSource",('curve','stress','checks')),
         "visits":(2000,"key id date time note source waiting",('photos','position','assessments')),
         "flow":(5000,"kind id date time people source",()),
         "audience":(20,"id spend date source young adult middle senior office resident student visitor",()),
         "quotes":(5000,"id rent date source payment validUntil sourceUrl availability",()),
-        "surveys":(2000,"id key name date source brand distance rating hours price queue sales period note product review",()),
+        "surveys":(2000,"id key name date source brand distance rating hours price queue sales period note product review status",()),
         "actuals":(2400,"id month days orders revenue cost profit",()),
         "launches":(20,"id start rent orders price variable days fixed loss investment",('curve','stress')),
     }
-    fields(p,allowed,(*sections,"ops","goals","applied","customProfile"))
+    fields(p,allowed,(*sections,"ops","goals","applied","customProfile","selection"))
+    if "selection" in p:
+        check_selection(p["selection"],p.get("area"))
     if "customProfile" in p:
         try:
             p["customProfile"] = CustomProfile.model_validate(p["customProfile"]).model_dump()
@@ -508,7 +573,7 @@ def clean(body:Submission):
                for k,n in [('name',120),('area',160),('city',80),('industry',24)])):
         invalid()
     fields(p.get("ops"),"orders days price variable fixed")
-    fields(p.get("goals"),"months cash minFlow maxRivals")
+    fields(p.get("goals"),"months cash minFlow maxRivals strictPayback")
     if "applied" in p:
         a=p["applied"]
         fields(a,"at",("rules","ids"))

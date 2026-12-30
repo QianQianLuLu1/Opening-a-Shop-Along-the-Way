@@ -41,3 +41,33 @@ export function investmentWindow(f:Finance,own?:ShopBudget,limits?:InvestmentLim
  if(limits?.maxCapital!=null&&capital==null)reasons.push(limits.fullCapital?'完整开店资金未填全':'投入或押金未填全')
  return {ceiling,reasons,cash:cents(capital??0)}
 }
+
+// A starting budget, not a rental quote. Cash on hand includes refundable
+// deposits and working capital and must never stand in for sunk costs.
+export function rentAdvice(ops:Operations,count:number,months?:number,investment?:number){
+ const sample=shopFinance('estimate',0,ops)
+ const stress=cents(sample.conservative)
+ const payback=months!=null&&investment!=null?cents(sample.base)-Math.max(1,Math.ceil(cents(investment)/months)):null
+ const limit=Math.min(stress,payback??Infinity)
+ const feasible=limit>=0&&cents(ops.price)>cents(ops.variable)&&ops.orders>0&&count>0
+ return {stress:stress/100,payback:payback==null?null:payback/100,
+   each:feasible?limit/100:null,budget:feasible?Math.min(1e9,limit*count/100):null}
+}
+
+// Check the monetary inequality before rounding a duration for display.
+export function meetsDeadline(investment:number|null,monthly:number|null,months:number){
+ if(monthly==null||investment==null)return null
+ return monthly>0&&BigInt(cents(investment))<=BigInt(cents(monthly))*BigInt(months)
+}
+
+// Use the brief's aggregate only until the shop's itemised inputs are ready.
+// Never turn a single estimate into fake expense entries or available cash.
+export function investmentBasis(s:ShopBudget,estimate?:number){
+ const actual=funding(s).investment
+ const estimated=actual==null&&estimate!=null
+ const investment=actual??estimate??null
+ const spent=[...expenses,'promotion' as const].reduce((n,k)=>n+cents(s[k]??0),0)
+ const working=(['deposit','stock','prepaid','reserve'] as const).reduce((n,k)=>n+cents(s[k]??0),0)
+ return {investment,estimated,conflict:estimated&&spent>cents(estimate!),
+   minimum:(Math.max(spent,cents(investment??0))+working)/100}
+}

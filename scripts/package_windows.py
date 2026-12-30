@@ -14,8 +14,8 @@ from typing import Iterator
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "7.0.0"
-OUTPUT = ROOT / "deliverables" / "V7"
+VERSION = "9.0.0"
+OUTPUT = ROOT / "deliverables" / "V9"
 HEX_KEY = re.compile(rb"(?<![a-fA-F0-9])[a-fA-F0-9]{32}(?![a-fA-F0-9])")
 PRIVATE_KEY = re.compile(rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----|(?<![\w-])sk-[\w-]{16,}")
 
@@ -83,8 +83,9 @@ def check_web_build(picked: dict[str, Path]) -> None:
     code = main.read_bytes() if main and main.is_file() else b""
     if (f'<meta name="application-version" content="{VERSION}">' not in page
             or not worker or not worker.is_file() or b"shunlu-field-" not in worker.read_bytes()
-            or b"waitSeconds" not in code or b"inspections" not in code or b"shunlu-projects-v1" not in code):
-        raise SystemExit("缺少 V7 离线采集、网页入口、本机项目、等待试算或核验功能。请执行 npm run build 并重新打包。")
+            or b"waitSeconds" not in code or b"inspections" not in code or b"shunlu-projects-v1" not in code
+            or b"selectionBrief" not in code):
+        raise SystemExit("缺少 V9 离线采集、网页入口、本机项目、等待试算或核验功能。请执行 npm run build 并重新打包。")
 
 
 def check_web_snapshot(picked: dict[str, Path], expected: dict[str, str]) -> None:
@@ -123,7 +124,12 @@ def current_web_hashes() -> dict[str, str]:
 def files(wheels: Path | None, *, dist: Path | None = None) -> dict[str, Path]:
     web = (dist or ROOT / "dist").resolve()
     required = [
-        "server/main.py", "requirements.txt", ".env.example", "README.md", "public/mark.svg",
+        "docs/V9使用指南.md", "scripts/check_v9.py", "scripts/check_v9.mjs", "scripts/acceptance.py",
+        "scripts/release_checks.py", "scripts/release_bundle.py", "scripts/release_pages.py",
+        "requirements-release.txt", "docs/自动验收.md", "docs/V9界面检查.md", "docs/china-division-LICENSE.txt", "server/selection_places.json", "scripts/public_districts.py",
+        "docs/V8使用指南.md", "scripts/check_v8.py",
+        "server/selection_rules.json", "scripts/selection_examples.json", "scripts/check_v8.mjs",
+        "server/main.py", "requirements.txt", ".env.example", "README.md", "AGENTS.md", "public/mark.svg",
         "start.cmd", "scripts/launch.py", "scripts/package_windows.py", "scripts/portable_windows.py",
         "start.py", "nginx.conf.example", "nginx-static-proxy.conf.example",
         "docs/宝塔部署说明.md", "scripts/package_baota.py",
@@ -170,7 +176,7 @@ def files(wheels: Path | None, *, dist: Path | None = None) -> dict[str, Path]:
     package = json.loads(picked["package.json"].read_bytes())
     lock = json.loads(picked["package-lock.json"].read_bytes())
     if {package["version"], lock["version"], lock["packages"][""]["version"]} != {VERSION}:
-        raise SystemExit("项目版本与 V7 发布版本不一致，请核对 package.json 和 package-lock.json。")
+        raise SystemExit("项目版本与 V9 发布版本不一致，请核对 package.json 和 package-lock.json。")
     check_web_snapshot(picked, current_web_hashes())
     for line in picked[".env.example"].read_text(encoding="utf-8-sig").splitlines():
         key, _, value = line.partition("=")
@@ -188,7 +194,13 @@ def web_notices() -> bytes:
              "城市参考数据来自 GeoNames（https://www.geonames.org/）。",
              "来源 https://download.geonames.org/export/dump/cities15000.zip",
              "依据 CC BY 4.0（https://creativecommons.org/licenses/by/4.0/）筛选、整理并转换为城市索引。",
-             "更新日为条目修改日，人口口径仅作城市背景参考。"]
+             "更新日为条目修改日，人口口径仅作城市背景参考。",
+             "交通站点名称和编号由 GeoNames 中国条目筛选整理，依 CC BY 4.0 提供。",
+             "来源 https://download.geonames.org/export/dump/CN.zip",
+             "区划参考取自 china-division 2.7.0 的 pca-code.json，经精简和整理。数据截至 2023-06-30。",
+             "来源 https://registry.npmjs.org/china-division/-/china-division-2.7.0.tgz",
+             "npm 元数据标注 MIT，发布包 README 和 LICENSE 标注 WTFPL。以下为随包许可原文。",
+             (ROOT / "docs/china-division-LICENSE.txt").read_text("utf-8-sig")]
     modules = (ROOT / "node_modules").resolve()
     for folder, info in sorted(packages.items()):
         if not folder or info.get("dev"):
@@ -227,10 +239,10 @@ def app_payload(picked: dict[str, Path]) -> dict[str, bytes]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="打包顺路开店 V7 源码和预构建网页。")
+    parser = argparse.ArgumentParser(description="打包顺路开店 V9 源码和预构建网页。")
     parser.add_argument("--dist", type=Path, help="指定当前源码的前端构建目录，默认为 dist")
     parser.add_argument("--wheels", type=Path, help="可选的 Python 3.12 Windows x64 离线依赖目录")
-    parser.add_argument("--output", type=Path, default=OUTPUT / "顺路开店-V7-源码与预构建网页.zip")
+    parser.add_argument("--output", type=Path, default=OUTPUT / "顺路开店-V9-源码与预构建网页.zip")
     parser.add_argument("--check", action="store_true", help="只检查文件清单，不写入 ZIP")
     args = parser.parse_args()
     picked = files(args.wheels, dist=args.dist)

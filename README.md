@@ -1,8 +1,16 @@
 # 顺路开店 · 高德多店选址智能体
 
-**在同一张项目表里比较铺位、核对路线、计算保本单量和开店资金。**
+**说出开店计划，比较同城商圈，再对照各处铺位的租金、保本单量和回本期。**
 
-双击 `start.cmd` 打开顺路开店。首次使用可选「寻找商铺」「对比已有铺位」「体验示例」，也可直接进入工作台。同一浏览器下次打开时会恢复上次项目。点左上角「顺路开店」回到首页。
+双击 `start.cmd` 打开顺路开店。首页可直接输入“我有30万元，想在杭州开一家咖啡店，希望一年半回本”。核对城市、业态、可用资金和单独的月租预算，再比较同城最多 3 个商圈。点「体验杭州三商圈」可用模拟数据查看完整流程。原有「寻找商铺」「对比已有铺位」「体验示例」及工作台仍可直接进入。同一浏览器下次打开时会恢复上次项目。点左上角「顺路开店」回到首页。
+
+[V9 使用指南](docs/V9使用指南.md)包含租金建议、公告提取、授权接口、考察建议、商圈复查和跨商圈多店试算。按订单降至 80% 时的保本能力给出可编辑的租金建议。单店投入和回本目标已知时再按较低上限计算。目标默认提示风险，可开启严格筛选。没有可靠报价时给出找铺方向与现场清单。
+
+开发验收可直接运行 `npm run accept`，详见[自动验收说明](docs/自动验收.md)。
+
+每个商圈独立保存。综合评分按盈利与回本、资金与月租、可比客流、步行和竞争五项合计 100 分。资料不全时保留分项结果。点击「使用最新数据重新比较」可查看报价与排序的变化。进入「多店组合试算」可以给同组最多 3 个商圈、4 家店设置共用预算，自动推荐或手动选店，再下载试算报告。旧版工作台说明见 [V8 使用指南](docs/V8使用指南.md)。
+
+网站的 `POST /api/selection/intent` 按规则识别 1 至 500 字开店需求，默认不调用外部模型。模型辅助识别需先核对服务并确认发送当次原文。不要在原文中写入密钥或联系人信息。独立 HTML 使用同一份规则离线识别。
 
 进入「铺位对比」记录报价与竞品，进入「经营分析」切换单店、现金流与分流、压力测试和经营复盘。在 HTTPS 站点通过 `/?field=1` 打开手机实勘，等待「可离线使用」再断网。普通 JSON 不含联系方式与照片，跨设备交换附件请用「项目管理 → 实勘包与备份」。
 
@@ -10,7 +18,7 @@
 
 [V7 使用指南](docs/V7使用指南.md)包含保本转化率与谈租上限的算例、开店核查、竞品调查和两版开店规划书。旧项目可参考 [V6 使用指南](docs/V6使用指南.md)。
 
-「商铺招租」只筛选已收集的线索，支持[线索表](docs/templates/招租线索导入模板.csv)、Excel 和自选授权接口。「商圈数据」内置 267 条带来源的 GeoNames 城市背景数据。杭州项目另提供当地公开资料和交易平台入口。公告、门前实测、竞品销量和真实租金均需单独核实。
+「商铺招租」只筛选已收集的线索，支持[线索表](docs/templates/招租线索导入模板.csv)、Excel 和自选授权接口。「商圈数据」内置 267 条带来源的 GeoNames 城市背景数据。地名索引另含 369 个城市或地区条目、3,018 个区县等地名和 258 个交通站点参考。区划参考截至 2023 年 6 月。可查全国或部分地方的交易平台，入口仅供人工查阅。公告、门前实测、竞品销量和真实租金均需单独核实。
 
 个人和小团队可以按下面的步骤复查路线。先扣掉旧店已经服务的路径，枚举预算内的新店组合。再挑出最值得走一遍的路线，把导航时间、现场排队和租金报价放回同一套计算中，逐条解释推荐变化。
 
@@ -29,9 +37,9 @@
 
 | 使用方式 | 打开方法 | 能力 |
 | --- | --- | --- |
-| Windows 免安装版 | 解压 `顺路开店-V7-Windows.zip`，进入 `Shunlu`，双击 `start.cmd` | Windows 10/11 x64，自带 Python 和依赖。可按需接入高德与大模型 |
-| 宝塔公开版 | 解压 `顺路开店-V7-宝塔部署版.zip`，按[宝塔部署说明](docs/宝塔部署说明.md)配置 Python 项目 | 访客各自配置高德和模型密钥。内含预构建网页，服务器无需 Node.js |
-| 独立 HTML | 用新版 Edge 或 Chrome 打开 `顺路开店-V7-浏览器演示.html` | 八种业态的合成示例、项目管理、实勘比铺、经营分析和报告。计算在本机完成，无需联网 |
+| Windows 免安装版 | 解压 `顺路开店-V9-Windows.zip`，进入 `Shunlu`，双击 `start.cmd` | Windows 10/11 x64，自带 Python 和依赖。可按需接入高德与大模型 |
+| 宝塔公开版 | 解压 `顺路开店-V9-宝塔部署版.zip`，按[宝塔部署说明](docs/宝塔部署说明.md)配置 Python 项目 | 访客各自配置高德和模型密钥。内含预构建网页，服务器无需 Node.js |
+| 独立 HTML | 用新版 Edge 或 Chrome 打开 `顺路开店-V9-浏览器演示.html` | 离线识别、杭州三商圈模拟、八种业态的路线示例、项目管理、实勘比铺、经营分析和报告 |
 | 源码与预构建网页 | 解压后按下文启动，或使用 Docker | 包含前后端、自动化测试、技术文档及构建后的页面。开发使用 Python 3.12 和 Node.js 22 |
 
 Windows 启动器默认打开[本机工作台](http://127.0.0.1:8000/)，端口被占用时请以窗口显示为准。保持窗口开启，使用完毕按 Ctrl+C。可在 PowerShell 中执行 `.\start.cmd --check` 自检，详见 [Windows 免安装说明](docs/Windows免安装.md)。
@@ -137,7 +145,7 @@ Windows 启动器默认打开[本机工作台](http://127.0.0.1:8000/)，端口�
 
 没有 `.env` 文件时直接使用面板环境变量和默认值。使用 `.env` 时需要安装 `python-dotenv`，宝塔包将它固定为 `1.2.4`。旧包报「无法加载 dotenv」时，可在项目虚拟环境运行 `python -m pip install -r requirements.txt`，确认 `python -c "import start; print(start.app.title)"` 输出「顺路开店」再重启。
 
-从源码重新制作部署包时，在构建机上运行以下命令。默认输出到 `deliverables/V7/顺路开店-V7-宝塔部署版.zip`。已有同名文件时可用 `--output` 另选路径。
+从源码重新制作部署包时，在构建机上运行以下命令。默认输出到 `deliverables/V9/顺路开店-V9-宝塔部署版.zip`。已有同名文件时可用 `--output` 另选路径。
 
 ```sh
 npm ci
@@ -201,6 +209,9 @@ python3.12 -m venv .venv
 
 ## 测试与复核
 
+日常运行 `npm run accept`，完整交付运行 `npm run accept:release`。两者均由脚本完成验证。打开 `.artifacts/acceptance/index.html` 查看结果，可选抽看 3 张截图。结果页提供 8 分钟倒计时，包含启动与读取摘要在内的操作预算共 9 分 30 秒。详细步骤见 `docs/自动验收.md`。首次安装测试依赖请执行 `python -m pip install -r requirements-release.txt`。以下单项命令用于排查失败。
+
+
 安装前述依赖及 Microsoft Edge。源码交付包含应用测试。仓库中的大赛文档生成、材料归档测试依赖独立的参赛材料工具，仅在完整开发仓库中运行。以下检查默认使用合成样本和模拟接口，不需要高德或模型密钥。双引擎对照使用支持 `--experimental-strip-types` 的 Node.js 22。
 
 ```powershell
@@ -212,6 +223,8 @@ $py = ".\.venv\Scripts\python.exe"
 npm.cmd test
 & $py -B -X utf8 scripts/check_v6.py --shots .artifacts/v6-review
 & $py -B -X utf8 -m scripts.check_v7 --shots .artifacts/v7-review
+& $py -B -X utf8 -m scripts.check_v8 --shots .artifacts/v8-review
+& $py -B -X utf8 -m scripts.check_v9 --shots .artifacts/v9-review --samples .artifacts/v9-examples
 & $py -B -X utf8 -m scripts.check_project_online
 & $py -X utf8 scripts/check_live_v4.py
 & $py -X utf8 scripts/check_online_ui.py
@@ -240,6 +253,10 @@ npm.cmd test
 
 `check_online_ui.py` 通过模拟服务验证高德和选址助手的设置流程，以及默认本机保存、浏览器缓存自动回灌、双向迁移、失败回滚与清除；脚本使用临时密钥目录，不会写入仓库 `data/`。`check_live_v4.py` 缺省只做模拟。旧联调脚本、单独的三点补测及显式联网选项可能消耗真实额度。常规验收无需运行它们。
 
+### 地名索引与许可
+
+地名参考来自 [china-division 2.7.0](https://registry.npmjs.org/china-division/-/china-division-2.7.0.tgz) 的 pca-code.json 与 [GeoNames 中国条目](https://download.geonames.org/export/dump/CN.zip)。前者的发布包许可保存在 `docs/china-division-LICENSE.txt`，后者按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 精简为站名和编号。重建可运行 `python -m scripts.public_districts --divisions pca-code.json --geo CN.zip`，不传文件时会联网读取上游数据。仅将地名用于检索提示，请核对现名与营业状态。资料日期和城市统计的适用范围见使用指南。
+
 ## 构建交付版本
 
 Windows x64 维护者可以按 [打包说明](docs/Windows免安装.md) 准备依赖。下列命令使用已校验的本地缓存，首次构建免安装包时可用 `--fetch` 获取固定版本。
@@ -253,7 +270,7 @@ npm.cmd run build
 & $py -B -X utf8 -m scripts.package_baota
 ```
 
-四项输出默认写入 `deliverables/V7/`。已有文件不会被覆盖，重复构建请传 `--output` 指向新文件。源码包可另传 `--wheels .artifacts/wheels` 加入已校验的离线依赖。
+四项输出默认写入 `deliverables/V9/`。已有文件不会被覆盖，重复构建请传 `--output` 指向新文件。源码包可另传 `--wheels .artifacts/wheels` 加入已校验的离线依赖。
 
 ## Docker 单服务部署
 

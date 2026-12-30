@@ -60,7 +60,7 @@ export async function api<T>(path:string,body?:unknown,signal?:AbortSignal):Prom
     return offline(path,body) as T
   }
   return readJSON<T>(path,body===undefined?{signal}:{
-    method:'POST',headers:path==='chat'?modelHeaders():headers(),body:JSON.stringify(body),signal
+    method:'POST',headers:path==='chat'?modelHeaders():headers(path==='amap/search'?useApp.getState().config:undefined),body:JSON.stringify(body),signal
   })
 }
 

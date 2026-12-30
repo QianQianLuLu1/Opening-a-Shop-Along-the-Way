@@ -250,7 +250,11 @@ async def explore(city: str, keywords: str, types: str, page: int, size: int,
         if key in seen:
             continue
         seen.add(key)
+        business = row.get("business")
+        area = _text(business.get("business_area"), 80) if isinstance(business, dict) else ""
         items.append(dict(name=name, lng=coord[0], lat=coord[1], poiId=poi_id or None, city=_city(row),
+                          **({"businessArea":area} if area else {}),
+                          **({"district":_text(row.get("adname"),80)} if _text(row.get("adname"),80) else {}),
                           address=_text(row.get("address"),500),category=_text(row.get("type")),
                           entrance=_navigation(row), exit=_navigation(row, "exit_location"),
                           **_commercial(row), **_indoor(row)))

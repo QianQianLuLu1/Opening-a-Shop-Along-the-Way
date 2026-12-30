@@ -1,5 +1,5 @@
 import cities from './cityReferences'
-import {csvColumns,leadColumns,editSite,rowWriter,readLead,required,unavailable,uniqueId,type Project,type Listing,type Market,type Section,type Survey} from './project'
+import {csvColumns,leadColumns,editSite,rowWriter,readLead,required,today,unavailable,uniqueId,type Project,type Listing,type Market,type Section,type Survey} from './project'
 import {cents} from './businessMath'
 
 export type ImportKind=Section|'listings'
@@ -16,7 +16,8 @@ export function autoMap(names:string[],kind:ImportKind,extras:Definition[]=[]){
  return Object.fromEntries(names.map(name=>{
   const k=name.trim()
   const found=fields.find(([id,v])=>id===k||v===k)?.[0]
-  const key=found??(Object.hasOwn(alias,k)&&Object.hasOwn(columnsFor(kind),alias[k])?alias[k]:kind==='markets'&&extras.some(x=>x.name===k)?'@'+k:'')
+  const key=found??(kind==='markets'&&['商圈','商圈名称','区域'].includes(k)?'scope':
+    Object.hasOwn(alias,k)&&Object.hasOwn(columnsFor(kind),alias[k])?alias[k]:kind==='markets'&&extras.some(x=>x.name===k)?'@'+k:'')
   return [name,key]
  }))
 }
@@ -80,7 +81,7 @@ export function updateCandidate(p:Project,x:Listing){
  const prev=p.shops.find(s=>s.id===lead.id)
  if(!prev||prev.name!==lead.name||prev.address&&lead.address&&prev.address!==lead.address||
     p.city.replace(/市$/,'')!==lead.city.replace(/市$/,''))throw Error('同编号的名称、地址或城市不同，请先核对')
- const common={...prev,address:lead.address??prev.address,area:lead.area??prev.area,lease:lead.lease??prev.lease,payment:lead.payment??prev.payment}
+ const common={...prev,address:lead.address??prev.address,area:lead.area??prev.area,transfer:lead.transfer??prev.transfer,lease:lead.lease??prev.lease,payment:lead.payment??prev.payment}
  if(lead.rent==null){
    // A status-only notice cannot turn an earlier rent into a fresh quote.
    return editSite(p,{...common,availability:unavailable(lead)?effectiveStatus(lead):prev.availability})
@@ -103,8 +104,9 @@ export function findLeads(records:Listing[],f:LeadFilter){
 }
 export function rivalAnalysis(p:Project,id:string){
  const observations=p.surveys.filter(x=>x.id===id).sort((a,b)=>b.date.localeCompare(a.date)||(b.period??'').localeCompare(a.period??''))
- const records=new Map<string,Survey>()
- for(const r of observations)if(!records.has(r.name))records.set(r.name,r)
+ const records=new Map<string,Survey>(),asOf=today()
+ const future=observations.filter(r=>r.date>asOf).length
+ for(const r of observations)if(r.date<=asOf&&!records.has(r.name))records.set(r.name,r)
  const latest=[...records.values()]
  const medianOf=(values:number[])=>{
    if(!values.length)return null
@@ -112,12 +114,19 @@ export function rivalAnalysis(p:Project,id:string){
    const i=Math.floor(values.length/2)
    return values.length%2?values[i]:(values[i-1]+values[i])/2
  }
- const prices=latest.flatMap(s=>s.price??[])
+ const trading=latest.filter(s=>s.status!=='已停业'&&s.status!=='暂停营业')
+ const bands=[100,300,500].map((end,i)=>{
+   const start=[0,100,300][i]
+   const shops=trading.filter(x=>x.distance!=null&&x.distance<=end&&(i===0||x.distance>start))
+   return {label:start+'–'+end+' 米',shops}
+ })
+ const prices=trading.flatMap(s=>s.price??[])
  const median=medianOf(prices)
  const price=p.shops.find(x=>x.id===id)?.price??p.ops.price
  const delta=median==null?null:(cents(price)-cents(median))/100
  return {latest,count:latest.length,brands:new Set(latest.flatMap(x=>x.brand??[])).size,median,delta,priced:prices.length,
-   rating:medianOf(latest.flatMap(s=>s.rating??[])),queue:medianOf(latest.flatMap(s=>s.queue??[]))}
+   trading,bands,future,closed:latest.length-trading.length,
+   rating:medianOf(trading.flatMap(s=>s.rating??[])),queue:medianOf(trading.flatMap(s=>s.queue??[]))}
 }
 // Save only the layout of a data source. Credentials and responses never enter templates.
 export function profileCopy(x:SourceProfile):SourceProfile{
@@ -143,4 +152,12 @@ export function profileCopy(x:SourceProfile):SourceProfile{
     k!==''&&!Object.hasOwn(columns,k)&&!(x.kind==='markets'&&k.startsWith('@')&&names.has(k.slice(1)))))throw Error('请重新核对模板中的字段映射')
  const mapping=Object.fromEntries(entries)
  return {kind:x.kind,title,url,path:x.path.trim(),format:x.format==='csv'?'csv':'json',areaParams:x.areaParams===true,mapping,extras}
+}
+
+export const templateKey='shunlu.source.templates.v1'
+export function templates():SourceProfile[]{
+ try{
+    const list=JSON.parse(localStorage.getItem(templateKey)??'[]')
+    return Array.isArray(list)?list.flatMap(x=>{try{return [profileCopy(x)]}catch{return []}}):[]
+ }catch{return []}
 }

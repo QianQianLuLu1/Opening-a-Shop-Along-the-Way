@@ -1,7 +1,8 @@
 import Planner from './Planner'
 import {ReportSupplement} from './ProjectPages'
 import {printText,projectReport} from './projectReport'
-import {useProject,openDialog} from './projectStore'
+import {useProject,openDialog,useBound} from './projectStore'
+import {scoreSites} from './scoreSites'
 import {previousRankingNote,profitOutdated} from './project'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronDown, ChevronRight,
@@ -398,6 +399,8 @@ function useReportAction(data:Data) {
 function Report({data,onSite}: Props) {
   const {network:n,settings:s,result:r}=data
   const project=useProject(data)
+  const bound=useBound(project,data)
+  const scores=useMemo(()=>scoreSites(project,data,bound),[project,data,bound])
   const {done,mode,availability,error,toggle,switchMode}=useChecklistStorage(checks.length)
   const blocked=useApp(s=>s.pending||s.busy)
   const openReview=useApp(s=>s.openReview)
@@ -443,7 +446,7 @@ function Report({data,onSite}: Props) {
         </tbody></table></div>
       {!r.finance.length&&<p className="in-empty">当前没有参与比较的位置</p>}
       <p className="in-note">金额单位为元 / 月。三档结余分别按假设订单的 80%、100%、120% 计算，未计入一次性投入。保本日单量按月固定支出含租金除以营业天数和单均贡献后向上取整。</p>
-      <ReportSupplement p={project}/>
+      <ReportSupplement p={project} scores={scores}/>
       <h2>03　{s.count===0?'门店实勘':'谈租与替换条件'}</h2>
       {r.finance.filter(f=>best.ids.includes(f.id)).map(f=><p key={f.id}>
         <b>{f.id} 点</b>　{f.maxRent<0?'按当前订单假设，免租仍有亏损。':'按当前订单假设，保本月租上限 '+fmt(f.maxRent)+' 元。'}
@@ -506,6 +509,7 @@ function Report({data,onSite}: Props) {
 export default function Insights(props: Props) {
   const {page,data:{network,settings},onBack} = props
   const project=useProject(props.data)
+  const bound=useBound(project,props.data)
   const {start,status,disabled}=useReportAction(props.data)
   const waiting = useApp(state=>state.busy||state.pending)
   const lab = page==='lab'
@@ -513,7 +517,7 @@ export default function Insights(props: Props) {
     start(mode,async signal=>{
       const {markdown:base}=await api<{markdown:string}>('report',{network,settings},signal)
       if(typeof base!=='string' || !base.trim()) throw Error('报告内容为空')
-      const markdown=(profitOutdated(project,props.data)?previousRankingNote+'\n\n':'')+base+'\n\n'+projectReport(project,true)
+      const markdown=(profitOutdated(project,props.data)?previousRankingNote+'\n\n':'')+base+'\n\n'+projectReport(project,true,scoreSites(project,props.data,bound))
       const previous=useApp.getState().history.at(-1)?.data
       if(!previous)return markdown
       const delta=changeTrace(previous,props.data)

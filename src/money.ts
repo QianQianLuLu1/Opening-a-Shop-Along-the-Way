@@ -28,7 +28,7 @@ function section(token:string,minor=false){
   return +(m[1]||0)*1000+ +(m[2]||0)*100+ +(m[3]||0)*10+ +(m[4]||0)
 }
 
-function literal(token:string){
+export function literalCents(token:string){
   if(token.length>40)return null
   token=token.replace(/[零〇一二两三四五六七八九点]/g,ch=>'001223456789.'[digits.indexOf(ch)])
   const m=token.match(/^(\d+)(?:\.(\d+))?([十百千万]?)$/)
@@ -57,7 +57,7 @@ export function moneyText(text:string):string|null{
   text=text.replace(/(?<=\d),(?=\d)/g,'')
   let out='',start=0
   for(const m of text.matchAll(pricePattern)){
-    const cents=literal(m[3])
+    const cents=literalCents(m[3])
     if(cents===null||cents>100_000_000_000||invalidTail.test(text.slice(m.index+m[0].length))||m[2]&&m[4])
       return null
     const unit=m[2]?'%':m[4]||(/[千万]/.test(m[3])?'元':'')
