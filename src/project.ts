@@ -3,11 +3,21 @@ import {combine,earningOrder,flatYear,profitReason,projectionFor,withinCash} fro
 import type {Earnings} from './types'
 import Papa from 'papaparse'
 import {checkNames,checkStates,reviewState,type CheckKey,type Checks} from './opening'
+import {preparationNames,type PreparationKey,type PreparationProgress} from './preparation.ts'
+import {pendingQuote,unavailableAt} from './listingIdentity'
+import {surveyKey} from './competitorIdentity'
+import {planNotices} from './marketPlans'
 import {projectYear,readStress,readCurve,readActual,readLaunch,reviewFor,freezeLaunch,type Launch,type Actual} from './forecast'
 import {profiles,profileFor,samplingKey,originTitles,destinationOptions,amenityOptions,type CustomProfile, type Industry, type Settings, type Data, type ShopBudget,type Stress, type InvestmentLimits, type Finance, currentPlan} from './types'
 import {cents, funding, shopFinance, investmentWindow, type Operations} from './businessMath'
 
+export const exitFields={
+ depositRefund:'押金退回',prepaidRefund:'预付租金退回',stockResale:'余货回收',equipmentResale:'设备转卖',
+ penalty:'另付违约金',clearance:'清场费'
+}
+export type ExitPlan={month:number}&Record<keyof typeof exitFields,number>
 export type Shop=ShopBudget & {
+ preparation?:PreparationProgress,exitPlan?:ExitPlan,
  walkSeconds?:number,walkPath?:string,walkSource?:string,walkDate?:string,
  checks?:Checks,passers?:number,delivery?:number,targetNet?:number,rentMonths?:number,
  id:string,name:string,address?:string,area?:number,rent?:number,lease?:number,lng?:number,lat?:number,
@@ -15,12 +25,15 @@ export type Shop=ShopBudget & {
 }
 export type Indicator={name:string,unit:string,value:number}
 export type Listing=Pick<Shop,'id'|'name'|'address'|'rent'|'lease'|'payment'|'area'|'transfer'|'availability'|'validUntil'|'sourceUrl'> & {city:string,district:string,source:string,date:string}
-export type Market={extra?:Indicator[],sourceUrl?:string,verified?:boolean,amenities?:string,id:string,scope:string,date:string,source:string,period?:string,residents?:number,workers?:number,spend?:number,people?:number}
+export const planKinds=['轨道交通','住宅小区','商业综合体','其他'] as const
+export const planStages=['规划中','建设中','已落地','已延期','已取消'] as const
+export type Market={extra?:Indicator[],sourceUrl?:string,verified?:boolean,amenities?:string,id:string,scope:string,date:string,source:string,period?:string,residents?:number,workers?:number,spend?:number,people?:number,
+ planName?:string,planKind?:typeof planKinds[number],planStage?:typeof planStages[number],expectedOn?:string}
 export type Flow={kind:'shop'|'origin',id:string,date:string,time:string,people:number,source:string}
 export const ages=['young','adult','middle','senior'] as const
 export const groups=['office','resident','student','visitor'] as const
 export const demographicLabels={young:'24 岁及以下',adult:'25–39 岁',middle:'40–59 岁',senior:'60 岁及以上',office:'上班族',resident:'居民',student:'学生',visitor:'游客'}
-export type Audience={id:string,spend?:number,date:string,source:string}&Partial<Record<(typeof ages)[number]|(typeof groups)[number],number>>
+export type Audience={id:string,spend?:number,date:string,source:string,sampleSize?:number,period?:string}&Partial<Record<(typeof ages)[number]|(typeof groups)[number],number>>
 export type Pin={lng:number,lat:number,accuracy:number}
 export const inspectionFields={visibility:'门店可见度',sign:'招牌辨识度',obstructions:'遮挡情况',access:'入口与通行',frontage:'门面与展示',retake:'补拍与核实建议'}
 export type Assessment={photo:number,ai:boolean}&Partial<Record<keyof typeof inspectionFields,string>>
@@ -31,7 +44,7 @@ export function assessmentText(row:Assessment){
 export type Visit={assessments?:Assessment[],key:string,id:string,date:string,time:string,source:string,photos:string[],position?:Pin,note?:string,waiting?:number}
 export type Quote={id:string,rent:number,availability?:Shop['availability'],date?:string,source?:string,payment?:string,sourceUrl?:string,validUntil?:string}
 export const rivalStates=['营业中','暂停营业','已停业','待核实'] as const
-export type Survey={status?:typeof rivalStates[number],product?:string,review?:string,key:string,id:string,date:string,source:string,name:string,brand?:string,rating?:number,
+export type Survey={status?:typeof rivalStates[number],product?:string,review?:string,key:string,id:string,date:string,source:string,name:string,branchId?:string,brand?:string,rating?:number,
  hours?:string,price?:number,queue?:number,sales?:number,period?:string,note?:string,distance?:number}
 export type Goals={strictPayback?:boolean,months?:number,cash?:number,minFlow?:number,maxRivals?:number}
 export type Rules=InvestmentLimits&{weighted?:boolean,profit?:boolean}
@@ -44,7 +57,8 @@ export type AreaSummary={
  people?:number,period?:string,spend?:number,residents?:number,workers?:number,verified?:boolean,
  stops?:number,destinations?:number,rivals?:number,mapDate?:string,anchor?:string
 }
-export type Preferences={district?:string,minArea?:number,maxArea?:number,investment?:number,budgetOrigin?:'entered'|'guidance'}
+export type Priority='profit'|'payback'|'downside'
+export type Preferences={district?:string,minArea?:number,maxArea?:number,investment?:number,budgetOrigin?:'entered'|'guidance',priority?:Priority}
 export type Selection=Preferences&{group:string,areas:AreaSummary[],budget?:number,comparedOn?:string}
 export function sizeStatus(area?:number,preferences:Preferences={}){
  const {minArea,maxArea}=preferences
@@ -54,6 +68,10 @@ export function sizeStatus(area?:number,preferences:Preferences={}){
 }
 export function readPreferences(raw:Raw):Preferences{
  const out:Preferences={}
+ if(raw.priority!=null){
+   if(raw.priority!=='profit'&&raw.priority!=='payback'&&raw.priority!=='downside')throw Error('推荐偏好无效')
+   out.priority=raw.priority
+ }
  if(!isEmpty(raw.district))out.district=required(raw.district,'区县',40)
  for(const k of ['minArea','maxArea'] as const)if(!isEmpty(raw[k]))out[k]=numeric(raw[k],'铺位面积',1e6,.01)
  if(out.minArea!=null&&out.maxArea!=null&&out.maxArea<out.minArea)throw Error('最大面积不能小于最小面积')
@@ -143,15 +161,22 @@ function quoteFields(raw:Raw){
  }
  return result
 }
-export const unavailable=(s:Shop,asOf=today())=>s.availability==='unavailable'||s.availability==='leased'||s.availability==='expired'||!!s.validUntil&&s.validUntil<asOf
+export const unavailable=(s:Shop,asOf=today())=>unavailableAt(s,asOf)
 // A rent simulation is not a new verification of the listing.
 export function trialRent(s:Shop,rent:number):Shop{
  if(s.rent===rent)return s
  const availability=unavailable(s)?(s.availability==='leased'||s.availability==='unavailable'?s.availability:'expired'):'unknown'
  return {...s,rent,source:'经营助手试算',date:undefined,sourceUrl:undefined,validUntil:undefined,availability}
 }
-export function canNegotiate(p:Project,s:Shop){
- return !unavailable(s)&&!reviewState(p,s).failed.length
+export function quoteAlert(p:Project,s:Shop,asOf=today()){
+ const lead=pendingQuote(p,s,asOf)
+ if(!lead)return ''
+ const status=unavailable(lead,asOf)?quoteWarning(lead,p.reviewDays,asOf):
+   availabilityLabels[lead.availability??'unknown']+'，月租 '+yuan(lead.rent)
+ return lead.date+' 的招租线索显示'+status+'，候选资料尚未更新'
+}
+export function canNegotiate(p:Project,s:Shop,alert=quoteAlert(p,s)){
+ return !alert&&!unavailable(s)&&!reviewState(p,s).failed.length
 }
 export function quoteWarning(s:Shop,days=30,asOf=today()){
  if(s.validUntil&&s.validUntil<asOf)return '报价已到期，请复核'
@@ -161,9 +186,33 @@ export function quoteWarning(s:Shop,days=30,asOf=today()){
  if(Date.parse(asOf)-Date.parse(s.date)>days*86400000)return '已超过 '+days+' 天，请复核租金与出租状态'
  return ''
 }
+function isRecord(value:unknown):value is Raw{
+ return !!value&&typeof value==='object'&&!Array.isArray(value)
+}
+export function readExitPlan(raw:unknown):ExitPlan{
+ if(!isRecord(raw)||Object.keys(raw).some(k=>k!=='month'&&!Object.hasOwn(exitFields,k)))
+   throw Error('退租试算格式不正确')
+ const plan={month:numeric(raw.month,'退出月份',12,1,0)} as ExitPlan
+ for(const key of Object.keys(exitFields) as (keyof typeof exitFields)[]){
+   plan[key]=numeric(raw[key],exitFields[key])
+ }
+ return plan
+}
+function readPreparation(raw:unknown):PreparationProgress{
+ if(!isRecord(raw))throw Error('筹备进度格式不正确')
+ const result:PreparationProgress={}
+ for(const [key,row] of Object.entries(raw)){
+   if(!Object.hasOwn(preparationNames,key)||!isRecord(row)||typeof row.done!=='boolean'||Object.keys(row).some(k=>k!=='done'&&k!=='due'))
+     throw Error('请核对筹备任务和完成状态')
+   result[key as PreparationKey]={done:row.done,...(row.due===undefined?{}:{due:dateOf(row.due)})}
+ }
+ return result
+}
 export function readShop(raw:Raw):Shop{
  const id=idOf(raw.id),name=required(raw.name,'铺位名称',100)
  const s:Shop={id,name,availability:'unknown',...quoteFields(raw)}
+ if(raw.preparation!=null)s.preparation=readPreparation(raw.preparation)
+ if(raw.exitPlan!=null)s.exitPlan=readExitPlan(raw.exitPlan)
  if(!isEmpty(raw.availability)){
    const choice=(Object.keys(availabilityLabels) as (keyof typeof availabilityLabels)[]).find(k=>k===raw.availability||availabilityLabels[k]===raw.availability)
    if(!choice)throw Error('出租状态请填写确认在租、待核实、不可租、已出租或已失效')
@@ -254,6 +303,7 @@ function readVisit(x:Visit):Visit{
 export function readSurvey(raw:Raw):Survey{
  const item:Survey={key:isEmpty(raw.key)?uniqueId():token(raw.key),id:idOf(raw.id),date:dateOf(raw.date),
     source:required(raw.source,'调查来源'),name:required(raw.name,'竞品名称')}
+ if(!isEmpty(raw.branchId))item.branchId=required(raw.branchId,'分店标识',80)
  if(!isEmpty(raw.status)){
    const status=rivalStates.find(v=>v===raw.status)
    if(!status)throw Error('竞品经营状态请填营业中、暂停营业、已停业或待核实')
@@ -281,10 +331,11 @@ export const weekend=(date:string)=>[0,6].includes(new Date(date+'T00:00:00Z').g
 // Compare stores only on matching 15-minute starts, separately for weekdays and weekends.
 export function compareFlow(records:Flow[],ids:string[],period='all',time=''){
  const groups=new Map(ids.map(id=>[id,new Map<string,Flow[]>()]))
+ const asOf=today()
  const slots=new Set<string>()
  for(const f of records){
    const group=groups.get(f.id)
-   if(!group||f.kind!=='shop'||time&&time!==f.time)continue
+   if(!group||f.kind!=='shop'||f.date>asOf||time&&time!==f.time)continue
    const rest=weekend(f.date)
    if(period!=='all'&&rest!==(period==='weekend'))continue
    const key=(rest?'周末 ':'工作日 ')+f.time
@@ -308,9 +359,10 @@ export function compareFlow(records:Flow[],ids:string[],period='all',time=''){
  return {common,rows}
 }
 export function metrics(p:Project):Measurement[]{
+ const asOf=today()
  return p.shops.map(shop=>{
-   const records=p.flow.filter(x=>x.kind==='shop'&&x.id===shop.id), average=mean(records)
-   const audience=p.audience.find(x=>x.id===shop.id)
+   const records=p.flow.filter(x=>x.kind==='shop'&&x.id===shop.id&&x.date<=asOf), average=mean(records)
+   const audience=p.audience.find(x=>x.id===shop.id&&x.date<=asOf)
    const finance=shop.rent==null?null:shopFinance(shop.id,shop.rent,p.ops,shop)
    const plan=projectYear(shop,p.ops)
    const flags:Risk[]=[]
@@ -319,14 +371,16 @@ export function metrics(p:Project):Measurement[]{
    if(failed.length)add('高风险','开店条件不符合',failed.map(k=>checkNames[k]).join('、')+'。该铺位已排除，请复核后更新。')
    if(pending.length)add('待核实','开店核查',pending.length+' 项待核实，包括'+pending.slice(0,3).map(k=>checkNames[k]).join('、')+'。')
    const warning=quoteWarning(shop,p.reviewDays)
+   const alert=quoteAlert(p,shop,asOf)
+   if(alert)add('高风险','招租资料有变化',alert+'。请先在「商铺招租」核实。')
    if(unavailable(shop))add('高风险','不可租',warning+'。暂停谈租，重新核实可租日期。')
    else if(shop.availability!=='available'||!shop.date||!shop.source)add('待核实','租赁状态','补齐在租确认、报价来源和核实日期。')
    if(!p.demo&&warning&&!unavailable(shop)&&shop.date)add('待核实','报价复核',warning)
    if(!finance)add('待核实','缺少月租','询问含税租金，并单列物业等固定支出。')
    else {
      if(finance.base<=0)add('高风险','经营结余不足','基准月结余 '+yuan(finance.base)+'。核对订单量与成本。')
-     else if(finance.conservative<0)add('需关注','订单下降风险','日订单减少 20% 后月结余 '+yuan(finance.conservative)+'。复核淡季订单。')
-     if(canNegotiate(p,shop)&&finance.rent>finance.maxRent)add('高风险','月租超出承受能力',finance.maxRent<0?'即使免租也无法保本，请调整经营假设。':'建议将月租谈至 '+yuan(finance.maxRent)+' 以内。')
+     else if(plan.downside!=null&&plan.downside<0)add('需关注','订单下降风险','计入分流和已采用的压力条件，订单减少 20% 后月结余 '+yuan(plan.downside)+'。复核淡季订单。')
+     if(canNegotiate(p,shop,alert)&&finance.rent>finance.maxRent)add('高风险','月租超出承受能力',finance.maxRent<0?'即使免租也无法保本，请调整经营假设。':'建议将月租谈至 '+yuan(finance.maxRent)+' 以内。')
      if(finance.rent>p.budget)add('高风险','月租超预算','单店月租超过项目预算 '+yuan(p.budget)+'。')
      if(finance.investment==null||finance.capital==null)add('待核实','开店资金','请补齐四项投入和押金，无费用请填 0。')
      if(finance.capital!=null&&p.goals.cash!=null&&finance.capital>p.goals.cash)add('高风险','资金不足','启动资金超出目标 '+yuan(finance.capital-p.goals.cash)+'，请调整投入。')
@@ -389,18 +443,38 @@ export function readMarket(raw:Raw):Market{
  }
  const extra=readIndicators(raw.extra)
  if(extra?.length)row.extra=extra
- if(!row.amenities&&!row.extra?.length&&row.residents==null&&row.workers==null&&row.people==null&&row.spend==null)throw Error('请至少填写一项商圈指标')
+ if([raw.planName,raw.planKind,raw.planStage,raw.expectedOn].some(x=>!isEmpty(x))){
+   row.planName=required(raw.planName,'规划事项',120)
+   row.planKind=planKinds.find(x=>x===raw.planKind)
+   row.planStage=planStages.find(x=>x===raw.planStage)
+   if(!row.planKind||!row.planStage)throw Error('请填写规划类型和建设状态')
+   if(row.date>today())throw Error('公告日期不能晚于今天，请将预计落地日期单独填写')
+   if(!isEmpty(raw.expectedOn))row.expectedOn=dateOf(raw.expectedOn)
+ }
+ if(!hasMarketFacts(row)&&!row.planName)throw Error('请至少填写一项商圈指标或规划事项')
  return row
 }
-export const sameMarket=(x:Market,y:Market)=>x.id===y.id||x.scope===y.scope&&x.date===y.date&&x.source===y.source&&x.period===y.period
+export function hasMarketMeasures(m:Market){
+ return m.residents!=null||m.workers!=null||m.people!=null||m.spend!=null
+}
+export function hasMarketFacts(m:Market){
+ return Boolean(m.amenities||m.extra?.length||hasMarketMeasures(m))
+}
+export function marketEvidence(p:Project,asOf=today()){
+ const facts=p.markets.filter(m=>m.date<=asOf&&hasMarketFacts(m))
+   .sort((a,b)=>Number(hasMarketMeasures(b))-Number(hasMarketMeasures(a))||b.date.localeCompare(a.date))
+ return {facts,notices:planNotices(p,asOf)}
+}
+export const sameMarketRecord=(x:Market,y:Market)=>x.date===y.date&&x.source===y.source&&x.period===y.period&&x.planName===y.planName&&x.planKind===y.planKind
+export const sameMarket=(x:Market,y:Market)=>x.id===y.id||x.scope===y.scope&&sameMarketRecord(x,y)
 export const leadColumns={id:'编号',city:'城市',district:'区域',name:'铺位名称',address:'地址',rent:'月租',area:'面积',availability:'出租状态',source:'来源',date:'资料日期',sourceUrl:'原始链接',validUntil:'报价有效期',lease:'租期月数',payment:'押付方式',transfer:'转让费'}
 export const leadTemplate=()=>'\uFEFF'+Papa.unparse([Object.values(leadColumns)])
 export const csvColumns={
- markets:{id:'记录编号',scope:'范围',date:'日期',source:'来源',residents:'常住人口',workers:'办公人口',spend:'均次消费',people:'客流人次',period:'统计时段',amenities:'商业配套',verified:'核实状态',sourceUrl:'原始链接',extra:'自定义指标'},
+ markets:{id:'记录编号',scope:'范围',date:'日期',source:'来源',residents:'常住人口',workers:'办公人口',spend:'均次消费',people:'客流人次',period:'统计时段',amenities:'商业配套',verified:'核实状态',sourceUrl:'原始链接',extra:'自定义指标',planName:'规划事项',planKind:'规划类型',planStage:'建设状态',expectedOn:'预计落地日期'},
  shops:{id:'编号',name:'铺位名称',address:'地址',availability:'出租状态',payment:'押付方式',...shopNumbers,passers:'全天门前客流',delivery:'日均外卖单量',targetNet:'目标月结余',rentMonths:'谈租回本期限',source:'来源',date:'核实日期',validUntil:'报价有效期',sourceUrl:'原始链接',note:'备注',walkSeconds:'绕行秒数',walkPath:'步行起终点',walkSource:'步行来源',walkDate:'步行日期'},
  flow:{kind:'类型',id:'编号',date:'日期',time:'时段',people:'人次',source:'来源'},
- audience:{id:'编号',date:'日期',source:'来源',spend:'均次消费',...demographicLabels},
- surveys:{id:'编号',name:'竞品名称',date:'日期',source:'来源',brand:'品牌',distance:'距离米',rating:'评分',hours:'营业时间',price:'价格',queue:'排队人数',sales:'销量',period:'统计时段',note:'备注',key:'调查编号',product:'主推产品',review:'评价摘要',status:'经营状态'},
+ audience:{id:'编号',date:'日期',source:'来源',spend:'均次消费',...demographicLabels,sampleSize:'样本量',period:'统计时段'},
+ surveys:{id:'编号',name:'竞品名称',date:'日期',source:'来源',brand:'品牌',distance:'距离米',rating:'评分',hours:'营业时间',price:'价格',queue:'排队人数',sales:'销量',period:'统计时段',note:'备注',key:'调查编号',product:'主推产品',review:'评价摘要',status:'经营状态',branchId:'分店标识'},
  actuals:{id:'编号',month:'月份',days:'营业天数',orders:'总订单',revenue:'营业额',cost:'总成本',profit:'实际利润'}
 }
 export type Section=keyof typeof csvColumns
@@ -418,6 +492,8 @@ export function readFlow(raw:Raw):Flow{
 export function readAudience(raw:Raw):Audience{
  const result:Audience={id:idOf(raw.id),date:dateOf(raw.date),source:required(raw.source,'来源')}
  if(!isEmpty(raw.spend))result.spend=numeric(raw.spend,'均次消费',1e6)
+ if(!isEmpty(raw.sampleSize))result.sampleSize=numeric(raw.sampleSize,'样本量',10000000,1,0)
+ if(!isEmpty(raw.period))result.period=required(raw.period,'统计时段',100)
  for(const labels of [ages,groups]){
    if(labels.every(k=>isEmpty(raw[k])))continue
    let total=0
@@ -438,7 +514,7 @@ export function nextCode(p:Project){
  }
 }
 const timeInMinutes=(t:string)=>+t.slice(0,2)*60+(+t.slice(3))
-function insertDetails(p:Project,kind:'markets'|'shops'|'audience'|'surveys'|'actuals',raw:Raw):Project{
+function insertDetails(p:Project,kind:'markets'|'shops'|'audience'|'actuals',raw:Raw):Project{
  if(kind==='markets'){
    const market=readMarket(raw)
    if(p.markets.length>=1000)throw Error('商圈记录不能超过 1000 条')
@@ -461,19 +537,28 @@ function insertDetails(p:Project,kind:'markets'|'shops'|'audience'|'surveys'|'ac
     if(p.actuals.some(x=>x.id===id&&x.month===row.month))throw Error('同一铺位同月只能填写一次，已有月报请编辑')
     return {...p,actuals:[...p.actuals,row]}
  }
- if(kind==='surveys'){
-    const row=readSurvey(raw)
-    if(p.surveys.length>=2000)throw Error('每个项目最多 2000 条竞品调查')
-    if(p.surveys.some(x=>x.key===row.key||x.id===row.id&&x.name===row.name&&x.date===row.date&&x.period===row.period))throw Error('竞品调查重复，请修改原记录')
-    return {...updated,surveys:[...p.surveys,row]}
- }
  const row=readAudience(raw)
  if(p.audience.some(x=>x.id===id))throw Error('该铺位已有画像，请编辑原记录')
  return {...updated,audience:[...p.audience,row]}
 }
 
-// Build the interval index once per import, keeping the original project untouched on error.
+// Index survey identities and flow intervals once per import. Keep the source
+// project intact if any row in the batch is invalid.
 export function rowWriter(p:Project,kind:Section){
+ if(kind==='surveys'){
+   const surveys=[...p.surveys],keys=new Set(surveys.map(s=>s.key)),seen=new Set(surveys.map(surveyKey))
+   const ids=new Set(p.shops.map(s=>s.id))
+   const draft={...p,applied:undefined,surveys}
+   return (raw:Raw)=>{
+     const row=readSurvey(raw)
+     if(!ids.has(row.id))throw Error('未找到铺位 '+row.id)
+     if(surveys.length>=2000)throw Error('每个项目最多 2000 条竞品调查')
+     const identity=surveyKey(row)
+     if(keys.has(row.key)||seen.has(identity))throw Error('竞品调查重复，请修改原记录')
+     keys.add(row.key);seen.add(identity);surveys.push(row)
+     return draft
+   }
+ }
  if(kind!=='flow')return (raw:Raw)=>p=insertDetails(p,kind,raw)
  const draft={...p,applied:undefined,flow:[...p.flow]}
  const index=new Map<string,Set<number>>()
@@ -512,10 +597,12 @@ export function parseImport(p:Project,kind:Section,text:string){
  let next=p
  const append=rowWriter(p,kind)
  const issues:string[]=[]
+ const asOf=today()
  for(let i=1;i<data.length;i++){
    try{
      if(data[i].length!==cols.length)throw Error('列数与表头不匹配')
      const row=Object.fromEntries(cols.map((k,j)=>[k,data[i][j].trim()]))
+     if((kind==='flow'||kind==='audience')&&row.date>asOf)throw Error('采样日期晚于今天，请核对日期')
      next=append(row)
    }catch(e){issues.push('第 '+(i+1)+' 行 · '+(e as Error).message);if(issues.length===6)break}
  }
@@ -538,8 +625,9 @@ export function csvFile(p:Project,kind:Section,empty=false){
 // Only average intervals measured at every sampled origin, with identical dates and start times.
 export function flowWeights(records:Flow[],ids:string[],original:Record<string,number>={}){
  const map=new Map<string,Map<string,number>>()
+ const asOf=today()
  for(const x of records){
-   if(x.kind!=='origin'||!ids.includes(x.id))continue
+   if(x.kind!=='origin'||x.date>asOf||!ids.includes(x.id))continue
    const key=x.date+' '+x.time
    if(!map.has(x.id))map.set(x.id,new Map())
    map.get(x.id)!.set(key,x.people)
@@ -896,8 +984,19 @@ export function financialAnswer(p:Project,q:string,links:Record<string,string>={
  }).join('\n')
  if(/风险|留意|警告/.test(q))return list.map(x=>tag(x)+' · '+x.level+'，'+x.risks.slice(0,2).map(t=>t.title+'。'+t.text).join(' ')).join('\n')
  if(/商圈数据|人口|消费水平/.test(q)&&!p.markets.length)return '商圈数据尚未录入。请在铺位对比中添加现场记录或导入授权表格。'
- if(/商圈|人口|消费水平/.test(q)&&p.markets.length)return p.markets.slice(-6).map(m=>
-    m.scope+' · '+m.date+' · '+m.source+'，常住人口 '+amount(m.residents)+'，办公人口 '+amount(m.workers)+'，均次消费 '+yuan(m.spend)+'，客流 '+amount(m.people)+(m.period?' 人次（'+m.period+'）':'')).join('\n')+'\n请核对统计范围，客流不能直接推算订单。'
+ if(/商圈|人口|消费水平|规划事项|规划公告/.test(q)&&p.markets.length){
+   const {facts,notices}=marketEvidence(p)
+   const lines=facts.slice(0,6).map(m=>m.scope+' · '+m.date+' · '+m.source+'，'+[
+     m.residents!=null&&'常住人口 '+amount(m.residents),m.workers!=null&&'办公人口 '+amount(m.workers),
+     m.spend!=null&&'均次消费 '+yuan(m.spend),m.people!=null&&'客流 '+amount(m.people)+' 人次（'+m.period+'）',
+     m.amenities&&'配套 '+m.amenities,...(m.extra??[]).map(x=>x.name+' '+amount(x.value)+' '+x.unit)
+   ].filter(Boolean).join('，'))
+   if(!lines.length)lines.push('暂无已到统计日期的商圈指标。')
+   for(const {row,warning} of notices.slice(0,6)){
+     lines.push('规划公告 · '+row.scope+' · '+row.date+' · '+row.source+'，'+row.planName+'（'+row.planStage+'）。'+warning)
+   }
+   return lines.join('\n')+'\n请核对统计范围，客流不能直接推算订单。'
+ }
  if(/客流|人次/.test(q)){
    const period=q.includes('周末')?'weekend':q.includes('工作日')?'weekday':'all'
    const time=v.match(/(?:[01]\d|2[0-3]):[0-5]\d/)?.[0]

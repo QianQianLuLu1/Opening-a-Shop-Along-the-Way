@@ -2,7 +2,7 @@ import {ArrowRight, Check, Target, SlidersHorizontal, Navigation, ChartNoAxesCom
 import {openDialog,useProject} from './projectStore'
 import {yuan,profitOutdated} from './project'
 import {ui,useApp} from './store'
-import {Segments} from './Feedback'
+import {ChangeMark} from './Feedback'
 import {currentPlan, distance, duration, existingSummary, label, money, profileFor, profiles} from './types'
 import type {Data,Industry,Point,Strategy} from './types'
 import './decision.css'
@@ -31,7 +31,7 @@ export function StrategySwitch(){
     const choice=k==='coverage'?r.best:r.balanced
     return <button type="button" key={k} disabled={busy||pending} aria-pressed={k===s.strategy} onClick={()=>k!==s.strategy&&change({strategy:k})}>
       <span>{k==='coverage'?'覆盖优先':'综合权衡'}{k===s.strategy&&<Check size={14}/>}</span>
-      <strong>{label(choice)}</strong>
+      <strong><ChangeMark value={label(choice)}>{label(choice)}</ChangeMark></strong>
       <small>{choice.gain} 条 · {money(choice.rent)}元</small>
     </button>
    })}

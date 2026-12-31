@@ -1,0 +1,27 @@
+.market-panel .market-plan-hint{margin-top:4px}
+.market-plans{margin:18px 0;overflow-wrap:anywhere;font-size:13px}
+.market-plans h3{color:var(--dark)}
+.market-plans h3 small{margin-left:6px}
+.market-plans>p{margin:3px 0 9px}
+.market-plans article{
+ display:grid;align-items:center;gap:4px 20px;padding:12px 0;
+ grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;
+ grid-template-areas:"title dates edit" "source risk edit";border-top:1px solid var(--divider)
+}
+.market-plan-title{grid-area:title;display:flex;gap:5px 9px;align-items:center;flex-wrap:wrap}
+.market-plan-title strong{color:var(--dark);font-size:14px}
+.market-plan-dates{grid-area:dates;color:#30574a}
+.market-plan-source{grid-area:source}
+.market-plan-source a{color:#00654d;text-underline-offset:3px}
+.market-plan-risk{grid-area:risk}
+.market-plans .market-plan-risk[data-risk=care]{color:#89520d}
+.market-plans .market-plan-risk[data-risk=danger]{color:#a83d21}
+.market-plans article button{grid-area:edit}
+.market-plans summary{padding:7px 0;cursor:pointer;color:#08664d;font-weight:580}
+@media(max-width:800px){
+ .market-plans article{
+   grid-template-columns:minmax(0,1fr);gap:4px;
+   grid-template-areas:"title" "dates" "source" "risk" "edit"
+ }
+ .market-plans article button{justify-self:start}
+}

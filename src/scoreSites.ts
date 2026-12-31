@@ -1,4 +1,4 @@
-import {amount,canNegotiate,sizeStatus,compareFlow,linkShops,quoteWarning,today,unavailable,weekend,yuan,type Project,type Shop} from './project'
+import {amount,canNegotiate,sizeStatus,compareFlow,linkShops,quoteAlert,quoteWarning,today,unavailable,weekend,yuan,type Project,type Shop} from './project'
 import {projectYear} from './earnings'
 import {openingNumbers,reviewState} from './opening'
 import {cents,investmentBasis,meetsDeadline,ratio} from './businessMath'
@@ -99,9 +99,12 @@ function evaluate(p:Project,shop:Shop){
    else warnings.push(reason)
  }
  if(p.goals.strictPayback&&p.goals.months&&onTime==null&&!blocked.length)pending.push('回本期未能核实，请补齐投入与月租')
- if(shop.lease!=null&&meetsDeadline(investment,monthly,shop.lease)===false&&monthly!=null&&monthly>0)warnings.push('租期短于回本期')
+ const shortLease=shop.lease!=null&&meetsDeadline(investment,monthly,shop.lease)===false&&monthly!=null&&monthly>0
+ if(shortLease)warnings.push('租期短于回本期')
  if(shop.rivals!=null&&p.goals.maxRivals!=null&&shop.rivals>p.goals.maxRivals)warnings.push('同业数量超出目标')
- return {shop,negotiable:canNegotiate(p,shop),onTime,monthly,payback,estimated,needed:plan.needed,opening,blocked,pending,warnings}
+ const alert=quoteAlert(p,shop)
+ if(alert)warnings.unshift(alert)
+ return {shop,alert,negotiable:canNegotiate(p,shop,alert),onTime,monthly,payback,shortLease,downside:plan.downside,estimated,needed:plan.needed,opening,blocked,pending,warnings}
 }
 
 export function scoreSites(p:Project,d?:Data,bindings?:Record<string,string>){

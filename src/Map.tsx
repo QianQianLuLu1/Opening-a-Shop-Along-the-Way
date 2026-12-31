@@ -6,7 +6,7 @@ import {openMap,OnlineError,type MapViewport,type AMapSession} from './amap'
 import {buildScene,coord,pointAt,type Coordinate,type HeatScope} from './mapScene'
 import {nativeScene,labelPoints,indoorLayer,onIndoorRequest,type IndoorRequest,type NativeScene,type Track,type OverlayStatus} from './amapLayers'
 import {RouteWorkbench,type RouteFocus} from './RouteWorkbench'
-import {SceneDrawing,SceneLegend,TopicBar} from './SceneUI'
+import {MapSurface,SceneDrawing,SceneLegend,TopicBar} from './SceneUI'
 import {Explorer} from './Explorer'
 import {allPoints,Point,currentPlan,distance,profileFor,showRivals} from './types'
 import {pointSignature} from './scenarios'
@@ -80,18 +80,22 @@ function captionLayout(candidates:Point[],ids:string[],screen:(p:Point)=>Pair,wi
 function useDissolve<T extends {key:string}>(items:T[]){
  const previous=useRef(items)
  const reduced=useReducedMotion()
- const [exiting,setExiting]=useState<T[]>([])
- useLayoutEffect(()=>{
+ const [expiry,expire]=useState(0)
+ // Include departing keys in the very first commit. Recreating them one
+ // layout effect later loses their opacity when a toggle is reversed.
+ const removed=useMemo(()=>{
+   if(reduced||previous.current===items)return []
    const keys=new Set(items.map(item=>item.key))
-   const removed=previous.current.filter(item=>!keys.has(item.key))
+   return previous.current.filter(item=>!keys.has(item.key))
+ },[items,reduced,expiry])
+ useLayoutEffect(()=>{
    previous.current=items
-   if(!removed.length||reduced){setExiting(old=>old.length?[]:old);return}
-   setExiting(removed)
-   const timer=window.setTimeout(()=>setExiting([]),ms.fast+25)
+   if(!removed.length)return
+   const timer=window.setTimeout(()=>expire(t=>t+1),ms.fast+25)
    return ()=>clearTimeout(timer)
- },[items,reduced])
- return [...items.map(item=>({...item,leaving:false})),...exiting
-   .filter(old=>!items.some(item=>item.key===old.key)).map(item=>({...item,leaving:true}))]
+ },[items,removed])
+ return useMemo(()=>[...items.map(item=>({...item,leaving:false})),
+   ...removed.map(item=>({...item,leaving:true}))],[items,removed])
 }
 
 // All map layers read the same camera. A new gesture interrupts at the
@@ -181,6 +185,9 @@ export default function MapView(){
    searchButton.current?.focus({preventScroll:true})
  },[])
  const [indoor,setIndoor]=useState<IndoorRequest>()
+ const indoorCard=useExit(indoor)
+ const exitIndoor=useRef<HTMLButtonElement>(null)
+ const indoorKeyboard=useRef(false)
  const [floorStatus,setFloorStatus]=useState<'loading'|'ready'>('loading')
  const [labelsReady,setLabelsReady]=useState(false)
  const [session,setSession]=useState<AMapSession>()
@@ -378,6 +385,7 @@ export default function MapView(){
    return onIndoorRequest(request=>{
      const state=useApp.getState()
      if(state.mapEpoch!==mapEpoch||state.busy||state.pending||state.opening)return
+     indoorKeyboard.current=!!document.activeElement?.matches(':focus-visible')
      setMenu(false);setExploring(false)
      if(managerRef.current?.satellite(false))setSatellite(false)
      show()
@@ -386,6 +394,14 @@ export default function MapView(){
      setIndoor(request)
    })
  },[session,demo,mapEpoch,show])
+ useLayoutEffect(()=>{
+   if(!indoorKeyboard.current)return
+   if(indoor)exitIndoor.current?.focus({preventScroll:true})
+   else{
+     indoorKeyboard.current=false
+     if(view==='desk'&&!modal)searchButton.current?.focus({preventScroll:true})
+   }
+ },[indoor])
  useLayoutEffect(()=>{
    if(!session||!indoor)return
    const {map,buildings}=session
@@ -925,22 +941,20 @@ export default function MapView(){
   <button className="raised" aria-label="复位地图" disabled={!ready} onClick={overview}><LocateFixed size={19}/></button>
   <div className="raised"><button aria-label="放大地图" disabled={!ready} onClick={()=>zoom(1.25)}><Plus size={20}/></button><button aria-label="缩小地图" disabled={!ready} onClick={()=>zoom(.8)}><Minus size={20}/></button></div>
  </div>
- {!hideAnalysis&&(topic==='overview'?<div className="legend raised"><span><i className="dot pick"/>推荐点</span><span><i className="dot normal"/>候选点</span><span><i className="dot old"/>已有店</span>{layers.reach&&<span><i className="swatch"/>{demo?'4 分钟步行圈':'目的地新增覆盖'}</span>}</div>:
-   <SceneLegend key={topic} short={short} scene={scene} data={bundle} scope={scope} setScope={setScope} against={deltaAgainst} fallback={!demo&&!native.loca&&locaState!=='pending'}/>)}
- {trip&&!!legs.length&&<div className="route-key raised">
-   {highlight?<><i className="focus-line"/><span key={highlight.id} title={highlight.label}>{highlight.label}</span>
+ {!hideAnalysis&&<SceneLegend short={short} scene={scene} data={bundle} scope={scope} setScope={setScope}
+   reach={layers.reach} against={deltaAgainst} fallback={!demo&&!native.loca&&locaState!=='pending'}/>}
+ {trip&&(!!legs.length||saved)&&<MapSurface className="route-key raised" scene={!legs.length?'saved':highlight?.id??'whole'}>
+   {!legs.length?<span>仅显示三处点位 · 刷新轨迹会消耗额度</span>:
+    highlight?<><i className="focus-line"/><span key={highlight.id} title={highlight.label}>{highlight.label}</span>
      <button onClick={()=>setHighlight(undefined)} aria-label="显示整条路线">看全程</button></>:
      <><i/>经店路径{directPath&&<><i/>直达</>}{demo&&' · 合成路网'}</>}
- </div>}
- {trip&&saved&&!legs.length&&<div className="route-key raised">
-   <span>仅显示三处点位 · 刷新轨迹会消耗额度</span>
- </div>}
- {indoor&&<section className="indoor-card raised">
-  <Building2 size={18}/>
-  <div><b>{indoor.point.name}</b>
+ </MapSurface>}
+ {indoorCard.item&&<section className={'indoor-card raised'+(indoorCard.closing?' map-out':'')} aria-hidden={indoorCard.closing||undefined}>
+  {floorStatus==='loading'?<Spinner size={18}/>:<Building2 size={18}/>}
+  <div><b>{indoorCard.item.point.name}</b>
     <small role="status"><ChangeMark value={floorStatus}>{floorStatus==='loading'?'正在核实场馆和楼层…':
-      '室内图 · '+(indoor.indoor.floor==null?'楼层待核':indoor.indoor.truefloor??'楼层索引 '+indoor.indoor.floor)+' · 通行请实勘'}</ChangeMark></small></div>
-  <button aria-label="退出室内地图" onClick={()=>{setIndoor(undefined);fit()}}><X size={16}/></button>
+      '室内图 · '+(indoorCard.item.indoor.floor==null?'楼层待核':indoorCard.item.indoor.truefloor??'楼层索引 '+indoorCard.item.indoor.floor)+' · 通行请实勘'}</ChangeMark></small></div>
+  <button ref={exitIndoor} disabled={indoorCard.closing} aria-label="退出室内地图" onClick={()=>{setIndoor(undefined);fit()}}><X size={16}/></button>
  </section>}
  {demo&&<span className="map-credit"><Navigation size={11} fill="currentColor"/> 合成路网示意 · 非实测地图</span>}
  </div>

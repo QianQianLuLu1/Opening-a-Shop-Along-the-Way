@@ -1,11 +1,11 @@
-import {lazy,Suspense,useEffect,useLayoutEffect,useRef,useState} from 'react'
+import {lazy,Suspense,useEffect,useLayoutEffect,useMemo,useRef,useState,type ChangeEvent} from 'react'
 import {ArrowLeft,ArrowRight,Check,Database,MapPinned,Settings2,Sparkles,X} from 'lucide-react'
-import {availabilityLabels,newProject,readPreferences,required,targets,operatingFields,validateOps,yuan,type Project,type Listing} from './project'
-import {selectSite,startStudy,useProjects} from './projectStore'
+import {availabilityLabels,newProject,readPreferences,required,targets,operatingFields,validateOps,yuan,type Project,type Listing,type Priority} from './project'
+import {startStudy,useProjects} from './projectStore'
 import {api,standAlone,useApp} from './store'
 import {profiles,type Industry} from './types'
 import {parseBrief,type Brief,type IntentResponse} from './selectionIntent'
-import {createStudy,discoverAreas,referenceNames,sameCity,type Criteria,type Option,type SearchAreas} from './selectionAreas'
+import {createStudy,discoverAreas,localAreas,referenceNames,sameCity,type Criteria,type Option,type SearchAreas} from './selectionAreas'
 import {demoStudy,exampleCriteria} from './selectionDemo'
 import {AreaGrid} from './AreaGrid'
 import {rentAdvice,shopFinance,type Operations} from './businessMath'
@@ -15,8 +15,10 @@ import {queryFeeds,type Feed} from './selectionFeeds'
 import VisitPlan from './VisitPlan'
 import {ChangeMark,PanelMotion,Reveal,Spinner,StateSwap,useActivity} from './Feedback'
 import {SurfaceDialog} from './MotionUI'
+import './advancedCriteria.css'
 
 const LeadEditor=lazy(()=>import('./Listings').then(m=>({default:m.LeadEditor})))
+const IndustryAdvisor=lazy(()=>import('./IndustryAdvisor'))
 
 const SourceManager=lazy(()=>import('./SourceManager'))
 type Target={host:string,model:string,revision:string,enabled:boolean}
@@ -24,6 +26,12 @@ type Result={criteria:Criteria,items:Project[],options?:Option[],warning?:string
 const initial=(v:Brief)=>({city:v.city??'',industry:v.industry??'',count:String(v.count??1),cash:String(v.cash??''),
   budget:String(v.budget??''),months:String(v.months??''),names:v.areas?.join('、')??'',district:v.district??'',
   minArea:String(v.minArea??''),maxArea:String(v.maxArea??''),investment:String(v.investment??'')})
+const extraKeys=['district','names','minArea','maxArea','investment'] as const
+type ExtraKey=typeof extraKeys[number]
+function extraSummary({district,names,minArea,maxArea,investment}:ReturnType<typeof initial>){
+ const size=minArea&&maxArea?(minArea===maxArea?minArea:minArea+'–'+maxArea):minArea?'至少 '+minArea:maxArea?'至多 '+maxArea:''
+ return [district.trim(),names.trim(),size&&size+' ㎡',investment&&'单店投入 '+yuan(Number(investment))].filter(Boolean).join(' · ')
+}
 
 function Sources({p,notice,lead,accept,cancel}:{p?:Project,notice:boolean,lead?:Listing,accept:(p:Project)=>void,cancel:()=>void}){
  return <SurfaceDialog active={!!p} onDismiss={cancel} labelledBy="v8-import" scene="source" className="v5-dialog">
@@ -42,7 +50,11 @@ export default function SelectionWizard({text,demo,back}:{text:string,demo:boole
  const config=useApp(s=>s.config)
  const [brief,read]=useState(()=>parseBrief(text))
  const [form,set]=useState(()=>initial(brief))
+ const [expanded,expand]=useState(()=>extraKeys.some(k=>form[k]!==''))
+ const [issue,flag]=useState<{field:ExtraKey,message:string}>()
+ const extras=useRef<HTMLDetailsElement>(null)
  const [online,connect]=useState(false),[strict,filter]=useState(false)
+ const [priority,prefer]=useState<Priority>('profit')
  const [notice,paste]=useState(false)
  const [editing,edit]=useState<Listing>()
  const [limit,more]=useState(10)
@@ -58,7 +70,8 @@ export default function SelectionWizard({text,demo,back}:{text:string,demo:boole
  const edited=useRef(new Set<string>())
  const heading=useRef<HTMLHeadingElement>(null)
  const ready=Boolean(config?.live)&&!standAlone
- const available=Object.values(projects).map(x=>x.value).filter(x=>!x.demo&&sameCity(x.city,form.city))
+ const available=useMemo(()=>Object.values(projects).map(x=>x.value).filter(x=>!x.demo&&sameCity(x.city,form.city)),[projects,form.city])
+ const localEvidence=useMemo(()=>draft&&sameCity(draft.city,form.city)?[draft,...available]:available,[draft,form.city,available])
  const local=referenceNames(form.city)
  const {districts}=regionInfo(form.city)
  const defaults=Object.hasOwn(profiles,form.industry)?profiles[form.industry as Industry]:undefined
@@ -79,16 +92,33 @@ export default function SelectionWizard({text,demo,back}:{text:string,demo:boole
    set(prev=>({...prev,budget:''}))
  }
  function change(k:keyof typeof form,value:string){
-   if(k==='industry')setOverrides({})
+   if(k==='industry'&&value!==form.industry)setOverrides({})
    if(k==='city'&&!sameCity(value,form.city)){
      edited.current.add('district');edited.current.add('names')
      set(prev=>({...prev,district:'',names:''}))
    }
-   edited.current.add(k);set(prev=>({...prev,[k]:value}));fail('')
+   edited.current.add(k);set(prev=>({...prev,[k]:value}));fail('');flag(undefined)
  }
+ function extraInput(name:ExtraKey){
+   const invalid=issue?.field===name
+   return {name,value:form[name],onChange:(e:ChangeEvent<HTMLInputElement>)=>change(name,e.target.value),
+     'aria-invalid':invalid||undefined,'aria-describedby':invalid?'extra-issue':undefined}
+ }
+ function showIssue(field:ExtraKey,message:string){
+   expand(true)
+   flag({field,message})
+ }
+ useLayoutEffect(()=>{
+   if(!issue||busy)return
+   const input=extras.current?.querySelector<HTMLInputElement>('input[name="'+issue.field+'"]')
+   input?.focus({preventScroll:true})
+   input?.scrollIntoView({block:'center'})
+ },[issue,busy])
  function update(next:IntentResponse){
    read(next.intent)
    const fields=initial(next.intent)
+   // Only newly recognized details should reopen a section the user closed.
+   if(extraKeys.some(k=>fields[k]!==''&&fields[k]!==form[k]&&!edited.current.has(k)))expand(true)
    set(prev=>({...fields,...Object.fromEntries(Object.entries(prev).filter(([k])=>edited.current.has(k)))}))
    info(next.warning||(next.source==='model'?'已用模型补充识别，手动修改的条件已保留。':''))
  }
@@ -108,7 +138,7 @@ export default function SelectionWizard({text,demo,back}:{text:string,demo:boole
  },[result])
  function begin(message:string,ms=25000){
    ctrl.current?.abort();ctrl.current=new AbortController()
-   wait(message);fail('');verify(undefined)
+   wait(message);fail('');flag(undefined);verify(undefined)
    return {request:ctrl.current,signal:AbortSignal.any([ctrl.current.signal,AbortSignal.timeout(ms)])}
  }
  function cancel(){
@@ -156,10 +186,21 @@ export default function SelectionWizard({text,demo,back}:{text:string,demo:boole
      if(!Object.hasOwn(profiles,form.industry))throw Error('请选择经营业态')
      const {budget,count,goals}=targets({...form,budget:budgetLabel,limit:180,strictPayback:strict})
      if(count<1)throw Error('开店数量应在 1 到 4 家之间')
-     const preferences=readPreferences(form)
-     const criteria:Criteria={city,industry:form.industry as Industry,budget,count,...goals,...preferences,
+     let preferences
+     try{preferences=readPreferences(form)}catch(e){
+       // A reversed range is the only validation error spanning two fields.
+       const field=extraKeys.find(k=>{
+         try{readPreferences({[k]:form[k]});return false}catch{return true}
+       })
+       return showIssue(field??'maxArea',(e as Error).message)
+     }
+     const criteria:Criteria={city,industry:form.industry as Industry,budget,count,...goals,...preferences,priority,
        budgetOrigin:automatic?'guidance':'entered',ops:validateOps(parameters)}
      const requested=form.names.split(/[,，、;；\n]/).map(x=>x.trim()).filter(Boolean)
+     // Validate hand-entered names before spending any external query quota.
+     if(requested.length)try{localAreas(criteria,[],requested)}catch(e){
+       return showIssue('names',(e as Error).message)
+     }
      const search:SearchAreas|undefined=online&&ready?query=>api('amap/search',query,signal):undefined
      const selected=feeds.filter(f=>sources.some(s=>JSON.stringify(s)===JSON.stringify(f.profile)))
      selectFeeds([])
@@ -178,13 +219,15 @@ export default function SelectionWizard({text,demo,back}:{text:string,demo:boole
    if(!result||saving)return
    save({area,lead});fail('')
    try{
-     const items=result.items.map(p=>p.area===area&&lead&&!p.shops.some(s=>s.id===lead.id)?addCandidate(p,lead):p)
-     await startStudy(items,area)
-     if(lead)selectSite(lead.id)
+     const items=result.items.map(p=>{
+       const item=p.area===area&&lead&&!p.shops.some(s=>s.id===lead.id)?addCandidate(p,lead):p
+       return {...item,selection:{...item.selection!,priority}}
+     })
+     await startStudy(items,area,lead?.id)
    }
    catch(e){fail((e as Error).message);save(undefined)}
  }
- const c=result?.criteria
+ const c=result&&{...result.criteria,priority}
  const step=result?1:0
  return <div className="v8-step">
    <div className="v8-progress">
@@ -203,7 +246,7 @@ export default function SelectionWizard({text,demo,back}:{text:string,demo:boole
      {result.warning&&<p className="v5-warn" role="status">{result.warning}</p>}
      {error&&<p role="alert" className="v5-warn">{error}</p>}
      {saving&&<p className="v8-saving" role="status">正在保存商圈项目…</p>}
-     <VisitPlan criteria={c} items={result.items} options={result.options} originals={result.evidence??[]}
+     <VisitPlan criteria={c} onPriority={prefer} items={result.items} options={result.options} originals={result.evidence??[]}
        saving={saving} choose={choose} receipts={result.receipts} revise={()=>{display(undefined);importData(true)}}/>
      <h2 className="v9-compare-title">商圈资料对比</h2>
      <AreaGrid areas={result.items[0].selection!.areas} industry={c.industry} budget={c.budget} demo={demo}
@@ -219,7 +262,15 @@ export default function SelectionWizard({text,demo,back}:{text:string,demo:boole
        <button className="v5-btn main" onClick={()=>void model(target)}>确认发送本次需求</button></div>
     </div>}</Reveal>
     {note&&<p className="v8-note" role="status">{note}</p>}
-    <form className="v8-criteria v7-shell" onSubmit={e=>{e.preventDefault();void compare()}}>
+    <form className="v8-criteria v7-shell" onSubmit={e=>{e.preventDefault();void compare()}}
+     onInvalid={e=>{
+       const input=e.target
+       if(!(input instanceof HTMLInputElement))return
+       // A bad input can also blank the automatic rent. Focus the cause first.
+       if(input.name==='budget'&&automatic&&e.currentTarget.querySelector('details input:invalid'))e.preventDefault()
+       const section=input.closest('details')
+       if(section)section.open=true
+     }}>
      <fieldset disabled={!!busy}>
       <div className="v8-fields">
        <label>城市<input list="v9-cities" aria-label="城市" required maxLength={80} value={form.city} onChange={e=>change('city',e.target.value)} placeholder="如 杭州"/></label>
@@ -228,19 +279,25 @@ export default function SelectionWizard({text,demo,back}:{text:string,demo:boole
         {Object.entries(profiles).map(([id,profile])=><option key={id} value={id}>{profile.store}</option>)}</select></label>
        <label>开店数量<input type="number" aria-label="开店数量" required min={1} max={4} step={1} value={form.count} onChange={e=>change('count',e.target.value)}/></label>
        <label>可用资金（元）<input type="number" aria-label="可用资金（元）" min={0} step=".01" placeholder="可暂时留空" value={form.cash} onChange={e=>change('cash',e.target.value)}/></label>
-       <label>月租预算（元）<input type="number" aria-label="月租预算（元）" aria-describedby="v8-budget-note" required min={0} step=".01" value={budgetLabel} placeholder="填写预算" onChange={e=>change('budget',e.target.value)}/></label>
+       <label>月租预算（元）<input type="number" name="budget" aria-label="月租预算（元）" aria-describedby="v8-budget-note" required min={0} step=".01" value={budgetLabel} placeholder="填写预算" onChange={e=>change('budget',e.target.value)}/></label>
        <label>目标回本期（月）<input type="number" aria-label="目标回本期（月）" min={1} max={1200} step={1} placeholder="可暂时留空" value={form.months} onChange={e=>change('months',e.target.value)}/></label>
       </div>
       <datalist id="v9-cities">{cityList.map(x=><option value={x} key={x}/>)}</datalist>
       <datalist id="v9-districts">{districts.map(x=><option value={x} key={x}/>)}</datalist>
+      <Suspense fallback={<p className="v8-pending" role="status"><Spinner/>正在加载业态比较…</p>}>
+        <IndustryAdvisor city={form.city} industry={form.industry as Industry|''} count={count}
+          budget={automatic||form.budget===''?undefined:Number(form.budget)}
+          cash={form.cash===''?undefined:Number(form.cash)} investment={form.investment===''?undefined:investment}
+          months={form.months===''?undefined:months} projects={localEvidence} onChoose={kind=>change('industry',kind)}/>
+      </Suspense>
       <div className="v9-rent" id="v8-budget-note">
        <div className="v9-heading">
         <strong>{automatic?'建议总月租上限':'已指定总月租上限'}　<ChangeMark value={budgetLabel}>{automatic?advice?.budget!=null?yuan(advice.budget):'请手动填写':budgetLabel?yuan(Number(budgetLabel)):'待填写'}</ChangeMark></strong>
         {!automatic&&advice?.budget!=null&&<button type="button" className="v5-text" onClick={useAdvice}>采用建议 {yuan(advice.budget)}</button>}
        </div>
        <p>{!advice?'请核对业态、店数、经营参数和回本条件。':advice.each==null?'当前假设下没有可行的租金建议，请调整经营参数或目标。':
-        '按预计订单的 80% 保本，单店可承担月租 '+yuan(advice.stress)+'。'+(advice.payback!=null?'满足回本目标的上限为 '+yuan(advice.payback)+'，取较低值。':form.months?'补充单店投入后可计入回本目标。':'')}
-        一次性投入不含可退押金和周转金，可用资金需覆盖这些支出。多店共用总预算。</p>
+        '按预计订单的 80% 保本，单店可承担月租 '+yuan(advice.stress)+'。'+(advice.payback!=null?'满足回本目标的上限为 '+yuan(advice.payback)+'，取较低值。':form.months?'在「更多选址条件」中补充单店投入后可计入回本目标。':'')}
+        {count>1&&'多店共用总预算。'}</p>
        {months>0&&<label className="v9-check"><input type="checkbox" checked={strict} onChange={e=>filter(e.target.checked)}/>仅推荐能按期回本的铺位，资料不全时待核实</label>}
        <details className="v9-assumptions">
         <summary>查看并调整经营假设{ops?'　日均 '+ops.orders+' 单 · 客单价 '+yuan(ops.price):''}</summary>
@@ -252,16 +309,21 @@ export default function SelectionWizard({text,demo,back}:{text:string,demo:boole
         <p>业态预设仅供试算。请按实际定价、原料、人工和营业天数调整。切换业态时恢复对应预设。</p>
        </details>
       </div>
-      <div className="v9-limits">
-       <label>区县<input aria-label="区县" list="v9-districts" maxLength={40} placeholder="全市" value={form.district} onChange={e=>change('district',e.target.value)}/></label>
-       <label>最小面积（㎡）<input aria-label="最小面积（㎡）" type="number" min=".01" max="1000000" step=".01" placeholder="不限" value={form.minArea} onChange={e=>change('minArea',e.target.value)}/></label>
-       <label>最大面积（㎡）<input aria-label="最大面积（㎡）" type="number" min=".01" max="1000000" step=".01" placeholder="不限" value={form.maxArea} onChange={e=>change('maxArea',e.target.value)}/></label>
-       <label>单店一次性投入（元）<input aria-label="单店一次性投入（元）" type="number" min={0} max={2e10} step=".01" placeholder="可暂留空" value={form.investment} onChange={e=>change('investment',e.target.value)}/></label>
-      </div>
-      <div className="v8-names">
-       <label>备选商圈<input aria-label="备选商圈" maxLength={246} placeholder={local.length?'如 '+local.join('、'):'最多 3 个，用逗号分隔'} value={form.names} onChange={e=>change('names',e.target.value)}/></label>
-       <p>可填 1 至 3 个商圈或地标。留空时优先用本机同城资料。{available.length?'已有 '+available.length+' 个同城实勘项目。':''}区划参考截至 2023 年，请核对现名。</p>
-      </div>
+      <details ref={extras} className="advanced-criteria" open={expanded} onToggle={e=>expand(e.currentTarget.open)}>
+       <summary aria-label="更多选址条件" aria-describedby="extra-summary">更多选址条件
+        <small id="extra-summary">{expanded?'均可留空':issue?.message||extraSummary(form)||'可选填区县、商圈、面积和单店投入'}</small>
+       </summary>
+       <div className="extra-fields">
+        <label>区县<input aria-label="区县" list="v9-districts" maxLength={40} placeholder="全市" {...extraInput('district')}/></label>
+        <label>备选商圈<input aria-label="备选商圈" maxLength={246} placeholder={local.length?'如 '+local.join('、'):'最多 3 个，用逗号分隔'} {...extraInput('names')}/></label>
+        <p>可填 1 至 3 个商圈或地标，用逗号分隔。留空时优先用本机同城资料。{available.length?'已有 '+available.length+' 个同城实勘项目。':''}区划参考截至 2023 年，请核对现名。</p>
+        <label>最小面积（㎡）<input aria-label="最小面积（㎡）" type="number" min=".01" max="1000000" step=".01" placeholder="不限" {...extraInput('minArea')}/></label>
+        <label>最大面积（㎡）<input aria-label="最大面积（㎡）" type="number" min=".01" max="1000000" step=".01" placeholder="不限" {...extraInput('maxArea')}/></label>
+        <label>单店一次性投入（元）<input aria-label="单店一次性投入（元）" type="number" min={0} max={2e10} step=".01" placeholder="可暂留空" {...extraInput('investment')}/></label>
+        <p>一次性投入不含可退押金和周转金，可用资金需覆盖这些支出。</p>
+       </div>
+       {issue&&<p className="v5-warn" role="alert" id="extra-issue">{issue.message}</p>}
+      </details>
       {sources.length>0&&<div className="v9-feeds">
        <strong>比较时查询授权接口</strong>
        <p>本次最多选 4 个。仅向勾选的接口发送对应参数和令牌。令牌随本次请求清除，可能消耗接口额度。</p>

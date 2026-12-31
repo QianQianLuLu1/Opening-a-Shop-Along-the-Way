@@ -1,8 +1,10 @@
 import {useState} from 'react'
+import {ChangeMark} from './Feedback'
 import {Calculator,Check,FileCheck2,PenLine} from 'lucide-react'
 import {checkHelp,checkNames,checkStates,openingNumbers,reviewState,type Checks} from './opening'
 import {amount,canNegotiate,withOpeningChecks,readShop,today,yuan,type Project,type Shop} from './project'
 import {openDialog,saveProject,say,selectSite} from './projectStore'
+import Preparation from './Preparation.tsx'
 
 // Desktop drafts live only as long as the corresponding shop. The phone
 // stores its drafts transactionally with the other field observations.
@@ -20,7 +22,7 @@ export function OpeningChecks({p,site,onSave,busy,draft,onDraft}:CheckProps){
  const [error,fail]=useState('')
  const {keys,failed,pending}=reviewState(p,{...site,checks:entries})
  const dirty=JSON.stringify(entries)!==JSON.stringify(site.checks??{})
- return <section className="v5-panel v7-checks v7-shell">
+ return <><section className="v5-panel v7-checks v7-shell">
   <div className="v5-line"><h2><FileCheck2 size={19}/> 开店核查</h2>
     {!onSave&&<select aria-label="核查铺位" value={site.id} onChange={e=>selectSite(e.target.value)}>
       {p.shops.map(s=><option value={s.id} key={s.id}>{s.id} · {s.name}</option>)}</select>}
@@ -47,7 +49,7 @@ export function OpeningChecks({p,site,onSave,busy,draft,onDraft}:CheckProps){
     const rec=entries[k],status=rec?.status??'pending'
     const patch=(v:Partial<NonNullable<Checks[typeof k]>>)=>change({...entries,[k]:{status,...rec,...v,date:today()}})
     return <div key={k} className={'v7-check '+status}>
-      <div><b>{checkNames[k]}</b><p>{checkHelp[k]}</p></div>
+      <div><b><ChangeMark value={status}>{checkNames[k]}</ChangeMark></b><p>{checkHelp[k]}</p></div>
       <select value={status} aria-label={checkNames[k]} onChange={e=>patch({status:e.target.value as typeof status})}>
         {Object.entries(checkStates).map(([v,t])=><option value={v} key={v}>{t}</option>)}</select>
       <label><input aria-label={checkNames[k]+'核查依据'} placeholder="核查依据或待办" maxLength={160} value={rec?.note??''} onChange={e=>patch({note:e.target.value})}/>
@@ -61,6 +63,9 @@ export function OpeningChecks({p,site,onSave,busy,draft,onDraft}:CheckProps){
    </div>
   </form>
  </section>
+ {!onSave&&(dirty?<p className="v5-note">保存或撤销上方核查草稿后，可继续管理开店筹备进度。</p>:
+    <Preparation key={p.id+site.id} p={p} s={site}/>)}
+ </>
 }
 export function OpeningTool({p,site,rent}:{p:Project,site:Shop,rent:boolean}){
  const [input,set]=useState<Record<string,string>>({})
@@ -99,14 +104,14 @@ export function OpeningTool({p,site,rent}:{p:Project,site:Shop,rent:boolean}){
      <div className="v5-actions"><button disabled={!s} className="v5-btn main" type="submit">{rent?'保存谈租目标':'保存转化率参数'}</button>{saved&&<span role="status">已保存</span>}</div>
     </form>
     <div className="v7-result" aria-live="polite">
-     {n&&s?(rent&&!canNegotiate(p,s)?<p>暂停谈租。请先核对出租状态和开店条件。</p>:rent?<><span>建议月租上限</span><strong>{n.incomplete?'待补充投入':n.offer==null?'免租仍未达标':yuan(n.offer)}</strong>
+     {n&&s?(rent&&!canNegotiate(p,s)?<p>暂停谈租。请先核对出租状态和开店条件。</p>:rent?<><span>建议月租上限</span><strong><ChangeMark value={n.offer??'unknown'}>{n.incomplete?'待补充投入':n.offer==null?'免租仍未达标':yuan(n.offer)}</ChangeMark></strong>
        <p>{n.incomplete?'请在单店参数中补齐装修、设备、加盟和转让费。':n.offer==null?'先核对成本、订单与目标，再决定是否继续谈租。':n.reduce==null?'补充月租可测算降租幅度。':n.reduce>0?'每月至少需降租 '+yuan(n.reduce)+'。建议以同类铺位报价为依据，先谈固定租金，再确认物业费与递增条款。':'当前报价在目标内。建议确认租期、免租期和续租涨幅。'}</p>
        <div className="v5-kv">保本月租上限<b>{yuan(n.maxRent)}</b></div>
        <div className="v5-kv">按目标结余<b>{yuan(n.incomeCap)}</b></div>
        <div className="v5-kv">{n.months?n.months+' 个月回本':'回本期限'}<b>{n.months?yuan(n.paybackCap):'未设限'}</b></div>
        <div className="v5-kv">项目月租预算<b>{yuan(p.budget)}</b></div>
       </>:<><span>保本所需到店成交率</span>
-       <strong>{n.conversion==null?'待测算':n.conversion>0&&n.conversion<.01?'低于 0.01%':amount(n.conversion)+'%'}</strong>
+       <strong><ChangeMark value={n.conversion??'unknown'}>{n.conversion==null?'待测算':n.conversion>0&&n.conversion<.01?'低于 0.01%':amount(n.conversion)+'%'}</ChangeMark></strong>
        <p>{s.rent==null?'请先补充月租。':n.breakEven==null?'单均贡献不为正，无法按订单保本。':s.passers==null?'请补测完整营业日门前客流。':!s.passers?'全天客流为 0，无法计算成交率。':s.delivery==null?'请填写外卖日单量，没有请填 0。':n.conversion!>100?'所需订单数超过经过人次，请复核客流、外卖和成本。':'每天需从 '+amount(s.passers)+' 人次中获得 '+amount(n.walkIn)+' 单到店消费。'}</p>
        {s.delivery!=null&&s.delivery>(s.orders??p.ops.orders)&&<p className="v5-warn">外卖单量超过预计总订单，请核对单店参数。</p>}
        <div className="v5-kv">每日保本单量<b>{amount(n.breakEven)}</b></div>

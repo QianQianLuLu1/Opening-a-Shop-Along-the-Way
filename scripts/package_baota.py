@@ -6,7 +6,7 @@ from pathlib import Path
 from scripts.package_windows import ROOT, check_credentials, files, staged_output, web_notices, write_zip
 
 
-OUTPUT = ROOT / "deliverables" / "V9" / "顺路开店-V9-宝塔部署版.zip"
+OUTPUT = ROOT / "deliverables" / "V10" / "顺路开店-V10-宝塔部署版.zip"
 MODULES = ("__init__", "advisor", "amap", "amap_config", "context", "data_sources", "planning", "selection", "engine", "key_store",
            "llm_config", "llm_transport", "inspection", "main", "models", "money", "profiles", "providers", "sample", "team", "webdav")
 EXAMPLE = """# 默认监听 localhost:8000。更改端口时同步更新宝塔项目和所用的 Nginx 代理配置。

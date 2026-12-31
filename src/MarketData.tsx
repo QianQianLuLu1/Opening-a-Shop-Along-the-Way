@@ -1,16 +1,46 @@
 import {useRef,useState} from 'react'
+import {ReorderGroup,StateSwap} from './Feedback'
 import {Download,FileUp,Plus} from 'lucide-react'
 import {amount,applyListings,availabilityLabels,csvFile,listingPreview,listingTemplate,type ListingPreview,type Project,yuan} from './project'
 import {openDialog,saveProject,say} from './projectStore'
 import {download} from './projectReport'
 
 import {publicReferences} from './sourceData'
-import {sameMarket,insertRow} from './project'
+import {sameMarket,insertRow,today} from './project'
 import {standAlone} from './store'
 import {useBound} from './projectStore'
 import {type Data,distance} from './types'
+import {planNotices,planNote} from './marketPlans'
+import './marketPlans.css'
+
+function PlanningNotices({p}:{p:Project}){
+ const notices=planNotices(p,today())
+ if(!notices.length)return <p className="market-plan-hint">有地铁、新住宅或商业项目的公告时，可在「添加商圈数据」中记录规划事项、建设状态和预计落地日期。</p>
+ function entry({row,expected,warning,conflict}:typeof notices[number]){
+   const tone=conflict?'care':row.planStage==='已取消'?'danger':row.planStage==='已延期'?'care':
+     row.verified&&row.planStage==='已落地'?'clear':'unknown'
+   return <article key={row.id}>
+     <div className="market-plan-title">
+       <span className={'v5-pill '+tone}>{row.planStage}</span>
+       <strong>{row.planName}</strong>
+       <small>{row.planKind} · {row.scope}</small>
+     </div>
+     <div className="market-plan-dates">公告 {row.date} · {expected}</div>
+     <p className="market-plan-source">来源 {row.source} {row.sourceUrl&&<a href={row.sourceUrl} target="_blank" rel="noopener noreferrer">查看原文</a>} · {row.verified?'已核实':'待核实'}</p>
+     <p className="market-plan-risk" data-risk={tone}>{warning}</p>
+     <button className="v5-text" aria-label={'核对公告 '+row.planName+' '+row.source} onClick={()=>openDialog('market',row.id)}>核对公告</button>
+   </article>
+ }
+ return <section className="market-plans" aria-label="规划事项">
+   <h3>规划事项 <small>{notices.length} 条最新公告{p.demo?' · 模拟资料':''}</small></h3>
+   <p>{planNote}</p>
+   {notices.slice(0,3).map(entry)}
+   {notices.length>3&&<details><summary>其余 {notices.length-3} 条公告</summary>{notices.slice(3).map(entry)}</details>}
+ </section>
+}
 
 export function MarketPanel({p,d}:{p:Project,d:Data}){
+ const ordered=[...p.markets].sort((a,b)=>b.date.localeCompare(a.date))
  const references=p.demo?[]:publicReferences(p.city)
  const links=useBound(p,d)
  const nearby=p.shops.flatMap(x=>{
@@ -29,6 +59,7 @@ export function MarketPanel({p,d}:{p:Project,d:Data}){
     </div>
   </div>
   <p>记录商圈内的居住、办公、消费和分时客流情况。请使用授权汇总资料，比较时先核对范围、日期与统计时段。</p>
+  <PlanningNotices p={p}/>
   {!p.demo&&<div className="v7-reference">
     <div className="v7-sources-row">
       <b>{p.city} · 公开资料</b>
@@ -47,7 +78,7 @@ export function MarketPanel({p,d}:{p:Project,d:Data}){
         </div>
         <button className="v5-btn" disabled={added} onClick={()=>{
            try{saveProject(insertRow(p,'markets',row));say('已作为城市参考记录保存')}catch(e){say((e as Error).message,'error')}
-        }}>{added?'已导入':'导入城市参考'}</button>
+        }}><StateSwap stateKey={Number(added)}>{added?'已导入':'导入城市参考'}</StateSwap></button>
       </div>
     })}
     {!references.length&&<p>本地公开参考中暂无匹配城市，可通过上方入口补充资料。</p>}
@@ -56,14 +87,17 @@ export function MarketPanel({p,d}:{p:Project,d:Data}){
     {nearby.map(({shop,list},i)=><p key={i}>{shop} · {list.length} 处　{list.slice(0,10).join('、')}{list.length>10?'…':''}</p>)}
     <p>受查询范围和返回数量限制，仅用于核实，不计为人流量。</p></details>}
   {p.markets.length===0?<p className="v5-note">暂未录入商圈数据。高德提供地点与步行路线，人口和消费水平需要单独核实。</p>:
-    <div className="v5-scroll"><table><thead><tr>{['统计范围','日期与来源','常住人口','办公人口','均次消费','客流人次','统计时段','商业配套与自定义指标','操作'].map(x=><th key={x}>{x}</th>)}</tr></thead>
-      <tbody>{[...p.markets].sort((a,b)=>b.date.localeCompare(a.date)).map(row=><tr key={row.id}>
+    <div className="v5-scroll"><table><thead><tr>{['统计范围','日期与来源','常住人口','办公人口','均次消费','客流人次','统计时段','商业配套、规划与自定义指标','操作'].map(x=><th key={x}>{x}</th>)}</tr></thead>
+      <ReorderGroup as="tbody" order={ordered.map(row=>row.id)}>{ordered.map(row=><tr key={row.id} data-order-id={row.id}>
         <td>{row.scope}<br/><small>{row.verified?'已核实':'待核实'}</small></td><td>{row.date}<br/>{row.source} {row.sourceUrl&&<a href={row.sourceUrl} target="_blank" rel="noopener noreferrer">原文</a>}</td><td>{amount(row.residents)}</td><td>{amount(row.workers)}</td>
         <td>{yuan(row.spend)}</td><td>{amount(row.people)}</td><td>{row.period??'—'}</td>
-        <td className="v7-indicators">{row.amenities}{row.extra?.map(k=><div key={k.name}>{k.name} {k.value.toLocaleString('zh-CN',{maximumFractionDigits:4})} {k.unit}</div>)}{!row.amenities&&!row.extra?.length&&'—'}</td>
+        <td className="v7-indicators">
+          {row.planName&&<div>{row.planName} · {row.planStage}</div>}
+          {row.amenities}{row.extra?.map(k=><div key={k.name}>{k.name} {k.value.toLocaleString('zh-CN',{maximumFractionDigits:4})} {k.unit}</div>)}{!row.amenities&&!row.extra?.length&&!row.planName&&'—'}
+        </td>
         <td><div className="v5-actions"><button className="v5-text" onClick={()=>openDialog('market',row.id)}>编辑</button>
         <button className="v5-text" onClick={()=>openDialog('remove',row.id,'markets')}>移除</button></div></td>
-      </tr>)}</tbody></table></div>}
+      </tr>)}</ReorderGroup></table></div>}
    <p className="v5-endnote">在「分时客流」记录铺位门前的 15 分钟实测，商圈汇总数据不会替代实测或自动换算成订单。</p>
  </section>
 }

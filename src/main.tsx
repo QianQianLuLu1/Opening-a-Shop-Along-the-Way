@@ -6,11 +6,11 @@ import {currentPlan,profileFor,duration,label,money,existingSummary} from './typ
 import {useApp,ui,standAlone} from './store'
 import MapView from './Map'
 import Modals from './Modals'
-import {segment,useReducedMotion,useIndicator} from './motion'
+import {segment,useReducedMotion,useIndicator,useSurfaceTransition} from './motion'
 import {AnimatedNumber as NumberTween, Notice, PlanChange, ResultLayout, useExit, useNavigationMotion} from './MotionUI'
 import {FeedbackProvider,Spinner,StateSwap,TaskProgress} from './Feedback'
 import {WorkspaceFailure,AnalysisView,ResultsSkeleton} from './LoadingViews'
-import {DecisionTour,FieldDialog,HistorySummary,MobilePivot,PivotCard,SessionTools} from './Pivot'
+import {DecisionTour,HistorySummary,MobilePivot,PivotCard,SessionTools} from './Pivot'
 import {yuan} from './scenarios'
 import './style.css'
 import './motion.css'
@@ -75,7 +75,7 @@ function Chat(){
  const lastMessages=useRef(messages)
  const scrolling=useRef(false)
  const reduced=useReducedMotion()
- const jump=()=>{
+ const jump=(focus=false)=>{
    const box=thread.current,answer=reply.current
    if(!box||!answer||!box.clientHeight)return
    setUnread(false)
@@ -84,6 +84,7 @@ function Chat(){
    // show the follow-up actions without scrolling its question off screen.
    const top=answer.getBoundingClientRect().top-box.getBoundingClientRect().top+box.scrollTop
    const target=Math.max(0,Math.min(top-56,box.scrollHeight-box.clientHeight))
+   if(focus)answer.focus({preventScroll:true})
    scrolling.current=!reduced&&Math.abs(target-box.scrollTop)>1
    box.scrollTo({top:target,behavior:scrolling.current?'smooth':'instant'})
  }
@@ -157,7 +158,7 @@ function Chat(){
     <div aria-live="polite" aria-relevant="additions text">
     {messages.map(({q,a,error},i)=><React.Fragment key={i}>
       <div className="user-bubble chat-in">{q}</div>
-      <div ref={i===messages.length-1?reply:null} className={'answer chat-in'+(error?' reply-error':'')}><div className="assistant-name"><Sparkles size={16}/>顺路助手</div>
+      <div tabIndex={-1} ref={i===messages.length-1?reply:null} className={'answer chat-in'+(error?' reply-error':'')}><div className="assistant-name"><Sparkles size={16}/>顺路助手</div>
        {error?<div className="reply-text">{a}<button className="retry" disabled={blocked} onClick={()=>send(q)}>重新发送</button></div>:
          a?<Reply text={a}/>:<div className="thinking" role="status">
            <div><i/><i/><i/>正在分析选址条件…</div>
@@ -169,7 +170,7 @@ function Chat(){
   </div>
   <div className="composer">
    {badge.item&&<button className={'unread-note'+(badge.closing?' leaving':'')} data-surface="notice"
-    disabled={badge.closing} aria-hidden={badge.closing} onClick={jump}>查看新消息<ChevronDown size={14}/></button>}
+    disabled={badge.closing} aria-hidden={badge.closing} onClick={event=>jump(event.detail===0)}>查看新消息<ChevronDown size={14}/></button>}
    <div className="input-wrap" data-surface="input">
    <textarea id="site-question" rows={2} ref={composer} aria-label="询问选址助手" aria-invalid={empty} aria-describedby={empty?'question-error':undefined} placeholder="输入问题或调整选址条件…" maxLength={600} value={q} onChange={e=>{setQ(e.target.value);setEmpty(false)}} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send(q,true)}}}/>
    <div><button title="导入门店 CSV" onClick={()=>show('import')}><FolderUp size={16}/> 导入门店</button><button aria-label="发送" className="send" disabled={blocked} aria-busy={task==='chat'} onClick={()=>send(q,true)}>
@@ -186,11 +187,21 @@ function Results(){
  const {data,show,goto,pending,busy,taskSource,preview}=useApp()
  const [list,choose]=useState(false)
  const city=taskSource==='city'
+ const stage=city?(preview?'preview':'loading'):'ready'
+ const scroll=useRef<HTMLDivElement>(null)
+ const previous=useRef(stage)
+ const arrive=useSurfaceTransition()
+ useLayoutEffect(()=>{
+   if(previous.current===stage)return
+   previous.current=stage
+   const content=scroll.current?.querySelector('.early-result,.result-body,.results-skeleton')
+   if(content)return arrive(content,0)
+ },[stage,arrive])
  return <aside className="side results" aria-busy={pending||busy}>
   <div className="side-title"><h2>决策方案</h2>
    {(pending||busy)&&<span className="result-working" aria-hidden="true"><Spinner size={13}/>更新中</span>}
    <button title="对比开店组合" onClick={()=>{ui({visible:undefined});show('comparison')}}><GitCompareArrows size={16}/>方案对比</button></div>
-  <div className="right-scroll" aria-busy={city}>
+  <div className="right-scroll" ref={scroll} aria-busy={city}>
    <div data-surface="segment" className={'choice-tabs'+(list?' choose-all':'')}><button aria-pressed={!list} className={!list?'chosen':''} onClick={()=>choose(false)}>{data!.settings.count===0?'已有覆盖':'推荐组合'}</button><button aria-pressed={list} className={list?'chosen':''} onClick={()=>choose(true)}>候选点位 <span>{data!.network.candidates.length}</span></button></div>
    {city&&preview?<EarlyResult data={preview}/>:city?<ResultsSkeleton list={list}/>:<ResultBody list={list}/>}
   </div>
@@ -299,11 +310,10 @@ function LoadedApp({entry}:{entry:NonNullable<ReturnType<typeof useApp.getState>
  },[entry,locked,p,links])
  const detached=(!p.demo||!!p.selection)&&!Object.keys(links).length&&!opening
 
- const {view,panel,data,init,failure,traceRoute,goto,show,modal,tipKind,reviewSite,tour}=useApp()
+ const {view,panel,data,init,failure,traceRoute,goto,show,tipKind,tour}=useApp()
  function selectPanel(next:typeof panel){
    if(next!==panel)ui({panel:next,...(tipKind==='success'?{tip:''}:{})})
  }
- const review=useExit(reviewSite)
  const welcome=home&&!tour
  const visited=useRef(false)
  const openedDialog=useRef(false)
@@ -322,9 +332,8 @@ function LoadedApp({entry}:{entry:NonNullable<ReturnType<typeof useApp.getState>
   <div className="mobile-nav" data-surface="bar" role="group" aria-label="工作台面板">{([['chat',MessageCircle,'助手'],['map',Map,'地图'],['result',ChartNoAxesCombined,'方案']] as const).map(([p,I,l])=><button key={p} aria-pressed={p===panel} data-nav={p} className={p===panel?'selected':''} onClick={()=>selectPanel(p)}><I size={18}/>{l}</button>)}</div>
  </main>}
  {!welcome&&(view==='properties'||view==='analysis'||detached?<React.Suspense fallback={<div className="v5-wait" role="status">载入项目…</div>}><ProjectPages data={entry} p={p} key={p.id+'-'+view}/></React.Suspense>:view!=='desk'&&<main id="main-panel"  tabIndex={-1} className="insight-body"><AnalysisView key={view} page={view} data={data} onBack={()=>goto('desk')} onSite={id=>{goto('desk');show('site',id)}} onRoute={traceRoute}/></main>)}
- {(!welcome||modal==='city')&&<Modals/>}
+ <Modals welcome={welcome}/>
  {(projectDialog||openedDialog.current)&&<React.Suspense fallback={<div className="v5-wait" role="status">载入项目…</div>}><ProjectDialogs data={entry}/></React.Suspense>}
- {!welcome&&review.item&&!modal&&<FieldDialog key={review.item} id={review.item} closing={review.closing}/>}
  <Notice/>
  <TaskProgress/>
  </>

@@ -20,11 +20,14 @@ const districts=[
 export function demoStudy():Project[]{
  // Keep Friday, Saturday and Monday comparable even when the file is used next year.
  const now=new Date(today()),daysSinceMonday=(now.getUTCDay()+6)%7
- const [friday,saturday,date]=[3,2,0].map(k=>new Date(now.valueOf()-(daysSinceMonday+k)*86400000).toISOString().slice(0,10))
+ const day=(ago:number)=>new Date(now.valueOf()-ago*86400000).toISOString().slice(0,10)
+ const [friday,saturday,date]=[3,2,0].map(k=>day(daysSinceMonday+k))
  const options=districts.map((x,i)=>{
    const summary:AreaSummary={name:x.name,date,source,spend:x.spend,workers:x.workers,people:x.people,period:'工作日 08:00–09:00',
      stops:x.stops,destinations:x.destinations,rivals:x.rivals}
-   const markets=[{id:'M'+i,scope:x.name,date,source,period:summary.period,people:x.people,spend:x.spend,workers:x.workers}]
+   const markets=[{id:'M'+i,scope:x.name,date,source,period:summary.period,people:x.people,spend:x.spend,workers:x.workers},
+     {id:'T'+i,scope:x.name,date,source:'模拟公告',planKind:'商业综合体' as const,planName:'模拟街区商业项目',
+       planStage:'建设中' as const,expectedOn:day(-180),verified:false}]
    const listings=x.labels.map((name,j)=>readLead({id:'P0'+(j+1),city:'杭州',name,district:x.name,rent:x.rent[j],area:43+j*5,
      availability:j<3||i===1?'available':i===0?'leased':'unknown',source,date,lease:36}))
    return refreshSummary({summary,markets,listings},exampleCriteria)
@@ -41,10 +44,19 @@ export function demoStudy():Project[]{
    const flow=shops.flatMap(({id},j)=>[friday,saturday,date].flatMap((d,k)=>
      ['08:00','12:00','18:00'].map((time,t)=>({kind:'shop' as const,id,time,date:d,source,
       people:Math.round(x.traffic[j]*[1,.72,.9][t]*(k===1?[.48,1.05,1.37][i]:1)+3*k)}))))
-   const audience=shops.map(({id},j)=>({id,source,date,spend:x.spend+j,young:22+j,adult:57-j,middle:17,senior:4,
+   // The second neighbourhood has two full observation periods for the trend demo.
+   if(i===1)for(const shop of shops)for(let k=0;k<28;k++){
+     const sample=day(k)
+     if([friday,saturday,date].includes(sample))continue
+     for(const time of ['08:00','12:00','18:00']){
+       const recent=flow.find(r=>r.id===shop.id&&r.time===time&&r.date===date)!
+       flow.push({...recent,date:sample,people:recent.people+(k<=13?0:time==='12:00'?9:-8)})
+     }
+   }
+   const audience=shops.map(({id},j)=>({id,source,date,period:'工作日 08:00–10:00',sampleSize:100,spend:x.spend+j,young:22+j,adult:57-j,middle:17,senior:4,
      office:65-i*17,resident:15,student:5,visitor:15+i*17}))
    const surveys=shops.flatMap(({id},j)=>['早班咖啡','晴日小馆','橡果手冲'].map((name,k)=>({
-      id,key:uniqueId(),name,source,date,brand:name.slice(0,2),distance:78+167*k+j*4,product:['美式','拿铁','手冲'][k],
+      id,key:uniqueId(),name,branchId:'D'+i+'-'+k,source,date,brand:name.slice(0,2),distance:78+167*k+j*4,product:['美式','美式','手冲'][k],
       price:[16,22,29][k],rating:[4.2,4.6,4.4][k],queue:5+k+j,period:'08:00–08:30',sales:24-2*k+j,
       hours:['07:00–19:00','07:30–21:00','08:00–20:00'][k],status:'营业中' as const
    })))

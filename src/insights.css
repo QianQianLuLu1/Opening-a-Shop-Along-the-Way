@@ -153,12 +153,7 @@
   .sl-insights .in-todo:hover span {transform:scale(1.1)}
 }
 @media(prefers-reduced-motion:no-preference) {
-  .sl-insights .in-split>.in-card,.sl-insights #in-evidence,.sl-insights .in-paper,
-  .sl-insights .in-doc aside>.in-card {animation:in-section var(--travel) var(--ease-out) backwards}
-  .sl-insights .in-split>.in-contrast,.sl-insights .in-doc aside>.in-card {animation-delay:65ms}
-  .sl-insights #in-evidence,.sl-insights .in-doc aside>.in-card+.in-card {animation-delay:90ms}
-  .sl-insights .in-paper .in-facts {animation:in-row var(--normal) var(--ease-out) 65ms backwards}
-  .sl-insights .in-paper .in-overflow {animation:in-row var(--normal) var(--ease-out) 120ms backwards}
+  .sl-insights .in-paper .in-facts,.sl-insights .in-doc aside>.in-card {animation:in-row var(--normal) var(--ease-out)}
   .sl-insights .in-btn[aria-busy=true]::before {
     content:''; position:absolute; inset:0; pointer-events:none;
     background:linear-gradient(108deg,transparent 18%,var(--scan-color) 49%,transparent 80%);
@@ -166,13 +161,12 @@
   }
   .sl-insights .in-contrast :is(h2,p),.sl-insights .in-empty,.sl-insights .in-alert,
   .sl-insights .in-trip a,.sl-insights .in-previous {animation:in-change var(--normal) var(--ease-out)}
-  .sl-insights .in-traces tbody tr:nth-child(n+7),.sl-insights .in-event:nth-child(n+7){animation:in-row var(--normal) var(--ease-out)}
+  .sl-insights .in-event:nth-child(n+7){animation:in-row var(--normal) var(--ease-out)}
   .sl-insights .in-flag{transition:color var(--fast),background-color var(--normal)}
   .sl-insights .in-progress[data-complete=true] i{background-color:#067454}
   .sl-insights .in-complete .swap-part svg{animation:in-tick var(--slow) var(--spring)}
   .sl-insights .in-todo[aria-checked=true] span {animation:in-tick var(--slow) var(--spring)}
 }
-@keyframes in-section {from {opacity:.58; transform:translateY(6px)}}
 @keyframes in-sweep {from {transform:translateX(-90%)} to {transform:translateX(90%)}}
 @keyframes in-change {from {opacity:.48; transform:translateY(5px)}}
 @keyframes in-row {from {opacity:.42}}

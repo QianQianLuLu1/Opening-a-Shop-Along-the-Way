@@ -6,8 +6,7 @@ import type {Data,Inspection} from './types'
 import {ui,useApp,standAlone} from './store'
 import {OfferButton} from './OfferPanel'
 import {segment} from './motion'
-import {useDialog} from './MotionUI'
-import {BusyLabel,Reveal} from './Feedback'
+import {BusyLabel,PanelMotion,Reveal} from './Feedback'
 import {scenarioSummary,yuan} from './scenarios'
 import {changedWalks,changeTrace} from './changeTrace'
 
@@ -153,7 +152,7 @@ export function HistorySummary(){
   </div>
 }
 
-export function FieldDialog({id,closing}:{id:string,closing:boolean}){
+export function FieldDialog({id}:{id:string}){
   const {data,saveField,cancelReview,reviewError,pending,busy}=useApp()
   const {settings:s,network:n}=data!
   const [site,choose]=useState(id)
@@ -162,14 +161,10 @@ export function FieldDialog({id,closing}:{id:string,closing:boolean}){
   const [rent,setRent]=useState(String(s.rents[site]??candidate?.rent??''))
   const [note,setNote]=useState(s.fieldNotes?.[site]??'')
   const [closed,setClosed]=useState(s.exclude.includes(site))
-  const ref=useDialog(closing)
   const cap=data!.result.finance.find(f=>f.id===site)?.threshold
-  const locked=pending||busy||closing
-  return <>{closing&&<div aria-hidden="true" className="dismissed-backdrop"/>}
-  <dialog ref={ref} className={'field-dialog'+(closing?' leaving':'')} data-surface="dialog" aria-label="实勘记录" aria-busy={locked}
-    onCancel={e=>{e.preventDefault();cancelReview()}}>
-    <form onSubmit={e=>{e.preventDefault();if(!locked)saveField(site,+wait,note,candidate?{rent:+rent,closed}:undefined)}}>
-      <div className="field-heading"><ClipboardPenLine size={20}/><h2>实勘记录</h2><button type="button" onClick={cancelReview} aria-label="关闭实勘记录"><X size={19}/></button></div>
+  const locked=pending||busy
+  return <form onSubmit={e=>{e.preventDefault();if(!locked)saveField(site,+wait,note,candidate?{rent:+rent,closed}:undefined)}}>
+      <div className="field-heading"><ClipboardPenLine size={20}/><h2 id="field-title">实勘记录</h2><button type="button" onClick={cancelReview} aria-label="关闭实勘记录"><X size={19}/></button></div>
       <p>{n.source==='demo'?'合成案例 · 实勘演练':'现场录入 · 当前工作台'}　{n.area}</p>
       <fieldset disabled={locked}>
         <label>门店<select value={site} onChange={e=>{
@@ -181,6 +176,7 @@ export function FieldDialog({id,closing}:{id:string,closing:boolean}){
           {!!n.candidates.length&&<optgroup label="候选点">{n.candidates.map(p=><option key={p.id} value={p.id}>{p.id}　{p.name}</option>)}</optgroup>}
           {!!n.stores.length&&<optgroup label="已有门店">{n.stores.map(p=><option key={p.id} value={p.id}>{p.id}　{p.name}</option>)}</optgroup>}
         </select></label>
+        <PanelMotion scene={site}>
         {!candidate&&<p>等待时间计入这家店的每条经店路线。保存后将重新计算已有覆盖。</p>}
         <div className={candidate?'field-values':undefined}>
           <label>等待时间（秒）<input type="number" min="0" max="3600" step="1" required value={wait} onChange={e=>setWait(e.target.value)}/></label>
@@ -189,12 +185,12 @@ export function FieldDialog({id,closing}:{id:string,closing:boolean}){
         {candidate&&cap!=null&&<p className="field-cap">应用前，覆盖优先方案可接受的整元月租上限为 {yuan(cap)} 元。等待变化后会重新计算。</p>}
         {candidate&&<label className="gate-check"><input type="checkbox" checked={closed} onChange={e=>setClosed(e.target.checked)}/>入口受限或铺位不可租，排除这个点</label>}
         <label>现场备注<textarea rows={3} maxLength={160} placeholder={candidate?'记录时段、出入口、过街或报价依据':'记录时段、出入口或排队情况'} value={note} onChange={e=>setNote(e.target.value)}/></label>
+        </PanelMotion>
       </fieldset>
       <p>已建项目的铺位记录会在本机保存，未建项目可随报告导出。请勿填写个人信息或密钥。</p>
       {reviewError&&<p role="alert">{reviewError}</p>}
       <div className="field-actions"><button type="button" onClick={cancelReview}>取消</button><button className="primary" type="submit" aria-busy={pending} disabled={locked}><BusyLabel busy={pending} label="正在重算…"><Check size={17}/>应用记录并重算</BusyLabel></button></div>
     </form>
-  </dialog></>
 }
 
 export function DecisionTour(){

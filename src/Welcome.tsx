@@ -1,12 +1,12 @@
 import {lazy,Suspense,useLayoutEffect,useRef,useState} from 'react'
-import {ArrowRight,ArrowUpRight,TrainFront,Building2,ChevronRight,Coffee,FolderOpen,MapPin,Columns3,Play,Route,Sparkles,PenLine} from 'lucide-react'
+import {ArrowRight,ArrowUpRight,TrainFront,Building2,Coffee,FolderOpen,MapPin,Columns3,Play,Calculator,Sparkles,PenLine,UsersRound} from 'lucide-react'
 const SelectionWizard=lazy(()=>import('./SelectionWizard'))
 import {loadProject,openDialog,say,useDemo,useProjects} from './projectStore'
 import {amount,yuan} from './project'
 import {shopFinance} from './businessMath'
 import {profiles} from './types'
 import {useApp} from './store'
-import {isReduced,ms,play} from './motion'
+import {isReduced,ms,play,useSurfaceTransition} from './motion'
 import {ChangeMark,Spinner} from './Feedback'
 
 // An illustrative streetscape. No provider tiles or third-party location data.
@@ -41,7 +41,7 @@ function BlockMap(){
     <path d="M-40 360L151 240L298 174L490 88L600 44" fill="none" stroke="white" strokeWidth="20"/>
     <path d="M208 -35L379 355" fill="none" stroke="#c5d3c6" strokeWidth="19"/>
     <path d="M208 -35L379 355" fill="none" stroke="#fafbf3" strokeWidth="15"/>
-    <circle cx="293" cy="178" r="106" fill="url(#shunlu-radius)" stroke="#3b9e7c" strokeWidth="1.5" strokeDasharray="5 5"/>
+    <circle className="v8-reach" cx="293" cy="178" r="106" fill="url(#shunlu-radius)" stroke="#3b9e7c" strokeWidth="1.5" strokeDasharray="5 5"/>
     <path d="M92 264L146 240L293 178L341 157L319 104L438 51" fill="none" stroke="white" strokeWidth="12" strokeLinejoin="round"/>
     <path d="M92 264L146 240L293 178L341 157L319 104L438 51" fill="none" stroke="#087859" strokeLinecap="round" strokeWidth="6" strokeDasharray="1 11" mask="url(#shunlu-route)"/>
     <g fill="#fff" stroke="#085744" strokeWidth="4"><circle cx="92" cy="264" r="6"/><circle cx="438" cy="51" r="6"/></g>
@@ -54,23 +54,19 @@ function BlockMap(){
   </svg><Coffee size={23} strokeWidth={2.2}/></span>
  </div>
 }
-function TryRent({open,locked}:{open:()=>void,locked:boolean}){
+function TryRent(){
  const [rent,change]=useState(29000)
  const f=shopFinance('C',rent,{...profiles.coffee.finance,days:30})
  const orders=amount(f.breakEven)
- return <aside className="v7-try" data-visual="" aria-label="咖啡店保本试算">
-   <div className="v8-illustration"><BlockMap/></div>
-   <div className="v8-try-body">
-   <div className="v7-try-head"><Route size={17}/> 杭州 · 咖啡店模拟</div>
+ return <aside className="v7-try" aria-label="咖啡店保本试算">
+   <h2 className="v7-try-head"><Calculator size={17}/> 咖啡店保本试算</h2>
    <div className="v7-try-math">
     <div><label htmlFor="trialRent">每月租金</label><strong>{yuan(rent)}</strong></div>
     <ArrowRight size={22}/>
     <div>每日保本<strong><ChangeMark value={orders}>{orders}</ChangeMark> <em>单</em></strong></div>
     <input id="trialRent" type="range" step={500} min={5000} max={45000} value={rent} onChange={e=>change(e.target.valueAsNumber)}
-      aria-valuetext={rent+' 元，每日保本 '+orders+' 单'}/>
-    <p>每单贡献 14 元，每月营业 30 天，另有 2.4 万元固定支出。</p>
-   </div>
-   <button className="v8-trial" disabled={locked} onClick={open}>体验杭州三商圈 <ArrowRight size={16}/></button>
+      aria-valuetext={rent+' 元，每日保本 '+orders+' 单'} aria-describedby="trial-assumptions"/>
+    <p id="trial-assumptions">每单贡献 14 元，每月营业 30 天，另有 2.4 万元固定支出。</p>
    </div>
  </aside>
 }
@@ -86,6 +82,7 @@ export default function Welcome({brand}:{brand?:string}){
  const field=useRef<HTMLTextAreaElement>(null)
  const container=useRef<HTMLDivElement>(null)
  const returning=useRef(false)
+ const enter=useSurfaceTransition()
  const hint='我有30万元，想在杭州开一家咖啡店，希望一年半回本。'
  // Start the one-off introduction only once the local project library is ready.
  useLayoutEffect(()=>{
@@ -95,7 +92,7 @@ export default function Welcome({brand}:{brand?:string}){
    if(isReduced()||typeof CSSAnimation==='undefined'){finish();return}
    const frame=requestAnimationFrame(()=>{
      const animations=container.current?.querySelector('.v8-intro')?.getAnimations?.({subtree:true})??[]
-     const entrances=animations.filter(a=>a instanceof CSSAnimation&&['v8-arrive','v8-route'].includes(a.animationName))
+     const entrances=animations.filter(a=>a instanceof CSSAnimation&&a.animationName.startsWith('v8-'))
      void Promise.allSettled(entrances.map(a=>a.finished)).then(finish)
    })
    return ()=>{cancelAnimationFrame(frame);finish()}
@@ -106,9 +103,8 @@ export default function Welcome({brand}:{brand?:string}){
    returning.current=false
    const panel=container.current?.querySelector<HTMLElement>('.v8-landing')
    panel?.focus({preventScroll:true})
-   const move=play(panel??null,[{opacity:.72,transform:'translateX(-10px)'},{opacity:1,transform:'none'}],ms.travel)
-   return ()=>move?.cancel()
- },[screen])
+   if(panel)return enter(panel,-1,ms.travel)
+ },[screen,enter])
  function next(v:typeof screen){
    set(v)
    container.current?.scrollTo(0,0)
@@ -120,9 +116,9 @@ export default function Welcome({brand}:{brand?:string}){
  const recent=Object.values(projects).map(x=>x.value).sort((a,b)=>b.updated-a.updated)[0]
  const exit=()=>useProjects.setState({home:false})
  const options=[
-  {title:'寻找商铺',note:'查公开公告，粘贴或导入招租线索',Icon:MapPin,action:()=>openDialog('create','find')},
-  {title:'对比已有铺位',note:'算保本单量、回本期和开店资金',Icon:Columns3,action:()=>openDialog('create')},
-  {title:'体验示例',note:'跟着地图导览试选 8 处模拟铺位',Icon:Play,action:async()=>{await useDemo();await useApp.getState().startTour()}}
+  {title:'寻找商铺',note:'查公告或导入招租线索',Icon:MapPin,action:()=>openDialog('create','find')},
+  {title:'对比已有铺位',note:'算保本单量和回本期',Icon:Columns3,action:()=>openDialog('create')},
+  {title:'团队拓店',note:'规划多店选址和预算',Icon:UsersRound,action:()=>openDialog('library','expansion')}
  ]
  return <div className="v7-home v8-home" ref={container} data-surface="selection">
   <header className="nav"><a className="skip skip-link" href="#main-panel">跳至选址</a>
@@ -135,29 +131,45 @@ export default function Welcome({brand}:{brand?:string}){
    <div className="wrap v8-hero-content">
    <div className="hero-text v7-start">
     <h1>开店选址助手</h1>
-    <p>说说城市、店型和预算，比较商圈与租金，找出值得实地看的铺位。</p>
+    <p id="brief-help">说说城市和预算，先算月租，再挑铺位。还没想好开什么店，也可以先咨询。</p>
     <form className="v8-prompt" onSubmit={e=>{e.preventDefault();if(text.trim())next('compare');else{field.current?.setCustomValidity('请写下开店需求');field.current?.reportValidity()}}}>
      <label htmlFor="selectionBrief"><Sparkles size={17}/> 开店需求</label>
      <textarea id="selectionBrief" placeholder={'例如，'+hint} rows={2} maxLength={500} required value={text} ref={field}
-       aria-invalid={!!error} aria-describedby="brief-status" onChange={e=>updateBrief(e.target.value)}
+       aria-invalid={!!error} aria-describedby="brief-help brief-status" onChange={e=>updateBrief(e.target.value)}
        onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit()}}}
        onInvalid={e=>{const hint='写下城市、店型或预算，也可以先填入示例。';setError(hint);e.currentTarget.setCustomValidity(hint)}}/>
      <p role="status" className="v8-brief-status" id="brief-status">{error}</p>
-     <div><button type="button" className="v8-fill" onClick={()=>{updateBrief(hint);field.current?.focus()}}><PenLine size={15}/>填入示例</button>
+     <div><button type="button" className="v8-fill" onClick={()=>{
+       if(text!==hint)play(field.current,[{color:'#08906e',opacity:.64},{color:'#0f342a',opacity:1}],ms.travel)
+       updateBrief(hint);field.current?.focus()
+     }}><PenLine size={15}/>填入示例</button>
        <button className="v8-main" disabled={locked}>开始智能选址 <ArrowRight size={17}/></button>
      </div>
     </form>
+    <div className="v7-tasks" role="group" aria-label="其他选址方式">
+     {options.map(({title,note,Icon,action},i)=><button key={title} aria-label={title} aria-describedby={'task-note-'+i}
+       aria-haspopup="dialog" disabled={locked} onClick={action}>
+        <span><Icon size={20}/></span><b>{title}<small id={'task-note-'+i}>{note}</small></b></button>)}
+    </div>
     {recent&&<button className="v7-recent" disabled={locked} onClick={()=>active===recent.id?exit():loadProject(recent,false).catch(e=>say(e.message,'error'))}>最近打开 · {recent.name} <ArrowRight size={16}/></button>}
     {issue&&<p className="v5-warn">{issue}</p>}
    </div>
-   <div className="v8-launch">
-    <TryRent locked={locked} open={()=>next('demo')}/>
-    <div className="v7-tasks">
-     {options.map(({title,note,Icon,action})=><button key={title} aria-label={title} disabled={locked}
-       onClick={()=>void Promise.resolve(action()).catch(e=>say(e.message,'error'))}>
-        <span><Icon size={20}/></span><div><b>{title}</b><small>{note}</small></div><ChevronRight size={18}/></button>)}
+   <section className="v8-launch" data-visual="" aria-label="模拟选址和保本试算">
+    <div className="v8-illustration"><BlockMap/></div>
+    <div className="v8-demos">
+     <h2 className="v7-try-head"><Play size={16}/> 杭州选址演示 · 模拟数据</h2>
+     <button className="v8-trial" aria-label="体验杭州三商圈" aria-describedby="demo-areas" disabled={locked} onClick={()=>next('demo')}>
+      <b id="demo-areas">对比 3 个商圈的租金和回本期</b>
+      <span>体验杭州三商圈 <ArrowRight size={15}/></span>
+     </button>
+     <button className="v8-trial" aria-label="体验示例" aria-describedby="demo-walk" disabled={locked}
+       onClick={()=>void useDemo().then(()=>useApp.getState().startTour()).catch(e=>say(e.message,'error'))}>
+      <b id="demo-walk">沿步行路线看 8 处铺位</b>
+      <span>体验示例 <ArrowRight size={15}/></span>
+     </button>
     </div>
-   </div>
+    <TryRent/>
+   </section>
    </div>
    </section>
   </main>:<main id="main-panel" tabIndex={-1} className="v8-flow">

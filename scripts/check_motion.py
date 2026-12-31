@@ -29,6 +29,8 @@ window.fetch = async (url, init={}) => {
   const id = fixture.next[key]
   if (!id) {
     if (key === 'demo' || key === 'simulate') return localFetch(url, init)
+    if (key === 'selection/intent') return Response.json({source:'rules',intent:{
+      city:'杭州',district:'上城区',areas:['钱江新城'],industry:'coffee',cash:300000,count:1}})
     if (key === 'chat') {
       const {network,settings,text} = JSON.parse(init.body)
       if (text !== '只开一家') throw Error('Unexpected chat prompt')
@@ -199,6 +201,22 @@ def navigate(p, tab):
 def dismiss(p):
     p.keyboard.press("Escape")
     expect(p.locator("dialog[open]")).to_have_count(0)
+
+
+def switch_dialog_body(trigger, label):
+    # A close followed by showModal() in the same frame also loses the opener.
+    kept = trigger.evaluate("""async button=>{
+        const d=button.closest('dialog')
+        let toggled=false
+        const observer=new MutationObserver(()=>{toggled=true})
+        observer.observe(d,{attributes:true,attributeFilter:['open']})
+        button.focus()
+        button.click()
+        await new Promise(requestAnimationFrame)
+        observer.disconnect()
+        return !toggled && d.isConnected && d.open && d.contains(document.activeElement)
+    }""")
+    assert kept, (label, 'Dialog lost focus or left the top layer during navigation')
 
 
 def open_workspace(p, url, *, test_retry=False):
@@ -395,6 +413,13 @@ def transitions(p):
     dismiss(p)
     assert p.evaluate('window.sawExit')
     expect(p.locator('dialog.leaving')).to_have_count(0)
+    expect(opener).to_be_focused()
+    opener.press('Enter')
+    offline = p.url.startswith('file:')
+    switch_dialog_body(dialog.get_by_role('button', exact=True,
+        name='查看合成案例' if offline else '设置高德地图与选址助手'), '帮助进入设置')
+    expect(dialog).to_have_accessible_name('演示模式与外观' if offline else '设置')
+    dismiss(p)
     expect(opener).to_be_focused()
     # Interrupt a close with another opener in the same browser task.
     opener.press('Enter')
@@ -626,6 +651,24 @@ def overlays(p):
         themes.nth(index).press('Enter')
         expect(themes.nth(index)).to_have_attribute('aria-pressed','true')
         assert p.locator('.scene-drawing:not(.map-out)').count()==int(index!=0)
+    # Reverse before the previous scene has finished fading. On every frame
+    # the legend, controls and live drawing must identify just one topic.
+    states = p.locator('.topic-bar').evaluate("""async bar=>{
+        const map=bar.closest('.mapview'), buttons=bar.querySelectorAll('button'), frames=[]
+        const legend=map.querySelector('.scene-legend')
+        for(const i of [2,1,2,1]){
+            const button=buttons[i]
+            button.focus()
+            button.click()
+            await new Promise(requestAnimationFrame)
+            frames.push([map.dataset.topic,button===document.activeElement,
+                bar.querySelectorAll('[aria-pressed=true]').length,button.getAttribute('aria-pressed'),
+                legend?.isConnected && legend.getAttribute('aria-label')===button.getAttribute('aria-label')+'图例',
+                map.querySelectorAll('.scene-drawing:not(.map-out)').length])
+        }
+        return frames
+    }""")
+    assert states == [[topic, True, 1, 'true', True, 1] for topic in ('value','heat','value','heat')], states
     heat=p.get_by_role('button',name='查看热力权重')
     heat.press('Enter')
     expect(p.get_by_role('button',name='关闭明细')).to_be_focused()
@@ -1100,6 +1143,40 @@ def accessibility(p):
     print('OK reduced motion, mobile panels, final visible values')
 
 
+def wizard_round_trip(p):
+    """Keep edits and the reading target through forward, reverse and preference changes."""
+    brief = p.get_by_label('开店需求', exact=True)
+    text = '杭州上城区钱江新城，想开一家咖啡店，启动资金30万元'
+    brief.fill(text)
+    brief.press('Enter')
+    heading = p.locator('.v8-content h1')
+    expect(heading).to_be_focused()
+    budget = p.get_by_label('月租预算（元）', exact=True)
+    budget.fill('25111')
+    summary = p.locator('.v9-assumptions summary')
+    summary.press('Enter')
+    orders = p.get_by_label('预计日订单', exact=True)
+    orders.fill('160')
+    p.emulate_media(reduced_motion='reduce')
+    expect(orders).to_be_focused()
+    expect(orders).to_have_value('160')
+    p.emulate_media(reduced_motion='no-preference')
+    for _ in range(3):
+        summary.press('Enter')
+    expect(summary).to_be_focused()
+    expect(orders).to_be_hidden()
+    p.get_by_role('button', name='比较商圈', exact=True).press('Enter')
+    expect(heading).to_have_text('杭州商圈对比')
+    expect(heading).to_be_focused()
+    expect(p.locator('.v8-progress [aria-current=step]')).to_contain_text('比较商圈')
+    local_switch(p, p.get_by_role('button', name='修改条件', exact=True), '.v8-criteria', '修改条件')
+    expect(heading).to_be_focused()
+    expect(budget).to_have_value('25111')
+    expect(orders).to_have_value('160')
+    p.get_by_role('button', name='返回首页', exact=True).press('Enter')
+    expect(brief).to_have_value(text)
+
+
 def project_transitions(p):
     """Exercise the selection flow with motion enabled, including a wrapped tab strip."""
     p.set_viewport_size(dict(width=1440,height=900))
@@ -1108,19 +1185,7 @@ def project_transitions(p):
     opener.press('Enter')
     dialog=p.locator('dialog.v5-dialog[open]')
     create=dialog.get_by_role('button',name='新建项目',exact=True)
-    # Switching the body must not close and re-open the native modal in the same frame.
-    kept=create.evaluate("""async button=>{
-        const d=button.closest('dialog')
-        let toggled=false
-        const observer=new MutationObserver(()=>{toggled=true})
-        observer.observe(d,{attributes:true,attributeFilter:['open']})
-        button.focus()
-        button.click()
-        await new Promise(requestAnimationFrame)
-        observer.disconnect()
-        return !toggled && d.isConnected && d.open && d.contains(document.activeElement)
-    }""")
-    assert kept, 'Project dialog lost focus or left the top layer during navigation'
+    switch_dialog_body(create, '项目管理进入新建项目')
     expect(dialog).to_have_accessible_name('新建选址项目')
     assert dialog.evaluate("""async d=>{
         d.querySelector('.v5-cap button').click()
@@ -1130,6 +1195,7 @@ def project_transitions(p):
     expect(opener).to_be_focused()
     expect(p.locator('dialog.v5-dialog')).to_have_count(0)
 
+    wizard_round_trip(p)
     p.get_by_role('button',name='体验杭州三商圈',exact=True).press('Enter')
     expect(p.locator('.v9-choices article')).to_have_count(3)
     p.locator('.v9-choices .v9-open').first.press('Enter')
@@ -1140,14 +1206,16 @@ def project_transitions(p):
         const other=list.querySelector('[aria-pressed=false]')
         const matches=button=>document.querySelector('.v8-detail h2').textContent===
             button.querySelector('.v8-row-title b').textContent
+        other.focus()
         other.click()
         await frame()
         const detail=document.querySelector('.v8-detail-wrap')
         const moving=detail.getAnimations({subtree:true}).some(a=>a.playState==='running')
-        const changed=matches(other)
+        const changed=matches(other) && document.activeElement===other
+        active.focus()
         active.click()
         await frame()
-        return moving && changed && matches(active)
+        return moving && changed && matches(active) && document.activeElement===active
     }""")
     assert switched, 'The active shop and animated score detail must agree on the first frame'
     p.set_viewport_size(dict(width=390,height=844))
@@ -1173,6 +1241,7 @@ def project_transitions(p):
         p.get_by_role('button',name=name,exact=True).press('Enter')
     p.emulate_media(reduced_motion='reduce')
     expect(p.locator('.v9-modes [aria-pressed=true]')).to_have_text('使用最新数据重新比较')
+    expect(p.locator('.v9-modes [aria-pressed=true]')).to_be_focused()
     expect(p.locator('.v8-area .v9-delta')).to_have_count(3)
     expect(p.locator('.v9-trial')).to_have_count(0)
     assert p.locator('.v5-page').evaluate("""el=>el.getAnimations({subtree:true}).every(a=>

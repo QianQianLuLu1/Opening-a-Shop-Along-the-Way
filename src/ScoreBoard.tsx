@@ -1,4 +1,4 @@
-import {useMemo,useRef} from 'react'
+import {useLayoutEffect,useMemo,useRef} from 'react'
 import {ArrowRight,CheckCircle2,ClipboardList,PenLine,Plus,TriangleAlert} from 'lucide-react'
 import {amount,yuan,type Project} from './project'
 import {explainScore,scoreLabel,scoreMethod,scoreSites,scoreText,paybackText,verification,type SiteScore} from './scoreSites'
@@ -8,6 +8,8 @@ import {shopFinance} from './businessMath'
 import type {Data} from './types'
 import {ChangeMark,PanelMotion,ReorderGroup} from './Feedback'
 import {isReduced,segment} from './motion'
+import {downsideText,scoreDecision} from './decisionSummary'
+import DecisionNote from './DecisionNote'
 
 function Review({p,row:r,comparison}:{p:Project,row:SiteScore,comparison:string}){
  const {shop:s,opening}=r
@@ -23,8 +25,9 @@ function Review({p,row:r,comparison}:{p:Project,row:SiteScore,comparison:string}
  return <div className="v8-detail v5-panel">
    <div className="v5-line"><div><h2>{s.name}</h2><p>报价来自 {s.source||'待核实来源'} · {s.date||'日期待补充'}</p></div>
      <button className="v5-btn" onClick={()=>openDialog('shop',s.id)}><PenLine size={15}/>编辑铺位</button></div>
+   <DecisionNote decision={scoreDecision(r)} downside={r.downside}/>
    <div className="v8-stats">{keyStats.map(([title,value])=><div key={title}><span>{title}</span><b>{value}</b></div>)}</div>
-   <p className="v8-assume">按日均 {amount(s.orders??p.ops.orders)} 单、客单价 {yuan(s.price??p.ops.price)} 估算。稳定结余和回本期已计入分流及压力条件，保本单量与月租上限按基准条件测算。</p>
+   <p className="v8-assume">按日均 {amount(s.orders??p.ops.orders)} 单、客单价 {yuan(s.price??p.ops.price)} 估算。稳定结余、订单少 20% 的结余和回本期均计入分流及压力条件，保本单量与月租上限按基准条件测算。</p>
    {scenario&&<details className="v9-scenarios"><summary>查看三种订单情景的月结余</summary>
      <div className="v8-stats">{[scenario.conservative,scenario.base,scenario.optimistic].map((v,i)=>
        <div key={i}><span>订单 {80+20*i}%</span><b>{yuan(v)}</b></div>)}</div>
@@ -55,16 +58,21 @@ export default function ScoreBoard({p,data,bound}:{p:Project,data:Data,bound:Rec
  const rows=useMemo(()=>scoreSites(p,data,bound),[p,data,bound])
  const selected=useProjects(s=>s.selected)
  const detail=useRef<HTMLDivElement>(null)
+ const scroll=useRef(0)
+ useLayoutEffect(()=>()=>cancelAnimationFrame(scroll.current),[])
  const strict=!!(p.goals.strictPayback&&p.goals.months)
  const shown=strict?rows.filter(x=>x.onTime&&x.eligible):rows
  const hidden=rows.filter(x=>!shown.includes(x))
  const current=shown.find(r=>r.shop.id===selected)??shown[0]
  const complete=rows.filter(x=>x.rank!=null)
  const excluded=rows.filter(x=>x.blocked.length)
- const first=complete.filter(x=>x.rank===1).map(x=>x.shop.name)
+ const leaders=complete.filter(x=>x.rank===1)
+ const first=leaders.map(x=>x.shop.name)
  const choose=(id:string)=>{
    selectSite(id)
-   if(matchMedia('(max-width: 860px)').matches)requestAnimationFrame(()=>{
+   cancelAnimationFrame(scroll.current)
+   if(matchMedia('(max-width: 860px)').matches)scroll.current=requestAnimationFrame(()=>{
+     if(useProjects.getState().selected!==id)return
      detail.current?.focus({preventScroll:true})
      detail.current?.scrollIntoView({block:'start',behavior:isReduced()?'instant':'smooth'})
    })
@@ -88,7 +96,9 @@ export default function ScoreBoard({p,data,bound}:{p:Project,data:Data,bound:Rec
    {strict&&<span>符合 {shown.length} 处 · 超期 {hidden.filter(x=>x.onTime===false).length} 处 · 回本待核 {hidden.filter(x=>x.onTime==null).length} 处</span>}
    {hidden.length>0&&<details><summary>查看未入选原因（{hidden.length}）</summary>{hidden.map(x=><p key={x.shop.id}>{x.shop.name} · {x.blocked[0]||x.pending[0]||'资料待核'} <button className="v5-text" onClick={()=>openDialog('shop',x.shop.id)}>核对资料</button></p>)}</details>}
   </div>}
-  {first.length?<p className="v8-leader"><CheckCircle2 size={17}/>优先踏勘 · {first.join('、')}　{first.length>1?'并列第一，':''}请先复核报价、客流与开店条件。</p>:
+  {leaders.some(r=>r.alert)?<p className="v5-warn">排名靠前的铺位有招租变化，请先核对「商铺招租」再安排实勘。</p>:
+    leaders.some(r=>r.downside!=null&&r.downside<=0)?<p className="v5-warn">排名第一的铺位在订单减少 20% 时可能没有盈余，请先复核淡季销量和成本。</p>:
+    first.length?<p className="v8-leader"><CheckCircle2 size={17}/>优先踏勘 · {first.join('、')}　{first.length>1?'并列第一，':''}请先复核报价、客流与开店条件。</p>:
     <p className="v8-leader">{!shown.length&&strict?'没有已核实且回本达标的铺位。':rows.length<2?'至少需要两处候选铺位才能比较。':'暂无两处资料齐全的可比铺位。'}缺项不折算为百分制，补齐后自动更新。</p>}
   {current&&<div className="v8-board">
     <div>
@@ -96,7 +106,8 @@ export default function ScoreBoard({p,data,bound}:{p:Project,data:Data,bound:Rec
        {shown.map(r=><button key={r.shop.id} data-order-id={r.shop.id} aria-pressed={r===current} onClick={()=>choose(r.shop.id)}>
         <span className="v8-row-title"><b>{r.shop.name}</b><strong><ChangeMark value={scoreText(r)}>{scoreText(r)}</ChangeMark></strong></span>
         <span className="v8-row-info"><span className={r.rank===1?'best':r.blocked.length?'excluded':''}>{scoreLabel(r)}</span>
-        {r.blocked[0]||r.pending[0]||('月租 '+yuan(r.shop.rent)+' · 回本 '+paybackText(r))}</span>
+        {r.alert?'招租信息有变化，请复核':r.blocked[0]||r.pending[0]||('月租 '+yuan(r.shop.rent)+' · 回本 '+paybackText(r))}</span>
+        {r.eligible&&!r.alert&&<span className="score-downside" data-loss={r.downside!=null&&r.downside<=0}>{downsideText(r.downside)}</span>}
        </button>)}
      </ReorderGroup>
      <details className="v8-method"><summary>分数怎么算</summary>
@@ -106,7 +117,7 @@ export default function ScoreBoard({p,data,bound}:{p:Project,data:Data,bound:Rec
      </details>
     </div>
     <div ref={detail} tabIndex={-1} className="v8-detail-wrap">
-      <PanelMotion scene={current.shop.id}><Review p={p} row={current} comparison={explainScore(rows,current)}/></PanelMotion>
+      <PanelMotion scene={current.shop.id} order={shown.indexOf(current)}><Review p={p} row={current} comparison={explainScore(rows,current)}/></PanelMotion>
     </div>
   </div>}
  </section>

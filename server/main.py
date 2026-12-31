@@ -37,7 +37,7 @@ from .sample import demo_network, refresh_demo
 from .engine import solve
 from .advisor import scenario_intent, scenario_answer, respond, report
 
-app = FastAPI(title="顺路开店", version="9.0.0")
+app = FastAPI(title="顺路开店", version="10.0.0")
 providers_lock = asyncio.Semaphore(2)
 ledger = deque()
 sessions = amap_config.Sessions[AMapConfig]()
@@ -161,6 +161,8 @@ async def invalid(request, exc):
         return JSONResponse({"code":"data","detail":"请核对数据源参数，使用无查询串的公网 HTTPS 地址。"},422)
     if request.url.path.startswith("/api/team/"):
         return JSONResponse({"code":"data","detail":"请检查提交的项目、账号和连接信息。账号至少 3 个字符，密码至少 8 个字符。"},422)
+    if request.url.path == "/api/llm/industry-advice":
+        return JSONResponse({"code":"data","detail":"业态摘要无效，请重新比较并核对发送内容。"},422)
     if request.url.path.startswith("/api/llm/"):
         return JSONResponse({"code":"data", "detail":"请检查模型名称、Base URL 和 API Key，三项均需完整填写。"}, 422)
     if request.url.path == "/api/amap/config":
@@ -396,17 +398,26 @@ async def plan_target(request:Request, response:Response):
     return inspection.destination(current_model(request,response))
 
 
-@app.post("/api/llm/plan")
-async def plan_advice(digest:planning.PlanDigest, request:Request, response:Response):
-    if request.headers.get("X-Plan-Consent")!="once":
-        raise HTTPException(403,"请单独确认本次规划书摘要")
+def confirmed_model(request: Request, response: Response, consent: str, subject: str):
+    if request.headers.get(consent)!="once":
+        raise HTTPException(403,"请单独确认本次"+subject)
     if not request.headers.get("X-LLM-Revision"):
         raise ModelChanged("请先确认当前模型服务")
     config=resolve_model(request,response)
     if not inspection.destination(config)["enabled"]:
         raise ConfigError("请先配置 HTTPS 模型服务")
     charge()
-    return await planning.advice(config,digest)
+    return config
+
+
+@app.post("/api/llm/plan")
+async def plan_advice(digest:planning.PlanDigest, request:Request, response:Response):
+    return await planning.advice(confirmed_model(request,response,"X-Plan-Consent","规划书摘要"),digest)
+
+
+@app.post("/api/llm/industry-advice")
+async def industry_advice(digest:planning.IndustryDigest, request:Request, response:Response):
+    return await planning.advice(confirmed_model(request,response,"X-Industry-Consent","业态摘要"),digest)
 
 
 @app.get("/api/llm/photo-target")

@@ -1,8 +1,9 @@
-import {useEffect,useId,useState,useMemo,useLayoutEffect,useRef} from 'react'
+import {Component,createRef,useEffect,useId,useState,useMemo,useLayoutEffect,useRef,type HTMLAttributes,type RefObject} from 'react'
 import {ArrowLeftRight,ArrowUpRight,BarChart3,Check,ChevronDown,Flame,Landmark,Map as MapIcon,Route as RouteIcon,Store,X} from 'lucide-react'
 import {ui,useApp,type Topic} from './store'
 import {TimeSlots} from './Footfall'
 import {ChangeMark,Reveal,Segments} from './Feedback'
+import {isReduced,ms,play} from './motion'
 import {duration,label,profileFor,type Data} from './types'
 import {colors,heatRadius,ring,type Coordinate,type Difference,type HeatScope,type Pair,type Scene} from './mapScene'
 
@@ -12,6 +13,47 @@ const topics=[
   ['flow','流向','需求流向',RouteIcon],['delta','差异','方案差异',ArrowLeftRight],
 ] as const
 const keyNames={gain:'仅当前',lost:'仅对照',shared:'共同'}
+
+type SurfaceProps=HTMLAttributes<HTMLDivElement>&{
+  panel?:RefObject<HTMLDivElement>,scene:string,bottom?:boolean,resize?:boolean,closing?:boolean
+}
+// Snapshot only on a change of content. Panning and projecting markers must
+// never read layout, and an interrupted move starts at its painted bounds.
+export class MapSurface extends Component<SurfaceProps>{
+  private own=createRef<HTMLDivElement>()
+  private move?:Animation
+  getSnapshotBeforeUpdate(prev:SurfaceProps){
+    const {panel=this.own,scene,closing}=this.props
+    const node=panel.current
+    if(!node||scene===prev.scene||closing||isReduced())return null
+    return {bounds:node.getBoundingClientRect(),opacity:this.move?.playState==='running'?getComputedStyle(node).opacity:undefined}
+  }
+  componentDidUpdate(_prev:SurfaceProps,_state:unknown,before:{bounds:DOMRect,opacity?:string}|null){
+    const {panel=this.own,bottom,resize,closing}=this.props
+    if(closing)this.move?.cancel()
+    if(!before||!panel.current)return
+    this.move?.cancel()
+    const el=panel.current,from=before.bounds,to=el.getBoundingClientRect()
+    if(!from.width||!from.height||!to.width||!to.height)return
+    const dy=bottom?from.bottom-to.bottom:from.top-to.top
+    const dx=from.left-to.left
+    if(resize&&Math.abs(dy)+Math.abs(dx)+Math.abs(from.height-to.height)<1)return
+    // Only the scrollable search panel should change its actual height.
+    // The legend's lists and focus buttons extend beyond the glass surface.
+    const size=(h:number)=>resize?{height:h+'px',maxHeight:h+'px'}:{}
+    const scale=resize?1:Math.max(.95,Math.min(1.035,Math.sqrt(from.width*from.height/(to.width*to.height))))
+    this.move=play(el,[
+      {...size(from.height),transform:'translate('+dx+'px,'+dy+'px) scale('+scale+')',opacity:before.opacity??.76},
+      {...size(to.height),transform:'none',opacity:1}
+    ],Math.abs(dy)>48?ms.travel:ms.normal)
+  }
+  componentWillUnmount(){this.move?.cancel()}
+  render(){
+    const {panel=this.own,scene,bottom,resize,closing,...props}=this.props
+    return <div ref={panel} {...props}/>
+  }
+}
+
 export function TopicBar({topic,onSelect}:{topic:Topic,onSelect:(topic:Topic)=>void}){
   return <Segments selection={topic} className="topic-bar raised" aria-label="地图分析主题">
     {topics.map(([key,short,title,Icon])=><button key={key} aria-pressed={topic===key} aria-label={title} title={title} onClick={()=>onSelect(key)}>
@@ -94,15 +136,17 @@ function GapList({data}:{data:Data}){
   </div>
 }
 type Detail='rows'|'gain'|'lost'|'shared'|'places'|'values'|'heat'
-type Props={scene:Scene,data:Data,scope:HeatScope,setScope:(s:HeatScope)=>void,against:'baseline'|'other',fallback:boolean,short:boolean}
-export function SceneLegend({scene,data,scope,setScope,against,fallback,short}:Props){
+type Props={scene:Scene,data:Data,scope:HeatScope,setScope:(s:HeatScope)=>void,against:'baseline'|'other',fallback:boolean,short:boolean,reach:boolean}
+export function SceneLegend({scene,data,scope,setScope,against,fallback,short,reach}:Props){
   const {network:n,result:r,settings:s}=data
   const {target,counts,topic,dots,edges,flows,reference,plan}=scene
   const {focus,show,traceRoute,busy,pending,tally}=useApp()
   const field=scope==='field'?tally:undefined
-  const [detail,setDetail]=useState<Detail>()
+  const [open,selectDetail]=useState<{topic:Topic,item:Detail}>()
+  const detail=open?.topic===topic?open.item:undefined
+  const setDetail=(item?:Detail)=>selectDetail(item?{topic,item}:undefined)
   const legend=useRef<HTMLDivElement>(null)
-  const toggle=(item:Detail)=>setDetail(prev=>prev===item?undefined:item)
+  const toggle=(item:Detail)=>setDetail(detail===item?undefined:item)
   useLayoutEffect(()=>{
     const opener=document.activeElement
     if(!detail||!(opener instanceof HTMLElement)||!opener.matches(':focus-visible'))return
@@ -128,10 +172,9 @@ export function SceneLegend({scene,data,scope,setScope,against,fallback,short}:P
     if(returnFocus.current)fold.current?.focus({preventScroll:true})
     returnFocus.current=false
   },[collapsed])
-  useEffect(()=>setCollapsed(short),[short])
-  useEffect(()=>{if(!short)setCollapsed(false)},[data,scope,short])
+  useLayoutEffect(()=>setCollapsed(short),[short])
   const routeRows=detail==='rows'?flows:edges.filter(e=>e.kind===detail)
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     setDetail(undefined)
   },[topic,focus,against,data,scope])
   useEffect(()=>{
@@ -147,9 +190,14 @@ export function SceneLegend({scene,data,scope,setScope,against,fallback,short}:P
   const title=topics.find(row=>row[0]===topic)![2]
   const switchRef=()=>ui({deltaAgainst:against==='baseline'?'other':'baseline'})
   const refTitle=against==='baseline'?'单店排名':s.strategy==='coverage'?'综合权衡':'覆盖优先'
-  if(collapsed)return <button ref={fold} className="scene-legend raised collapsed" aria-label="展开图例" aria-expanded={false}
-    onClick={toggleLegend}><BarChart3 size={14}/>{title} · 图例</button>
-  return <div ref={legend} className="scene-legend raised" aria-label={title+'图例'}>
+  if(topic==='overview')return <MapSurface panel={legend} bottom scene={topic} className="legend raised">
+    <span><i className="dot pick"/>推荐点</span><span><i className="dot normal"/>候选点</span><span><i className="dot old"/>已有店</span>
+    {reach&&<span><i className="swatch"/>{n.source==='demo'?'4 分钟步行圈':'目的地新增覆盖'}</span>}
+  </MapSurface>
+  if(collapsed)return <MapSurface panel={legend} bottom scene={topic+'/fold'} className="scene-legend raised collapsed">
+    <button ref={fold} aria-label="展开图例" aria-expanded={false} onClick={toggleLegend}><BarChart3 size={14}/>{title} · 图例</button>
+  </MapSurface>
+  return <MapSurface panel={legend} bottom scene={topic} className="scene-legend raised" aria-label={title+'图例'}>
     {!detail&&<button ref={fold} className="fold-legend" aria-label="收起图例" aria-expanded={true} onClick={toggleLegend}><ChevronDown size={15}/></button>}
     <Reveal floating className="scene-list raised">{detail&&<>
       <header><b>{detail==='heat'?(field?field.times[field.slot]+' 起 · 15 分钟人次':scope==='gap'?'未覆盖起点与补点测算':'各起终点的热力权重'):detail==='places'?title:detail==='values'?'单店新增与综合系数':detail==='rows'?'新增覆盖的路线':keyNames[detail]+'的路线'}</b>
@@ -195,7 +243,7 @@ export function SceneLegend({scene,data,scope,setScope,against,fallback,short}:P
     </>}
     {topic==='flow'&&<>
       <div className="legend-title"><b>{profileFor(n).from} → {profileFor(n).to}</b>
-        <button disabled={!flows.length} aria-expanded={detail==='rows'} onClick={()=>toggle('rows')}>{flows.length} 条新增 <ChevronDown size={13}/></button></div>
+        <button disabled={!flows.length} aria-expanded={detail==='rows'} onClick={()=>toggle('rows')}><ChangeMark value={flows.length}>{flows.length} 条新增</ChangeMark> <ChevronDown size={13}/></button></div>
       <p>弧线表示需求联系，点击明细复核经店步行路径。</p></>}
     {topic==='delta'&&<>
       <div className="legend-title"><b>{label(plan)}</b><button aria-label="切换对照方案" onClick={switchRef}><ArrowLeftRight size={13}/><ChangeMark value={against}>{refTitle} {label(reference)}</ChangeMark></button></div>
@@ -204,5 +252,5 @@ export function SceneLegend({scene,data,scope,setScope,against,fallback,short}:P
       <p>按确认新增路线对比，弧线表示需求联系。</p>
     </>}
     {fallback&&<small>当前使用简化图层</small>}
-  </div>
+  </MapSurface>
 }

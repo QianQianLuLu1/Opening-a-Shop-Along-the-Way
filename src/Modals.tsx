@@ -1,7 +1,8 @@
 import {useId,useRef,useLayoutEffect,useState,ReactNode,type InputHTMLAttributes} from 'react'
-import {AnimatedNumber,Notice,useExit,useDialog} from './MotionUI'
+import {AnimatedNumber,Notice,SurfaceDialog} from './MotionUI'
+import {FieldDialog} from './Pivot'
 import {BusyLabel,Spinner,useActivity} from './Feedback'
-import {play} from './motion'
+import {ms,play} from './motion'
 import {presentation} from './timing'
 import {parseSiteCSV,siteId} from './siteDraft'
 import {Check, X,ArrowRight,ClipboardEdit,CircleAlert} from 'lucide-react'
@@ -36,7 +37,7 @@ function ValidatedInput({title,...props}:InputHTMLAttributes<HTMLInputElement>&{
       validate(field)
       if(field===field.form?.querySelector('input:invalid')){
         field.focus()
-        play(field,[{translate:'0px'},{translate:'-3px'},{translate:'2px'},{translate:'0px'}],205)
+        play(field,[{boxShadow:'0 0 0 5px #cc512733'},{boxShadow:'0 0 0 2px #ffe6e1'}],ms.travel)
       }
     }}
     onBlur={e=>validate(e.currentTarget)}
@@ -47,35 +48,37 @@ function ValidatedInput({title,...props}:InputHTMLAttributes<HTMLInputElement>&{
 function Field({title,v,update,min=0,max=1000000,step=1}:{title:string,v:number,update:(n:number)=>void,min?:number,max?:number,step?:number}){
  return <ValidatedInput title={title} type="number" min={min} max={max} step={step} defaultValue={v} onChange={e=>update(+e.target.value)}/>
 }
-export default function Modals(){
+export default function Modals({welcome=false}:{welcome?:boolean}){
  const state=useApp()
- // A walking review docks in the workspace so the map remains interactive.
- const {item,closing}=useExit(state.modal&&state.modal!=='route'?state:undefined)
- if(!item||state.modal==='route')return null
- return <ModalBody key={[item.modal,item.active,item.routeId].join('/')} state={item} closing={closing}/>
+ const {modal,active,routeId,reviewSite,show,busy,pending,checking,cancelReview}=state
+ // Route review stays docked in the workspace. Local scenes share the native
+ // top layer and only their forms remount when switching the selected site.
+ const field=!welcome&&!modal&&reviewSite
+ const visible=!!field||!!modal&&modal!=='route'&&(!welcome||modal==='city')
+ const scene=field?'field/'+field:[modal,active,routeId].join('/')
+ const className=field?'field-dialog':modal==='offers'?'modal offer-dialog':
+   modal==='city'&&!standAlone?'modal online-dialog':'modal'
+ return <SurfaceDialog active={visible} scene={scene} className={className}
+   labelledBy={field?'field-title':'modal-title'} busy={busy||pending||checking}
+   dismissOnBackdrop={!field} onDismiss={field?cancelReview:()=>show()}>
+   {field?<FieldDialog id={field} key={scene}/>:visible&&<ModalBody key={scene} state={state}/>}
+ </SurfaceDialog>
 }
-function ModalBody({state,closing}:{state:ReturnType<typeof useApp.getState>,closing:boolean}){
+function ModalBody({state}:{state:ReturnType<typeof useApp.getState>}){
  const {modal,data,active,llmConfig,show,change,run,goto,temp,visible,busy,pending}=state
- const locked=busy||pending||closing||!!state.tour
+ const locked=busy||pending||!!state.tour
  const {network:n,result:r,settings:s}=data!
  const [form,set]=useState(s)
  const [error,fail]=useState(''),[stores,load]=useState<Point[]>([])
- const dia=useDialog(closing)
  const csvRequest=useRef<AbortController>()
  const [reading,setReading]=useState(false)
- useActivity(!closing&&reading)
+ useActivity(reading)
  const edited=useRef<Partial<Settings>>({})
  const patch=(values:Partial<Settings>)=>{edited.current={...edited.current,...values};set({...form,...values})}
  const points=allPoints(n),point=points.find(p=>p.id===active)
  const [newPoint,edit]=useState(temp)
  const calc=r.finance.find(f=>f.id===active),single=r.singles.find(p=>p.ids[0]===active)
- useLayoutEffect(()=>{
-   if(closing)setReading(false)
-   return ()=>{
-     csvRequest.current?.abort()
-     csvRequest.current=undefined
-   }
- },[closing])
+ useLayoutEffect(()=>()=>csvRequest.current?.abort(),[])
  function readCSV(input:HTMLInputElement){
    csvRequest.current?.abort()
    csvRequest.current=undefined
@@ -121,7 +124,7 @@ function ModalBody({state,closing}:{state:ReturnType<typeof useApp.getState>,clo
  const field=(key:'budget'|'count'|'limit'|'price'|'variable'|'fixed'|'days'|'orders',title:string,min=0,max=1000000,step=1)=>
   <Field key={key} title={title} v={s[key]} min={min} max={max} step={step} update={v=>patch({[key]:v})}/>
  let content:ReactNode
- if(modal==='city')content=<Online state={state} closing={closing}/>
+ if(modal==='city')content=<Online state={state} closing={false}/>
  else if(modal==='offers'&&active)content=<OfferPanel data={data!} initial={active} locked={locked}/>
  else if(modal==='footfall')content=<FootfallEditor network={n} disabled={locked}/>
  else if(modal==='trace')content=<>
@@ -189,7 +192,7 @@ function ModalBody({state,closing}:{state:ReturnType<typeof useApp.getState>,clo
  else if(point){
    const id=point.id,excluded=s.exclude.includes(id)
    content=<><h3>{id}　{point.name}</h3>
-    {n.source==='live'&&<PlaceDetails point={point} closing={closing} locked={locked}
+    {n.source==='live'&&<PlaceDetails point={point} closing={false} locked={locked}
       onApply={n.candidates.includes(point)||n.stores.includes(point)?next=>{
         if(locked||useApp.getState().data!==data)return
         const group=n.candidates.includes(point)?'candidates':'stores'
@@ -216,17 +219,11 @@ function ModalBody({state,closing}:{state:ReturnType<typeof useApp.getState>,clo
     {n.exits.includes(point)&&<button className="primary" onClick={()=>show('options')}>调整出口状态</button>}</>}
    </>
  }
- return <>{closing&&<div aria-hidden="true" className="dismissed-backdrop"/>}
- <dialog ref={dia} data-surface="dialog" aria-labelledby="modal-title" aria-busy={busy||pending||reading||state.checking}
-   onCancel={e=>{e.preventDefault();if(!closing)show()}}
-   onClick={e=>{if(!closing&&e.target===e.currentTarget)show()}}
-   onSubmitCapture={e=>{if(locked){e.preventDefault();e.stopPropagation()}}}
-   className={'modal '+(modal==='offers'?'offer-dialog ':'')+(modal==='city'&&!standAlone?'online-dialog ':'')+(closing?'leaving':'')}>
-   <div className="dialog-body">
+ return <div className="dialog-body" aria-busy={reading}
+   onSubmitCapture={e=>{if(locked){e.preventDefault();e.stopPropagation()}}}>
     <div className="modal-head"><h2 id="modal-title">{modal==='city'?(standAlone?'演示模式与外观':'设置'):titles[modal!]}</h2><button title="关闭" aria-label="关闭" onClick={()=>show()}><X size={19}/></button></div>
     {content}
-    {!closing&&<Notice inside/>}
-   </div>
- </dialog></>
+    <Notice inside/>
+ </div>
 }
 

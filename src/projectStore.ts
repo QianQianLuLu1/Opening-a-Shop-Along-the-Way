@@ -148,7 +148,7 @@ export async function startLibrary(field=false){
    set({ready:true,home:!field&&!get().active&&!get().dialog&&!args.has('sync')&&args.get('workspace')!=='1'&&!useApp.getState().tour})
  }
 }
-export type LocalStore='photos'|'drafts'|'outbox'
+export type LocalStore='photos'|'drafts'|'outbox'|'meta'
 function database(){
  if(!db)throw Error('浏览器存储不可用，请检查隐私设置或导出资料')
  return db
@@ -227,7 +227,7 @@ export function snapshot(p:Project){
  saveProject(p,true,true)
  say('已创建手动版本，可从项目历史中恢复')
 }
-export async function loadProject(p:Project,save=true){
+export async function loadProject(p:Project,save=true,preferredSite?:string){
  const state=useApp.getState()
  if(state.busy||state.pending||state.tour||state.checking||loading)throw Error('请先结束演示或等待计算完成')
  loading=true
@@ -235,7 +235,7 @@ export async function loadProject(p:Project,save=true){
    if(p.demo&&!p.selection)await restoreDemo(p.industry,p.route)
    else if(state.data?.network.source==='live')state.returnDemo()
    set({active:p.id,dialog:undefined,subject:undefined,undo:undefined,home:false,propertyTab:p.selection?(p.shops.length?'scores':'listings'):undefined,section:'shops',
-     selected:p.selection?scoreSites(p)[0]?.shop.id:p.shops[0]?.id,links:undefined,linkedNetwork:undefined,readyForMap:undefined})
+     selected:preferredSite??(p.selection?scoreSites(p)[0]?.shop.id:p.shops[0]?.id),links:undefined,linkedNetwork:undefined,readyForMap:undefined})
    if(save)saveProject(p)
    else if(get().ready)write()
    go('properties')
@@ -243,7 +243,7 @@ export async function loadProject(p:Project,save=true){
 }
 // Create every district in one transaction so a storage failure cannot leave
 // half a comparison in the catalog. Existing projects are never overwritten.
-export async function startStudy(items:Project[],area:string){
+export async function startStudy(items:Project[],area:string,preferredSite?:string){
  const records=items.map(p=>({value:checkedProject(p),versions:[] as Project[]}))
  const chosen=records.find(x=>x.value.area===area)?.value
  if(!chosen?.selection||items.length>3||records.some(x=>x.value.selection?.group!==chosen.selection!.group||get().projects[x.value.id]))
@@ -261,7 +261,8 @@ export async function startStudy(items:Project[],area:string){
    set(s=>({projects:{...s.projects,...Object.fromEntries(records.map(x=>[x.value.id,x]))},
      issue:db?'':'本机存储不可用，关闭页面前请导出项目。'}))
  }finally{loading=false}
- await loadProject(chosen,false)
+ // Select the requested recommendation in the same commit as the page change.
+ await loadProject(chosen,false,preferredSite)
 }
 export async function useDemo(industry:Industry='coffee'){
  loading=true
@@ -287,6 +288,8 @@ export async function removeProject(p:Project){
      tx.objectStore('drafts').delete(IDBKeyRange.bound(p.id+'/',p.id+'/\uffff'))
      tx.objectStore('outbox').delete('team/'+p.id)
      const meta=tx.objectStore('meta'),last=meta.get('last')
+     meta.delete('monitor/'+p.id)
+     meta.delete('feeds/'+p.id)
      last.onsuccess=()=>{if(last.result===p.id)meta.delete('last')}
      collectPhotos(tx)
    }

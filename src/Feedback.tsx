@@ -1,9 +1,9 @@
 import {Component,useLayoutEffect,useRef, type ReactNode, type HTMLAttributes} from 'react'
 import {create} from 'zustand'
-import {AnimatePresence, LazyMotion, MotionConfig, domAnimation, useIsPresent} from 'motion/react'
+import {AnimatePresence, LazyMotion, MotionConfig, domAnimation, useIsPresent, usePresence} from 'motion/react'
 import * as m from 'motion/react-m'
 import {LoaderCircle} from 'lucide-react'
-import {easeOut,installMotion,isReduced,ms,play,useIndicator,useReducedMotion} from './motion'
+import {easeOut,exitCurve,installMotion,isReduced,ms,play,useIndicator,useReducedMotion,useSurfaceTransition} from './motion'
 import {installAppearance} from './appearance'
 import {useApp} from './store'
 
@@ -28,26 +28,13 @@ type PanelProps=HTMLAttributes<HTMLDivElement>&{scene:string|number,order?:numbe
 export function PanelMotion({scene,order=0,enter=false,...props}:PanelProps){
   const ref=useRef<HTMLDivElement>(null)
   const last=useRef<{scene:string|number,order:number}>()
-  const interrupted=useRef<Keyframe>()
+  const arrive=useSurfaceTransition()
   useLayoutEffect(()=>{
     const node=ref.current!,prev=last.current
     last.current={scene,order}
-    const start=interrupted.current
-    interrupted.current=undefined
-    if((prev?prev.scene===scene:!enter)||isReduced())return
-    const direction=prev?Math.sign(order-prev.order):0
-    const animation=play(node,[
-      start??{opacity:.62,transform:direction?'translateX('+direction*9+'px)':'translateY(5px)'},
-      {opacity:1,transform:'none'}
-    ])
-    return ()=>{
-      if(animation?.playState==='running'&&!isReduced()){
-        const css=getComputedStyle(node)
-        interrupted.current={opacity:css.opacity,transform:css.transform}
-      }
-      animation?.cancel()
-    }
-  },[scene,order,enter])
+    if(prev?prev.scene===scene:!enter)return
+    return arrive(node,prev?Math.sign(order-prev.order):0)
+  },[scene,order,enter,arrive])
   return <div ref={ref} {...props}/>
 }
 
@@ -65,7 +52,7 @@ export function ChangeMark({value,className='',children}:{value:string|number,cl
   return <span className={'change-mark '+className} ref={ref}>{children}</span>
 }
 
-type GroupProps=HTMLAttributes<HTMLElement>&{order:readonly string[],as?:'div'|'tbody'}
+type GroupProps=HTMLAttributes<HTMLElement>&{order:readonly string[],as?:'div'|'tbody',revision?:string|number}
 type Positions=Map<string,{element:HTMLElement,x:number,y:number}>
 // Measure before the React commit, including any unfinished translations.
 // Only retained, visible rows travel. Removed controls leave the tab order immediately.
@@ -75,15 +62,35 @@ export class ReorderGroup extends Component<GroupProps>{
   private running=new Set<Animation>()
   private measure(){
     const positions:Positions=new Map()
-    for(const element of this.root!.querySelectorAll<HTMLElement>(':scope > [data-order-id]')){
+    const rows=this.root!.querySelectorAll<HTMLElement>(':scope > [data-order-id]')
+    // Paged records and imported lists can contain thousands of rows. Locate
+    // the first visible row in their normal layout before reading visual offsets.
+    let first=0,last=rows.length
+    if(rows.length>100){
+      const origin=this.root!.getBoundingClientRect().top-rows[0].offsetTop
+      let end=rows.length
+      while(first<end){
+        const mid=(first+end)>>>1
+        if(rows[mid].offsetTop+rows[mid].offsetHeight+origin<0)first=mid+1
+        else end=mid
+      }
+      last=first
+      while(last<rows.length&&rows[last].offsetTop+origin<innerHeight)last++
+    }
+    const read=(element:HTMLElement)=>{
       const {x,y,bottom,height}=element.getBoundingClientRect()
       if(height&&bottom>=0&&y<innerHeight)positions.set(element.dataset.orderId!,{element,x,y})
+    }
+    for(let i=first;i<last;i++)read(rows[i])
+    if(rows.length>100)for(const animation of this.running){
+      const target=(animation.effect as KeyframeEffect)?.target
+      if(target instanceof HTMLElement&&!positions.has(target.dataset.orderId!))read(target)
     }
     return positions
   }
   getSnapshotBeforeUpdate(prev:GroupProps){
     const {order}=this.props
-    if(isReduced()||prev.order.length===order.length&&order.every((id,i)=>prev.order[i]===id))return null
+    if(isReduced()||prev.revision===this.props.revision&&prev.order.length===order.length&&order.every((id,i)=>prev.order[i]===id))return null
     return this.measure()
   }
   private stop(){
@@ -107,7 +114,7 @@ export class ReorderGroup extends Component<GroupProps>{
     }
   }
   render(){
-    const {order,as:Tag='div',...props}=this.props
+    const {order,revision,as:Tag='div',...props}=this.props
     return <Tag ref={this.attach} {...props}/>
   }
 }
@@ -130,7 +137,7 @@ export function TaskProgress(){
   if(reduced)return visible?<div className="task-progress" aria-hidden="true"/>:null
   return <AnimatePresence>
     {visible&&<m.div className="task-progress" aria-hidden="true"
-      initial={{opacity:.75}} animate={{opacity:1}} exit={{opacity:0}} transition={{duration:.14}}>
+      initial={{opacity:.75}} animate={{opacity:1}} exit={{opacity:0}} transition={{duration:ms.fast/1000}}>
       <i/>
     </m.div>}
   </AnimatePresence>
@@ -141,25 +148,54 @@ export function Spinner({size=16,className=''}:{size?:number,className?:string})
 }
 
 type RevealProps={children:ReactNode,floating?:boolean,className?:string}
-function RevealPart({children,floating,className}:RevealProps){
+function RevealPart({children,floating,className,enter}:RevealProps&{enter:boolean}){
   const ref=useRef<HTMLDivElement>(null)
-  const present=useIsPresent()
-  useLayoutEffect(()=>{if(ref.current)ref.current.inert=!present},[present])
-  const hidden=floating?{opacity:0,y:7,scale:.975}:{opacity:0,height:0}
-  const shown=floating?{opacity:1,y:0,scale:1}:{opacity:1,height:'auto'}
-  return <m.div ref={ref} className={className} aria-hidden={!present||undefined}
-    initial={hidden} animate={shown} exit={{...hidden,transition:{duration:ms.fast/1000,ease:easeOut}}}>
-    {children}
-  </m.div>
+  const [present,remove]=usePresence()
+  const reduced=useReducedMotion()
+  const first=useRef(true)
+  const interrupted=useRef<Keyframe>()
+  const done=useRef(remove)
+  done.current=remove
+  // Form owners also disable the enclosing fieldset during exit. Do not
+  // override a control's own disabled state on a quick reversal.
+  useLayoutEffect(()=>{ref.current!.inert=!present},[present])
+  useLayoutEffect(()=>{
+    const node=ref.current!
+    const initial=first.current
+    first.current=false
+    const from=interrupted.current
+    interrupted.current=undefined
+    // AnimatePresence registers the exit in its parent's layout effect.
+    const settle=()=>{if(!present)queueMicrotask(()=>done.current?.())}
+    if(reduced){settle();return}
+    if(present&&!from&&(!initial||!enter))return
+    const folded=floating?{opacity:0,transform:'translateY(6px) scale(.98)'}:{opacity:0,height:'0px'}
+    const full=floating?{opacity:1,transform:'none'}:{opacity:1,height:node.getBoundingClientRect().height+'px'}
+    const anim=play(node,[from??(present?folded:full),present?full:folded],
+      present?ms.normal:ms.fast,present?undefined:exitCurve)
+    if(!anim){settle();return}
+    if(!present){
+      anim.effect?.updateTiming({fill:'both'})
+      anim.finished.then(()=>done.current?.(),()=>{})
+    }
+    return ()=>{
+      if(anim.playState==='running'&&!isReduced()){
+        const {opacity,transform,height}=getComputedStyle(node)
+        interrupted.current=floating?{opacity,transform}:{opacity,height}
+      }
+      anim.cancel()
+    }
+  },[present,reduced,floating])
+  return <div ref={ref} className={className} aria-hidden={!present||undefined}>{children}</div>
 }
 
 // Keep a disclosure's contents in place while folding, without exposing its
 // buttons to pointer or keyboard input once the user has closed it.
 export function Reveal({children,floating=false,className='reveal-fold'}:RevealProps){
-  const reduced=useReducedMotion()
-  if(reduced)return children?<div className={className}>{children}</div>:null
+  const mounted=useRef(false)
+  useLayoutEffect(()=>{mounted.current=true},[])
   return <AnimatePresence initial={false}>
-    {children&&<RevealPart key="content" floating={floating} className={className}>{children}</RevealPart>}
+    {children&&<RevealPart key="content" enter={mounted.current} floating={floating} className={className}>{children}</RevealPart>}
   </AnimatePresence>
 }
 
@@ -167,7 +203,7 @@ function SwapPart({children}:{children:ReactNode}){
   const current=useIsPresent()
   return <m.span className="swap-part" aria-hidden={!current||undefined}
     initial={{opacity:0,y:4}} animate={{opacity:1,y:0}}
-    exit={{opacity:0,y:-3,transition:{duration:.1}}}>
+    exit={{opacity:0,y:-3,transition:{duration:ms.press/1000}}}>
     {children}
   </m.span>
 }

@@ -1,4 +1,5 @@
 import {compress,Thumb,ReviewList} from './PhotoReview'
+import {flowCoverageLine} from './flowReview'
 import {useEffect,useRef,useState,type FormEvent} from 'react'
 import {ArrowLeft,Plus,Minus,Clock,MapPin,Camera,Check,Store,ClipboardList,PackageOpen,Users,Timer,RotateCcw,X,ChevronDown} from 'lucide-react'
 import {profiles,type Industry} from './types'
@@ -9,7 +10,7 @@ import {OpeningChecks} from './OpeningTools'
 import {ListChecks} from 'lucide-react'
 import {Exchange} from './Exchange'
 import SyncStatus from './SyncStatus'
-import {BusyLabel,ChangeMark,PanelMotion,Segments} from './Feedback'
+import {BusyLabel,ChangeMark,PanelMotion,ReorderGroup,Reveal,Segments,StateSwap} from './Feedback'
 
 const tabs=[['count','客流计数',Users],['visit','现场记录',ClipboardList],['rival','竞品调查',Store],['checks','开店核查',ListChecks],['pack','实勘包',PackageOpen]] as const
 type Tab=(typeof tabs)[number][0]
@@ -166,6 +167,7 @@ function Recorder({p,site,onOpen}:{p:Project,site:Shop,onOpen:(p:Project)=>void}
  }
  function saveCount(){
     void run(async()=>{
+      if(d.date&&d.date>today())throw Error('采样日期晚于今天，请核对日期')
       if(d.manual&&!Number.isFinite(d.people))throw Error('请填写实测人次，无人经过请填 0')
       if(!d.manual&&(!d.start||left))throw Error('请完成 15 分钟计数，或改用已完成的时段')
       const next=insertRow(p,'flow',{kind:'shop',id:site.id,date:d.date,time:d.time,people:d.people,source:d.manual?'人工录入 · 门前实测':'手机实测'})
@@ -178,7 +180,8 @@ function Recorder({p,site,onOpen}:{p:Project,site:Shop,onOpen:(p:Project)=>void}
     void run(()=>commit(insertRow(p,'surveys',v),{rival:{}},'已保存竞品 · '+v.name))
  }
  const visit=(k:string,prev?:string|number|null)=>d.visit[k]??prev??''
- const measurements=p.flow.filter(f=>f.kind==='shop'&&f.id===site.id)
+ const currentDay=today()
+ const measurements=p.flow.filter(f=>f.kind==='shop'&&f.id===site.id&&f.date<=currentDay)
  if(!ready)return <p>正在恢复采集草稿…</p>
  return <>
    <nav aria-label="现场采集"><Segments className="field-tabs" selection={tab} multiline>
@@ -190,13 +193,13 @@ function Recorder({p,site,onOpen}:{p:Project,site:Shop,onOpen:(p:Project)=>void}
     <div className="v5-line"><h2>门前客流</h2><small>每次 15 分钟</small></div>
     {!!missing.length&&<details className="v5-fold"><summary>待补采 · {missing.length} 个时段</summary><p>{missing.join('、')}</p><p>请在相同类型的日期实测满 15 分钟。只有实际观察无人经过时才记为 0。</p></details>}
     {d.manual?<><div className="v5-grid">
-      <label>采样日期<input type="date" value={d.date??''} onChange={e=>update({date:e.target.value})}/></label>
+      <label>采样日期<input type="date" max={today()} value={d.date??''} onChange={e=>update({date:e.target.value})}/></label>
       <label>开始时间<input type="time" max="23:45" value={d.time??''} onChange={e=>update({time:e.target.value})}/></label>
       </div><label>实测人次<input type="number" min={0} step={1} value={Number.isNaN(d.people)?'':d.people} onChange={e=>update({people:e.target.valueAsNumber})}/></label>
       <p>只录入已经观察满 15 分钟的时段。无人经过填 0。</p>
     </>:<>
     <div className="field-meter">
-     <div className="field-clock"><Clock size={17}/>{clock(left)}<small>{!d.start?'准备计数':left?'剩余时间':'计数结束'}</small></div>
+     <div className="field-clock"><Clock size={17}/>{clock(left)}<small><StateSwap stateKey={!d.start?0:left?1:2}>{!d.start?'准备计数':left?'剩余时间':'计数结束'}</StateSwap></small></div>
      <div className="field-progress" aria-hidden="true"><i style={{transform:'scaleX('+(1-left/900)+')'}}/></div>
      <div className="field-count"><strong><ChangeMark value={d.people}>{d.people}</ChangeMark></strong><span>人次</span></div>
      <div className="field-step">
@@ -224,7 +227,7 @@ function Recorder({p,site,onOpen}:{p:Project,site:Shop,onOpen:(p:Project)=>void}
    </>}
    {tab==='visit'&&<form onSubmit={saveVisit} onChange={e=>update({visit:values(e.currentTarget)})}>
     <h2>现场记录</h2>
-    <div className="field-photos">{d.photos.map(({key,blob},i)=><div key={key}><Thumb blob={blob}/><button type="button" disabled={busy} aria-label="移除照片" onClick={()=>update({photos:d.photos.filter(x=>x.key!==key),assessments:d.assessments?.filter(a=>a.photo!==i+1).map(a=>a.photo>i+1?{...a,photo:a.photo-1}:a)})}><X size={17}/></button></div>)}</div>
+    <ReorderGroup className="field-photos" order={d.photos.map(x=>x.key)}>{d.photos.map(({key,blob},i)=><div key={key} data-order-id={key}><Thumb blob={blob}/><button type="button" disabled={busy} aria-label="移除照片" onClick={()=>update({photos:d.photos.filter(x=>x.key!==key),assessments:d.assessments?.filter(a=>a.photo!==i+1).map(a=>a.photo>i+1?{...a,photo:a.photo-1}:a)})}><X size={17}/></button></div>)}</ReorderGroup>
     <div className="v5-actions"><label className="v5-btn v5-file" aria-busy={task==='photos'}><BusyLabel busy={task==='photos'} label="压缩中…"><Camera size={18}/>添加照片</BusyLabel><input type="file" multiple accept="image/*" aria-label="拍照或添加照片" disabled={busy} onChange={e=>{
        const files=Array.from(e.target.files??[]);e.target.value=''
        void run(async()=>{
@@ -237,11 +240,11 @@ function Recorder({p,site,onOpen}:{p:Project,site:Shop,onOpen:(p:Project)=>void}
     <button type="button" className="v5-btn" disabled={busy||locating} aria-busy={locating} onClick={position}><BusyLabel busy={locating} label="正在定位…"><MapPin size={16}/>获取位置</BusyLabel></button></div>
     <ReviewList key={d.photos.map(x=>x.key).join(',')} photos={d.photos} rows={d.assessments} disabled={busy} save={async assessments=>update({assessments})}/>
     {d.assessments?.length?<p>核查已加入草稿，请点击下方“保存实勘”一并保存。</p>:null}
-    {d.position&&<p>设备原始定位 {d.position.lng}，{d.position.lat} · 精度约 {d.position.accuracy} 米。核实后另填高德坐标。<button type="button" className="v5-text" onClick={()=>update({position:undefined})}>清除</button></p>}
+    <Reveal>{d.position&&<p>设备原始定位 {d.position.lng}，{d.position.lat} · 精度约 {d.position.accuracy} 米。核实后另填高德坐标。<button type="button" className="v5-text" onClick={()=>update({position:undefined})}>清除</button></p>}</Reveal>
     <label>实勘备注<input name="note" maxLength={160} defaultValue={visit('note')} placeholder="能否直接进店、门头可见度等"/></label>
     <div className="v5-grid">
       <label>排队秒数<input aria-label="排队秒数" type="number" min={0} max={3600} step={1} disabled={!!d.queued} value={d.queued?wait:d.waiting??''} onChange={e=>update({waiting:e.target.value})}/></label>
-      <button type="button" className="v5-btn field-end" onClick={()=>{tick(Date.now());update(d.queued?{queued:undefined,waiting:String(wait)}:{queued:Date.now()})}}><Clock size={16}/>{d.queued?'结束计时':'排队计时'}</button>
+      <button type="button" className="v5-btn field-end" onClick={()=>{tick(Date.now());update(d.queued?{queued:undefined,waiting:String(wait)}:{queued:Date.now()})}}><Clock size={16}/><StateSwap stateKey={Number(!!d.queued)}>{d.queued?'结束计时':'排队计时'}</StateSwap></button>
     </div>
     <h3>租赁核实</h3>
     <div className="v5-grid">
@@ -271,6 +274,7 @@ function Recorder({p,site,onOpen}:{p:Project,site:Shop,onOpen:(p:Project)=>void}
    <div className="field-log">
     <h2>本店记录</h2>
     <p>客流 {measurements.length} 次　实勘 {p.visits.filter(x=>x.id===site.id).length} 次　竞品 {p.surveys.filter(x=>x.id===site.id).length} 条</p>
+    {tab==='count'&&<p>{flowCoverageLine(p,site.id)}</p>}
     {tab==='count'&&measurements.slice(-4).reverse().map(f=><div key={f.date+f.time} className="v5-kv"><span>{f.date}　{f.time}</span><b>{f.people} 人次</b></div>)}
     {tab==='visit'&&<p>最近月租 {yuan(site.rent)}　{site.note}</p>}
     {tab==='rival'&&p.surveys.filter(x=>x.id===site.id).slice(-4).reverse().map(x=><div key={x.key} className="v5-kv"><span>{x.name} · {x.date}</span><b>{yuan(x.price)}</b></div>)}

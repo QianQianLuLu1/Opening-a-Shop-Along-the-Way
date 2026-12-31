@@ -1,5 +1,25 @@
 .modal{padding:0;border:0;border-radius:18px;width:min(450px,94vw);max-height:88dvh;box-shadow:0 20px 85px #142c2445;color:var(--ink);margin:auto}
 .modal::backdrop{background:#16362b42;backdrop-filter:blur(2px)}
+/* Match the native veil and the non-interactive exit even on a reversal. */
+@keyframes dialog-veil-in{from{opacity:var(--veil-from,0)}to{opacity:1}}
+@keyframes dialog-veil-out{from{opacity:var(--veil-from,1)}to{opacity:0}}
+@media(prefers-reduced-motion:no-preference){
+ #root dialog[data-surface=dialog][open]::backdrop{animation:dialog-veil-in var(--normal) var(--ease-out)}
+ #root .dismissed-backdrop{animation:dialog-veil-out var(--fast) var(--exit) forwards}
+}
+dialog[data-surface=dialog] :is(input,textarea,select){scroll-margin-block:12px}
+dialog[data-surface=dialog]:has(.v5-cta){scroll-padding-block:60px 78px}
+dialog[data-surface=dialog] :is(.v5-warn,.field-error,[role=alert]){scroll-margin-block:12px}
+dialog[data-surface=dialog] :is(input,select,textarea):user-invalid{
+ border-color:#ba5947;outline-color:#ad402e;box-shadow:0 0 0 2px #fbe1dc
+}
+.modal .validated-field input{transition:box-shadow var(--fast),border-color var(--fast),background-color var(--fast)}
+.modal .validated-field input:focus-visible{outline:2px solid var(--green);outline-offset:1px}
+.modal .validated-field input[aria-invalid=true]:focus-visible{outline-color:#ad402e}
+@media(hover:hover) and (pointer:fine){
+ dialog[data-surface=dialog] :is(.v5-cap,.field-heading) button:enabled:hover svg{rotate:60deg}
+ dialog[data-surface=dialog] .v5-upload:is(:hover,:focus-within){background:#eef9f3;border-color:var(--green)}
+}
 .modal.route-dialog::backdrop{background:transparent;backdrop-filter:none}
 .route-dialog{width:min(334px,92vw);margin:auto 0 auto 14px}
 .dialog-body{padding:24px;line-height:1.65;overflow-wrap:anywhere}

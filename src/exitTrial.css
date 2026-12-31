@@ -1,0 +1,24 @@
+.exit-trial .v7-pair{align-items:start;gap:clamp(22px,4vw,56px);padding-top:8px}
+.exit-trial .v7-pair form{gap:16px}
+.exit-trial .v7-pair fieldset{margin:0;padding:0;border:0}
+.exit-trial legend{padding:0 0 10px;font-size:14px;font-weight:650;color:#164638}
+.exit-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 16px}
+.exit-fields label{align-content:start}
+.exit-trial small{font-size:12px;font-weight:450;line-height:1.6;color:#4f6b60}
+.exit-trial fieldset p,.exit-trial .v7-result p{margin:8px 0 0;font-size:13px;line-height:1.7}
+.exit-trial form .v5-warn{margin:0}
+.exit-trial :is(input,.v7-result){font-variant-numeric:tabular-nums}
+.exit-trial .v7-result .exit-deficit,.exit-trial .exit-clear .v5-text{color:#a53a19}
+.exit-trial .v7-result .v5-kv{gap:4px 12px;padding:10px 0}
+.exit-trial .v7-result p+.v5-kv{margin-top:16px}
+.exit-trial .v7-result small{display:block;margin-top:16px}
+.exit-trial .v5-actions .v5-text{min-height:44px}
+.exit-trial .v5-actions .v5-text:disabled{color:#61766e;cursor:default;text-decoration:none}
+.exit-trial .exit-clear{display:grid;gap:8px}
+@media(max-width:820px){
+ .exit-trial .v7-pair{grid-template-columns:1fr}
+ .exit-trial .exit-fields input[type=number],.exit-trial .v7-pair select{font-size:16px}
+}
+@media(max-width:359px){
+ .exit-trial .exit-fields{grid-template-columns:1fr}
+}

@@ -1,11 +1,11 @@
 import places from '../server/selection_places.json'
 import rules from '../server/selection_rules.json'
+import {cityKey} from './cityIdentity'
+export {cityKey,sameCity} from './cityIdentity'
 
 const regions=places.cities as Record<string,(string|string[])[]>
 const landmarks:Record<string,string[]>=rules.landmarks
 const stops:Record<string,Record<string,number>>=places.stations
-export const cityKey=(name:string)=>name.trim().replace(/市$/,'')
-export const sameCity=(a:string,b:string)=>cityKey(a)===cityKey(b)
 export const cityList=Object.keys(regions)
 export function regionInfo(city:string){
  const k=cityKey(city)

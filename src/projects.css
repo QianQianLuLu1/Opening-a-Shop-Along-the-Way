@@ -144,6 +144,10 @@
 }
 .v5-forecast>div>div,.traffic-line>div{overflow:hidden}
 .v5-trend circle{transition:r var(--fast) var(--ease-out)}
+.v5-trend .trend-guide{transition:transform var(--fast) var(--ease-out);pointer-events:none}
+.v5-trend svg[role=slider]{cursor:crosshair;touch-action:pan-y}
+.v5-trend svg:focus-visible{outline:2px solid var(--green);outline-offset:3px;border-radius:6px}
+.v5-heat td{transition:background-color var(--normal),color var(--normal)}
 .v5-trend .trend-lines{animation:soft-in var(--travel) var(--ease-out)}
 .v5-barkeys{display:grid;grid-template-columns:1fr 1fr;gap:7px 20px;font-size:13px}
 .v5-barkeys span{display:flex;align-items:center;gap:8px}

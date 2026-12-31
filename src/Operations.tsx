@@ -3,10 +3,12 @@ import {ArrowDownToLine,Check,FileUp,Plus,Save,TrendingUp} from 'lucide-react'
 import {currentPlan,type Data} from './types'
 import {csvFile,insertRow,metrics,readShop,today,yuan,amount,ratioText,periodText,type Project,type Shop} from './project'
 import {adoptMonth,flatYear,freezeLaunch,projectYear,reviewFor,type Actual} from './forecast'
+import {launchTiming} from './businessCases'
+import BusinessCaseCard from './BusinessCaseCard'
 import {cents,funding} from './businessMath'
 import {openDialog,saveProject,useBound} from './projectStore'
 import {download} from './projectReport'
-import {ChangeMark,PanelMotion} from './Feedback'
+import {ChangeMark,PanelMotion,StateSwap} from './Feedback'
 import './operations.css'
 
 function TrendBars({rows,label}:{rows:{name:string,a?:number|null,b?:number|null}[],label:string}){
@@ -136,8 +138,9 @@ export function Review({p,s}:{p:Project,s:Shop}){
     ['实际回本进度',ratioText(r.progress),r.launch?'一次性投入 '+yuan(r.launch.investment):'请先保存开业预测']
    ]}/>
    <section className="v5-panel">
-    <div className="v5-line"><h2>开业预测</h2><span className="v5-muted">{r.launch?'已锁定 · '+r.launch.start:'尚未锁定'}</span></div>
-    {r.launch?<p>预计日订单 {r.launch.orders} 单，客单价 {yuan(r.launch.price)}，分流 {r.launch.loss}%，月租 {yuan(r.launch.rent)}。前 12 个月按锁定的达成率计算，之后为 100%。修改当前假设不会覆盖此预测。</p>:
+    <div className="v5-line"><h2>开业预测</h2><span className="v5-muted">{r.launch?'已锁定 · 开业月份 '+r.launch.start:'尚未锁定'}</span></div>
+    {r.launch?<><p>{r.launch.lockedOn&&'锁定日期 '+r.launch.lockedOn+' · '}{launchTiming(r.launch)}。</p>
+     <p>预计日订单 {r.launch.orders} 单，客单价 {yuan(r.launch.price)}，分流 {r.launch.loss}%，月租 {yuan(r.launch.rent)}。前 12 个月按锁定的达成率计算，之后为 100%。修改当前假设不会覆盖此预测。</p></>:
      <form onSubmit={e=>{
        e.preventDefault()
        try{saveProject(freezeLaunch(p,s.id,start));fail('')}catch(e){fail((e as Error).message)}
@@ -179,6 +182,7 @@ export function Review({p,s}:{p:Project,s:Shop}){
      </tbody></table></div>
     </>}
    </section>
+   <BusinessCaseCard key={p.id+'/'+s.id+'/'+p.updated} p={p} id={s.id}/>
  </div>
 }
 
@@ -246,6 +250,6 @@ export function StressPlan({p,s}:{p:Project,s:Shop}){
     </section>
     <div className="v6-save"><span role="status">{status||(confirm?'将更新本铺位的分流、成本压力和 12 个月达成率。':'可先核对结果，再决定是否采用。')}</span>
       {confirm&&<button type="button" className="v5-btn" onClick={()=>ask(false)}>取消</button>}
-      <button type="submit" className="v5-btn main">{confirm?'确认采用':'采用压力假设'}</button></div>
+      <button type="submit" className="v5-btn main"><StateSwap stateKey={Number(confirm)}>{confirm?'确认采用':'采用压力假设'}</StateSwap></button></div>
  </form>
 }

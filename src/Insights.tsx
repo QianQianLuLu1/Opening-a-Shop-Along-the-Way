@@ -19,7 +19,7 @@ import {inspectionText} from './agent'
 import {changeTrace} from './changeTrace'
 import { ms, play, useReducedMotion } from './motion'
 import { AnimatedNumber } from './MotionUI'
-import { BusyLabel, Segments, Spinner, StateSwap, useActivity } from './Feedback'
+import { BusyLabel, ReorderGroup, Segments, Spinner, StateSwap, useActivity } from './Feedback'
 import { presentation } from './timing'
 import './insights.css'
 
@@ -206,20 +206,6 @@ function Lab({data,onRoute}:Props) {
   const evidence = useRef<HTMLElement>(null)
   const reduced = useReducedMotion()
   const highlight = useRef<Animation>()
-  const lastFilter=useRef({active,filter})
-  useLayoutEffect(()=>{
-    const prior=lastFilter.current
-    lastFilter.current={active,filter}
-    if(prior.active===active&&prior.filter===filter)return
-    const list=samples.box.current?.querySelector('tbody')
-    if(!list)return
-    const dir=filter===prior.filter?active-prior.active:filter-prior.filter
-    const reveal=play(list,[
-      {opacity:.6,transform:'translateY('+Math.sign(dir)*4+'px)'},
-      {opacity:1,transform:'none'}
-    ],ms.normal)
-    return ()=>reveal?.cancel()
-  },[active,filter])
   function select(next:typeof selection) {
     // Counts, chart cursor and matching routes switch in the same commit.
     samples.collapse()
@@ -266,6 +252,7 @@ function Lab({data,onRoute}:Props) {
   const counts = views.map((_,i)=>rows.filter(row=>!i || row.category===i).length)
   const visible = rows.filter(({route, category})=>(!filter || category===filter)
     && [route.id, points[route.exit], points[route.office]].some(str=>str.toLowerCase().includes(search.trim().toLowerCase())))
+  const shown = visible.slice(0,samples.limit)
   const delta = pickPlan.gain - cmp.gain
   const duplicate = r.routes.filter(route=>cmp.ids.filter(id=>route.via[id]!=null && route.via[id]!<=s.limit).length>1).length
   const switches = r.stability.filter(p => names(p.ids)!==names(r.best.ids))
@@ -310,13 +297,14 @@ function Lab({data,onRoute}:Props) {
         <div className="in-overflow in-expand" ref={samples.box}>
           <table className="in-traces"><thead><tr><th>{profileFor(n).from}与{profileFor(n).to}</th><th>直达</th>{!existingOnly&&<th>对照绕行 · {names(cmp.ids)}</th>}
             <th>{existingOnly?'已有店绕行':'推荐绕行 · '+label(pickPlan)}</th><th>{existingOnly?'覆盖情况':'覆盖变化'}</th></tr></thead>
-            <tbody>{visible.slice(0,samples.limit).map(({route,base,pick,category,incomplete},i)=><tr key={route.id}>
+            <ReorderGroup as="tbody" order={shown.map(x=>x.route.id)}>
+             {shown.map(({route,base,pick,category,incomplete},i)=><tr key={route.id} data-order-id={route.id}>
               <td>{points[route.exit]} <ArrowRight size={13}/> {points[route.office]}</td>
               <td>{duration(route.direct)}</td>{!existingOnly&&<td>{detour(route,base,i)}</td>}<td>{detour(route,pick,i)}</td>
               <td><span className={'in-flag in-type-'+category}>
                 {category===5?(incomplete?'待核实':'未覆盖'):views[category]}
               </span></td></tr>)}
-            </tbody>
+            </ReorderGroup>
           </table>
           {!visible.length && <div className="in-empty">
             {rows.length?'没有符合条件的样本':'当前条件下没有顺路样本'}

@@ -1,6 +1,6 @@
 import {useMemo} from 'react'
 import {ArrowUpRight,Download,Footprints,MapPinned} from 'lucide-react'
-import {amount,yuan,type Project,type Listing} from './project'
+import {amount,yuan,type Priority,type Project,type Listing} from './project'
 import {profiles} from './types'
 import {evaluateLeads,selectVisits,visitSummary} from './recommendations'
 import {destinations,type Criteria,type Option,type Anchor} from './selectionAreas'
@@ -8,7 +8,11 @@ import {regionInfo} from './placeNames'
 import {OfficialSources} from './OfficialSources'
 import {download} from './projectReport'
 import {standAlone} from './store'
-import {BusyLabel} from './Feedback'
+import {BusyLabel,ReorderGroup} from './Feedback'
+import {visitDecision} from './decisionSummary'
+import DecisionNote from './DecisionNote'
+import PriorityPicker from './PriorityPicker'
+import {priorityNames,priorityRule} from './priority'
 
 function directions(from:Anchor,to:Anchor){
  const place=(x:Anchor)=>[x.lng.toFixed(6),x.lat.toFixed(6),encodeURIComponent(x.name.replace(/,/g,'，'))].join(',')
@@ -16,10 +20,13 @@ function directions(from:Anchor,to:Anchor){
 }
 
 type Props={items:Project[],originals:Project[],criteria:Criteria,options?:Option[],receipts?:string[],
- saving?:{area:string,lead?:Listing},choose:(area:string,lead?:Listing)=>void,revise:()=>void}
-export default function VisitPlan({items,originals,criteria:c,options,receipts,saving,choose,revise}:Props){
+ saving?:{area:string,lead?:Listing},choose:(area:string,lead?:Listing)=>void,revise:()=>void,onPriority:(value:Priority)=>void}
+export default function VisitPlan({items,originals,criteria:c,options,receipts,saving,choose,revise,onPriority}:Props){
  const reviews=useMemo(()=>evaluateLeads(items,originals),[items,originals])
- const best=selectVisits(reviews)
+ const priority=c.priority??'profit'
+ const best=selectVisits(reviews,priority)
+ const order=best.map(r=>r.p.id+':'+r.lead.id)
+ const rule=priorityRule(priority,'visit')
  const skipped=reviews.filter(r=>r.problems.length)
  const profile=profiles[c.industry]
  const demo=items[0].demo
@@ -33,6 +40,8 @@ export default function VisitPlan({items,originals,criteria:c,options,receipts,s
  function save(){
    const lines=[(demo?'模拟练习 · ':'')+c.city+' · '+profile.store+'考察清单',
      '最多 '+c.count+' 家，总月租上限 '+yuan(c.budget)+(c.cash!=null?'，可用资金 '+yuan(c.cash):'')+'。',
+     '考察排序 · '+priorityNames[priority]+'。'+rule+'排序仅用于安排考察，不改变铺位综合评分。',
+     ...(best.length?['稳定结余和订单少 20% 的试算均计入已填分流和已采用的压力条件。']:[]),
      ...best.flatMap((x,i)=>[(i+1)+'  '+visitSummary(x),x.lead.source+' · '+x.lead.date+'　'+x.risk.join('，')]),
      ...(best.length?[]:['暂无符合条件的确认报价，以下为考察方向。']),
      ...routes.map(({a,route})=>a.name+' · '+route+'（'+(a.anchor?'参照地标 '+a.anchor:a.source)+'）'),
@@ -42,25 +51,26 @@ export default function VisitPlan({items,originals,criteria:c,options,receipts,s
  return <section className="v9-plan" aria-label="考察建议">
   <div className="v9-heading">
     <h2>{best.length?'优先考察这 '+best.length+' 处铺位':'先去哪里找铺'}</h2>
+    {best.length>0&&<PriorityPicker value={priority} scope="visit" onChange={onPriority} disabled={!!saving}/>}
     <button className="v5-text" onClick={save}><Download size={15}/>下载考察清单</button>
   </div>
   {receipts?.length?<p className="v8-note">本次已查询 {receipts.join('、')}</p>:null}
-  {best.length?<><p className="v8-note">按稳定月结余从高到低排列，同额优先低租金。{c.strictPayback?'仅展示按当前假设可按期回本的铺位。':''}综合评分还需实勘。金额均为试算。</p>
-   <div className="v9-choices">{best.map((r,i)=><article key={r.p.id+r.lead.id}>
+  {best.length?<><p className="v8-note priority-rule" role="status">{rule}{c.strictPayback?'仅展示按当前假设可按期回本的铺位。':''}已计入分流和采用的压力条件。考察顺序不改变综合评分。</p>
+   <ReorderGroup className="v9-choices" order={order}>{best.map((r,i)=><article key={order[i]} data-order-id={order[i]}>
      <div className="v9-choice-name"><span>{i+1}</span><h3>{r.lead.name}</h3></div>
-     <p>{r.p.area} · {r.lead.area==null?'面积待核实':amount(r.lead.area)+' ㎡'} · 月租 {yuan(r.lead.rent)}</p>
-     <div className="v9-money"><div>预计月结余<b>{yuan(r.monthly)}</b></div><div>日保本<b>{r.breakEven==null?'待核':r.breakEven+' 单'}</b></div><div>回本期<b>{r.payback==null?'待补投入':amount(r.payback)+' 月'}</b></div></div>
-     <p>{r.reason}，按日均 {amount(r.daily)} 单试算。{r.risk[0]||'现场复核租约和客流'}。</p>
+     <p>{r.p.area} · {r.lead.area==null?'面积待核实':amount(r.lead.area)+' ㎡'} · 月租 {yuan(r.lead.rent)} · 日均 {amount(r.daily)} 单试算</p>
+     <div className="v9-money"><div>稳定月结余<b>{yuan(r.monthly)}</b></div><div>日保本<b>{r.breakEven==null?'待核':r.breakEven+' 单'}</b></div><div>{r.estimated?'预估回本期':'回本期'}<b>{r.payback==null?'待补投入':amount(r.payback)+' 月'}</b></div></div>
+     <DecisionNote decision={visitDecision(r)} downside={r.downside}/>
      <details><summary>测算依据和待核事项</summary>
       <p>{r.lead.address||'地址待补充'} · {r.lead.source} · {r.lead.date}</p>
       <p>{r.estimated?'预估投入':'一次性投入'} {yuan(r.investment)}，含周转的建议备款 {yuan(r.needed)}。按铺位资料或本次条件试算。</p>
-      <p>日单量为基准的 80%、100%、120% 时，基准月结余依次为 {r.scenarios.map(x=>yuan(x)).join('、')}。稳定月结余另计已填分流与压力条件。</p>
-      {r.risk.length>1&&<p>{r.risk.slice(1).join('，')}。</p>}
+      <p>按基准日单量的 80%、100%、120% 试算，月结余依次为 {r.scenarios.map(x=>yuan(x)).join('、')}。这三档和日保本单量均未计入分流与额外压力。</p>
+      {r.risk.length>0&&<p>{r.risk.join('，')}。</p>}
      </details>
      <button className="v9-open" disabled={!!saving} aria-busy={saving?.lead===r.lead} onClick={()=>choose(r.p.area,r.lead)}>
       <BusyLabel busy={saving?.lead===r.lead} label="保存中…">{demo?'查看模拟评分':'加入候选并查看'} <ArrowUpRight size={15}/></BusyLabel>
      </button>
-   </article>)}</div></>:<p className="v8-note">暂无符合条件的已核实铺位。先按{profile.scene}的场景走一遍，记录在租信息和通行条件。下方地点仅供考察。</p>}
+   </article>)}</ReorderGroup></>:<p className="v8-note">暂无符合条件的已核实铺位。先按{profile.scene}的场景走一遍，记录在租信息和通行条件。下方地点仅供考察。</p>}
   {skipped.length>0&&<details className="v9-rejected"><summary>有 {skipped.length} 条线索未入选</summary>
    {skipped.slice(0,20).map(r=><p key={r.p.id+r.lead.id}>{r.p.area} · {r.lead.name}　{r.problems.join('，')}</p>)}
    {skipped.length>20&&<p>其余请在对应商圈的商铺招租页查看。</p>}

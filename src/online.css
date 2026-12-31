@@ -48,12 +48,17 @@
 .online-form .fields input,.online-form .fields label,.online-area{min-width:0}
 .online-area{position:relative}
 .online-area .online-chosen{color:var(--green);gap:5px;margin-top:5px}
+.online-popover{
+ position:absolute;top:calc(100% + 5px);left:0;right:0;z-index:3;transform-origin:top center
+}
+.online-popover[aria-hidden=true]{pointer-events:none}
 .online-matches{
- position:absolute;top:calc(100% + 5px);left:0;right:0;z-index:3;overflow:auto;overscroll-behavior:contain;
+ overflow:auto;overscroll-behavior:contain;
  max-height:min(200px,calc(var(--available-h,100dvh) * .4));padding:4px;
  border:1px solid #d6e3dc;border-radius:10px;background:#fff;box-shadow:0 6px 18px #143b2b1c;
 }
-.online-matches [role=option]{cursor:pointer;justify-content:start;padding:9px;border-radius:6px;font-size:13px}
+.online-matches [role=option]{cursor:pointer;justify-content:start;padding:9px;border-radius:6px;font-size:13px;
+ transition:background-color var(--fast),box-shadow var(--fast)}
 .online-matches [role=option] svg{color:var(--green)}
 .online-matches [role=option] small{display:block;line-height:1.45}
 .online-matches [role=option]:is(:hover,[aria-selected=true]){background:#edf8f3}
@@ -61,6 +66,13 @@
 .online-form .quick button{min-height:29px}
 .own-sites{border-top:1px solid var(--line);margin-top:14px}
 .online-dialog .own-sites+.online-settings{margin-top:0}
+/* Reveal, PanelMotion and ReorderGroup own these transitions. */
+.online-dialog .online-popover .online-matches,.online-dialog .sites-content,
+.online-dialog .own-row,.online-dialog .online-options,.modal.online-dialog [role=tabpanel]:not([hidden]){animation:none}
+.online-dialog :is(.sites-toggle,.online-toggle) svg:last-child:not(.turn){transition:rotate var(--normal) var(--ease-out)}
+.online-dialog .own-row:focus-within{background-color:#e9f5ee}
+.online-dialog .own-row{transition:background-color var(--fast)}
+.online-dialog .own-row:has([aria-invalid=true]){background-color:#fff1ec}
 .sites-toggle,.site-tools,.site-tools a,.site-tools button{display:flex;align-items:center;gap:6px}
 .sites-toggle{width:100%;min-height:44px;font-size:13px;font-weight:550;gap:8px}
 .sites-toggle small{margin-left:auto;font-weight:400;text-align:right}

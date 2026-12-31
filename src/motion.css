@@ -14,7 +14,7 @@
 @keyframes pause-leave {to{opacity:0;translate:0 var(--notice-offset,-5px)}}
 @keyframes subtle-flash {from{background-color:#b8efdc}to{background-color:transparent}}
 
-.top{animation:panel-enter .28s var(--ease-out)}
+.top{animation:soft-in var(--travel) var(--ease-out)}
 .top nav {position:relative}
 .top nav:after{
   content:'';position:absolute;bottom:0;left:0;height:3px;width:80px;transform-origin:left;
@@ -22,7 +22,7 @@
   transition:transform var(--travel) var(--spring);pointer-events:none
 }
 .top nav .current svg,.mobile-nav .selected svg,.tools button.on svg,.stepper b{
-  animation:glyph-pop .32s var(--ease-out)
+  animation:glyph-pop var(--travel) var(--ease-out)
 }
 main:focus-visible{outline:2px solid var(--green);outline-offset:-2px}
 :is(button,a,summary):not(.pin):not(.live-base *) {
@@ -31,7 +31,7 @@ main:focus-visible{outline:2px solid var(--green);outline-offset:-2px}
     scale var(--normal) var(--spring),translate var(--normal) var(--ease-out),opacity var(--fast),filter var(--fast)
 }
 :is(button,a,summary):not(:disabled,.pin,.live-base *):active{
-  scale:var(--pressed-scale,.968);transition-duration:var(--press);transition-timing-function:ease-out
+  scale:var(--pressed-scale,.978);transition-duration:var(--press);transition-timing-function:ease-out
 }
 :is(button,a,summary,.input-wrap textarea):focus-visible{outline:2px solid #08765c;outline-offset:2px}
 .input-wrap textarea[aria-invalid=true]:focus-visible{outline-color:#aa392c}
@@ -50,6 +50,24 @@ button[aria-busy=true]:disabled{cursor:progress;opacity:.85}
 .state-swap{position:relative;justify-content:center}
 .swap-part[aria-hidden=true]{position:absolute;pointer-events:none;user-select:none;width:max-content;max-width:100%}
 .turn{animation:spin .85s linear infinite}
+:is(.v7-home,.v5-page,.v5-dialog,.field-page,.sl-insights) summary{
+  cursor:pointer;--pressed-scale:.993
+}
+:is(.v7-home,.v5-page,.v5-dialog,.field-page,.sl-insights) summary::marker{color:#408a73}
+:is(.v5-page,.v5-dialog,.v7-home,.field-page) :is(input,textarea,select):user-invalid{
+  border-color:#c1503a;box-shadow:0 0 0 3px #b24b3419
+}
+@media(prefers-reduced-motion:no-preference){
+  :is(.v5-page,.v5-dialog,.v7-home,.field-page) input[type=checkbox]:enabled:active{scale:.91}
+  :is(.v5-page,.v5-dialog,.v7-home,.field-page) input[type=checkbox]{transition:scale var(--fast) var(--spring)}
+  :is(.v5-page,.v5-dialog,.v7-home,.field-page) input[type=checkbox]:focus-visible{
+    outline:2px solid var(--green);outline-offset:3px
+  }
+  .v5-cta[data-dirty],.v5-actions>[role=status],.v8-brief-status:not(:empty),.v9-rent .v5-text,
+  .v9-filter>span,.v9-staged,.v9-feeds,.v9-notice [role=status],.photo-note,.v6-save>button:not(.main){
+    animation:small-rise var(--normal) var(--ease-out)
+  }
+}
 @media(hover:hover) and (pointer:fine){
   :is(.primary,.prompts button,.in-btn,.sample,.head-user,.map-search,.map-zoom button,.send,.quick button,.case-button):enabled:hover{
     translate:0 -1px;box-shadow:0 4px 12px #063d2c1c
@@ -121,7 +139,7 @@ button[aria-busy=true]:disabled{cursor:progress;opacity:.85}
 .input-wrap,.stepper,.fields input,.dialog-body input,.in-search{transition:border-color var(--fast),box-shadow var(--normal),background-color var(--normal)}
 .stepper:focus-within,.dialog-body input:focus{border-color:#21a57e;box-shadow:0 0 0 3px #118e6e14}
 @media (min-width:1001px){
-  .workspace .side,.workspace .controls{animation:panel-enter .32s var(--ease-out) backwards}
+  .workspace .side,.workspace .controls{animation:panel-enter var(--slow) var(--ease-out) backwards}
   .workspace .results{animation-delay:65ms}
   .workspace .controls{animation-delay:35ms}
 }
@@ -129,6 +147,7 @@ button[aria-busy=true]:disabled{cursor:progress;opacity:.85}
 /* Conversation and decision changes */
 .chat-in,.notice,.warn,.reply-error .reply-text{animation:panel-enter var(--normal) var(--ease-out)}
 .messages{overscroll-behavior:contain}
+.messages .answer:focus-visible{outline:2px solid var(--green);outline-offset:4px;border-radius:5px}
 .answer.chat-in{animation-delay:50ms;animation-fill-mode:backwards}
 .composer{position:relative}
 .composer .input-wrap:has([aria-invalid=true]){border-color:#c4543c;box-shadow:0 0 0 3px #c4543c12}
@@ -163,9 +182,9 @@ button[aria-busy=true]:disabled{cursor:progress;opacity:.85}
 .chat .send .swap-part{align-items:center;justify-content:center}
 .chat .composer:focus-within .input-wrap:not(:has([aria-invalid=true])){border-color:#1b9778;box-shadow:0 0 0 3px #12866514}
 .reply-text{white-space:pre-wrap}
-.reply-text>span{animation:reply-in .26s var(--ease-out) backwards}
+.reply-text>span{animation:reply-in var(--travel) var(--ease-out) backwards}
 @keyframes reply-in{from{opacity:.18;color:#08755f}to{opacity:1}}
-.combo-change{display:inline-block;animation:confirm .32s var(--spring),subtle-flash .72s ease-out}
+.combo-change{display:inline-block;animation:confirm var(--travel) var(--ease-out),subtle-flash var(--data-time) ease-out}
 .motion-number{font-variant-numeric:tabular-nums;border-radius:4px}
 .choice-tabs,.mobile-nav{position:relative;isolation:isolate}
 .choice-tabs:before,.mobile-nav:before{
@@ -183,7 +202,7 @@ button[aria-busy=true]:disabled{cursor:progress;opacity:.85}
 .result-body :is(.site-card,.result-overview,.result-tail){position:relative;z-index:1}
 :root[data-paused] *, :root[data-paused] *::before, :root[data-paused] *::after{animation-play-state:paused!important;transition:none!important}
 .site-card.linked-site{border-color:#31ac87;box-shadow:0 3px 12px #0b795e1a,0 0 0 2px #21ad8114}
-.site-card.linked-site i{animation:glyph-pop .28s var(--ease-out)}
+.site-card.linked-site i{animation:glyph-pop var(--travel) var(--ease-out)}
 .right-scroll{position:relative;overflow-anchor:none}
 .right-scroll .departing-card{position:absolute;pointer-events:none;user-select:none;margin:0;z-index:0}
 .bar i{transition:transform var(--data-time) var(--ease-out)}
@@ -232,6 +251,7 @@ button[aria-busy=true]:disabled{cursor:progress;opacity:.85}
   box-shadow:inset 0 0 0 1.5px #139174;transition:transform var(--travel) var(--ease-out)
 }
 .strategy-pair[data-choice=balanced]:before{transform:translateX(calc(100% + 8px))}
+.strategy-pair[data-choice]::before{transition:transform var(--travel) var(--ease-out),opacity var(--fast)}
 .strategies .strategy-pair button[aria-pressed=true]{background-color:transparent;box-shadow:none}
 .undo-edit{animation:small-rise var(--normal) var(--ease-out)}
 @media(hover:hover) and (pointer:fine){
@@ -391,6 +411,6 @@ dialog[data-surface=dialog].leaving{
 }
 @media print{
   *,*::before,*::after{animation:none!important;transition:none!important}
-  .dismissed-backdrop,.leaving,.departing-card,.task-progress{display:none!important}
+  .dismissed-backdrop,.leaving,.departing-card,.task-progress,.swap-part[aria-hidden],.reveal-fold[aria-hidden]{display:none!important}
 }
 

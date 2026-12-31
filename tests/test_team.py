@@ -29,6 +29,35 @@ def project():
                 surveys=[], launches=[], actuals=[], quotes=[])
 
 
+def test_preparation_and_exit_plan_round_trip():
+    owner = client('shopplanner')
+    body = project()
+    prep = {'contract': {'done': False, 'due': '2027-01-08'}, 'staff': {'done': True}}
+    plan = dict(month=6, depositRefund=2000.05, prepaidRefund=0, stockResale=100,
+                equipmentResale=555, penalty=700, clearance=200)
+    body['shops'][0].update(preparation=prep, exitPlan=plan)
+    created = owner.post(P+'/projects', json={'project': body})
+    assert created.status_code == 200, created.text
+    url = P+'/projects/'+created.json()['id']
+    for patch in [
+        {'preparation': {'contract': {'done': 1}}},
+        {'preparation': {'contract': {'done': False, 'due': '2027-02-29'}}},
+        {'preparation': {'other': {'done': True}}},
+        {'preparation': {'staff': {'done': True, 'memo': 'not allowed'}}},
+        {'exitPlan': {**plan, 'month': 13}}, {'exitPlan': {**plan, 'month': 3.5}},
+        {'exitPlan': {**plan, 'penalty': -1}}, {'exitPlan': {**plan, 'penalty': True}},
+        {'exitPlan': {**plan, 'extra': 8}}, {'exitPlan': {'month': 4}},
+    ]:
+        proposed = copy.deepcopy(body)
+        proposed['shops'][0].update(patch)
+        assert owner.post(url, json={'version': 1, 'project': proposed}).status_code == 422
+    result = owner.get(url).json()
+    assert result['version'] == 1
+    shop = result['project']['shops'][0]
+    assert shop['preparation'] == prep and shop['exitPlan'] == plan
+    assert 'phone' not in shop and 'contact' not in shop
+
+
 def test_account_isolation_and_logout(monkeypatch):
     monkeypatch.setenv("SHUNLU_SIGNUP_CODE", "custom-reg")
     c = TestClient(app)

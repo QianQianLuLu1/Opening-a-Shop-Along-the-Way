@@ -1,4 +1,4 @@
-"""Build an offline V9 judging page from the same React application and synthetic cases."""
+"""Build an offline V10 judging page from the same React application and synthetic cases."""
 from __future__ import annotations
 
 import argparse
@@ -53,7 +53,7 @@ def render() -> bytes:
             or "waitSeconds" not in script or "inspections" not in script or "shunlu-projects-v1" not in script
             or "selectionBrief" not in script or "v8-comparison" not in script or "v8-score" not in script
             or "v9-trial" not in script or "v9-plan" not in script or "v9-notice" not in script):
-        raise SystemExit("网页入口或版本与 V9 离线演示不符。")
+        raise SystemExit("网页入口或版本与 V10 离线演示不符。")
     policy = ('<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
               "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; "
               "font-src data:; frame-src 'self' blob:; connect-src 'none'; base-uri 'none'; "
@@ -71,17 +71,17 @@ def render() -> bytes:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="构建顺路开店 V9 单文件离线演示。")
-    parser.add_argument("--output", type=Path, default=OUTPUT / "顺路开店-V9-浏览器演示.html")
+    parser = argparse.ArgumentParser(description="构建顺路开店 V10 单文件离线演示。")
+    parser.add_argument("--output", type=Path, default=OUTPUT / "顺路开店-V10-浏览器演示.html")
     checks = parser.add_mutually_exclusive_group()
     checks.add_argument("--check", action="store_true", help="仅在内存中构建和检查，不写文件")
-    checks.add_argument("--smoke", action="store_true", help="用 Edge 断网打开生成的 HTML，验证 V9 演示流程")
+    checks.add_argument("--smoke", action="store_true", help="用 Edge 断网打开生成的 HTML，验证 V10 演示流程")
     args = parser.parse_args()
     dest = args.output
     if not args.check and (dest.suffix.lower() != ".html" or dest.exists()):
         parser.error("请用 --output 指定尚未存在的 HTML 文件。")
     page = render()
-    print("V9 单文件演示", len(page), "字节  SHA256", sha256(page).hexdigest())
+    print("V10 单文件演示", len(page), "字节  SHA256", sha256(page).hexdigest())
     if args.check:
         return
     with staged_output(dest) as stage:

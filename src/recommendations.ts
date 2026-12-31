@@ -2,8 +2,10 @@ import {cents,investmentBasis,meetsDeadline,ratio,shopFinance} from './businessM
 import {projectYear} from './earnings'
 import {reviewState} from './opening'
 import {physicalKey,preferredQuote} from './listingIdentity'
-import {amount,quoteWarning,sizeStatus,today,yuan,type Listing,type Project,type Shop} from './project'
+import {amount,quoteWarning,sizeStatus,today,yuan,type Listing,type Priority,type Project,type Shop} from './project'
 import {sameCity} from './placeNames'
+import {decisionText,visitDecision} from './decisionSummary'
+import {comparePriority} from './priority'
 
 function identity(a:Shop,b:Shop){
  const clean=(s:string)=>s.normalize('NFKC').toLowerCase().replace(/\s/g,'')
@@ -51,27 +53,32 @@ export function evaluateLeads(items:Project[],originals:Project[]=[]){
        if(p.goals.strictPayback)problems.push(message)
        else risk.push(message)
      }
-     if(shop.lease&&meetsDeadline(investment,monthly,shop.lease)===false)risk.push('租期短于回本期')
-     if(base.conservative<0)risk.push('订单下降 20% 将出现亏损')
+     const shortLease=!!shop.lease&&meetsDeadline(investment,monthly,shop.lease)===false
+     if(shortLease)risk.push('租期短于回本期')
+     if(year.downside!=null&&year.downside<0)risk.push('订单下降 20% 将出现亏损')
      if(shop.rivals!=null&&p.goals.maxRivals!=null&&shop.rivals>p.goals.maxRivals)risk.push('同业超过上限')
      if(review.pending.length)risk.push('核实经营许可和租约')
      const reason=lead.rent!=null&&lead.rent<p.budget?'比总月租上限低 '+yuan(p.budget-lead.rent):'月租在预算内'
-     return {p,lead,problems,risk,reason,payback,monthly,onTime,breakEven:base.breakEven,
+     return {p,lead,problems,risk,reason,payback,monthly,onTime,shortLease,downside:year.downside,breakEven:base.breakEven,
        daily:shop.orders??p.ops.orders,investment,estimated,needed:year.needed,scenarios:[base.conservative,base.base,base.optimistic]}
    })
  })
 }
 export type LeadReview=ReturnType<typeof evaluateLeads>[number]
-export function selectVisits(reviews:LeadReview[]){
- return reviews.filter(x=>!x.problems.length).sort((x,y)=>(y.monthly??0)-(x.monthly??0)||
-   (x.lead.rent??0)-(y.lead.rent??0)||y.lead.date.localeCompare(x.lead.date)||x.lead.id.localeCompare(y.lead.id)).slice(0,3)
+export function selectVisits(reviews:LeadReview[],priority:Priority=reviews[0]?.p.selection?.priority??'profit'){
+ const money=(n:number|null)=>n==null?null:cents(n)
+ return reviews.filter(x=>!x.problems.length).map(row=>({
+   row,monthly:money(row.monthly),investment:money(row.investment),downside:money(row.downside)
+ })).sort((a,b)=>comparePriority(priority,a,b)||
+   (a.row.lead.rent??0)-(b.row.lead.rent??0)||b.row.lead.date.localeCompare(a.row.lead.date)||
+   a.row.lead.id.localeCompare(b.row.lead.id)).slice(0,3).map(x=>x.row)
 }
-export function shortlist(items:Project[],originals:Project[]=[]){
- return selectVisits(evaluateLeads(items,originals))
+export function shortlist(items:Project[],originals:Project[]=[],priority?:Priority){
+ return selectVisits(evaluateLeads(items,originals),priority)
 }
 
 export function visitSummary(x:LeadReview){
  return x.lead.name+' · '+x.p.area+'，月租 '+yuan(x.lead.rent)+'，按日均 '+amount(x.daily)+' 单试算，保本 '+
    (x.breakEven==null?'待核实':amount(x.breakEven)+' 单/日')+'，稳定月结余 '+yuan(x.monthly)+'，'+
-   (x.payback==null?'回本期待核实':amount(x.payback)+' 个月回本')+'。'
+   (x.payback==null?'回本期待核实':amount(x.payback)+' 个月回本')+'。'+decisionText(visitDecision(x),x.downside)
 }

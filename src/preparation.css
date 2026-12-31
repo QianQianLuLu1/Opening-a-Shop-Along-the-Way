@@ -1,0 +1,45 @@
+.prep-list{
+ margin-top:18px;
+ overflow-wrap:anywhere;font-variant-numeric:tabular-nums
+}
+.prep-list .prep-heading,.prep-list .prep-progress,.prep-list .prep-task,.prep-list .prep-date{
+ display:flex;align-items:center;gap:9px
+}
+.prep-list .prep-heading{justify-content:space-between;flex-wrap:wrap;margin-bottom:7px}
+.prep-list .prep-progress{flex-wrap:wrap;font-size:13px;color:#0b604b;font-weight:600}
+.prep-list progress{
+ width:98px;height:7px;appearance:none;border:0;border-radius:8px;
+ overflow:hidden;background:#e0eee7;accent-color:#08795e
+}
+.prep-list progress::-webkit-progress-bar{background:#e0eee7}
+.prep-list progress::-webkit-progress-value{background:#08795e;border-radius:8px}
+.prep-list progress::-moz-progress-bar{background:#08795e;border-radius:8px}
+.prep-list p{margin:0}
+.prep-list ol{list-style:none;margin:6px 0 0;padding:0}
+.prep-list li{
+ display:grid;grid-template-columns:126px minmax(0,1fr) 66px 218px;
+ gap:14px;align-items:center;padding:11px 0
+}
+.prep-list li+li{border-top:1px solid var(--divider,#e2ebe7)}
+.prep-list li:last-child{padding-bottom:0}
+.prep-list .prep-task{
+ cursor:pointer;min-height:44px;font-size:14px;color:#14382e
+}
+.prep-list .prep-task input{cursor:pointer}
+.prep-list .prep-task input:focus-visible{outline:2px solid #08775c;outline-offset:3px}
+.prep-list .prep-date{white-space:nowrap;color:#536a60;font-weight:450}
+.prep-list .prep-date input[type=date]{min-width:0;max-width:100%;width:auto;flex:1}
+.prep-list .prep-status{font-size:13px;color:#536a60}
+.prep-list [data-state=已完成] .prep-status{color:#08664d;font-weight:600}
+.prep-list [data-state=今天到期] .prep-status{color:#8a5109;font-weight:600}
+.prep-list [data-state=已逾期] .prep-status{color:#aa3b1c;font-weight:600}
+@media(max-width:760px){
+ .prep-list li{grid-template-columns:1fr auto;gap:3px 10px}
+ .prep-list li p{grid-column:1/-1}
+ .prep-list .prep-status{grid-column:2;grid-row:1}
+ .prep-list .prep-date{grid-column:1/-1;margin-top:7px}
+ .prep-list .prep-date input[type=date]{max-width:193px}
+}
+@media(forced-colors:active){
+ .prep-list progress{appearance:auto}
+}

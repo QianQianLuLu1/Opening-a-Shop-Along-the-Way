@@ -80,14 +80,14 @@ class Result:
 def plan(out: Path, release: bool, deliver: bool = False) -> list[Step]:
     npm = "npm.cmd" if os.name == "nt" else "npm"
     cmd = shutil.which(npm) or npm
-    stage = out/"V9"
+    stage = out/"V10"
     shots, samples = out/"shots", out/"samples"
-    offline = str(stage/"顺路开店-V9-浏览器演示.html")
+    offline = str(stage/"顺路开店-V10-浏览器演示.html")
     steps = [
         Step("build", "类型检查和生产构建", (cmd, "run", "build")),
         Step("node", "业务规则、经营模型与数据交换", (cmd, "test")),
         Step("python", "后端、存储、接口和部署约束", (*PY,"pytest","-q","-x"), ("build",), 360),
-        Step("wizard", "V9 选址、公告、授权、商圈复查和多店测算",
+        Step("wizard", "V10 选址、公告、授权、商圈复查和多店测算",
              (*PY,"scripts.check_v9","--shots",str(shots),"--samples",str(samples)), ("build",)),
         Step("projects", "项目兼容、地图模拟和六档布局",
              (*PY,"scripts.check_v8","--shots",str(shots/"projects")), ("build",)),
@@ -104,10 +104,10 @@ def plan(out: Path, release: bool, deliver: bool = False) -> list[Step]:
         Step("online", "账户、授权和模型模拟", (*PY,"scripts.check_project_online"), ("build",)),
         Step("motion", "动效及减少动态效果模式", (*PY,"scripts.check_motion","--standalone",offline), ("offline",)),
         Step("offline-legacy", "独立 HTML 旧版流程与两种打印稿", (*PY,"scripts.release_checks","offline",str(out)), ("offline",), 420),
-        Step("windows", "免安装版解压、独立启动与 V4 至 V9 回归",
-             (*PY,"scripts.portable_windows","--smoke","--output",str(stage/"顺路开店-V9-Windows.zip")), ("build",), 720),
-        Step("baota", "构建宝塔部署包", (*PY,"scripts.package_baota","--output",str(stage/"顺路开店-V9-宝塔部署版.zip")), ("build",)),
-        Step("source", "源码与预构建网页", (*PY,"scripts.package_windows","--output",str(stage/"顺路开店-V9-源码与预构建网页.zip")), ("build",)),
+        Step("windows", "免安装版解压、独立启动与 V4 至 V10 回归",
+             (*PY,"scripts.portable_windows","--smoke","--output",str(stage/"顺路开店-V10-Windows.zip")), ("build",), 720),
+        Step("baota", "构建宝塔部署包", (*PY,"scripts.package_baota","--output",str(stage/"顺路开店-V10-宝塔部署版.zip")), ("build",)),
+        Step("source", "源码与预构建网页", (*PY,"scripts.package_windows","--output",str(stage/"顺路开店-V10-源码与预构建网页.zip")), ("build",)),
         Step("packages", "三份 ZIP 内容对照、宝塔本机启动与浏览器回归",
              (*PY,"scripts.release_checks","packages",str(out)), ("windows","baota","source"), 420),
     ]

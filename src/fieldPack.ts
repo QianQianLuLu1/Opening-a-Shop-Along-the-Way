@@ -1,6 +1,8 @@
 import {samplingKey} from './types'
+import {surveyKey} from './competitorIdentity'
 import {checkNames,checkStates,type CheckKey} from './opening'
-import {sameMarket,checkedProject,decodeProject,editSite,token,flowKey,type Project,type Shop,type Flow,type Survey} from './project'
+import {preparationNames,type PreparationKey} from './preparation.ts'
+import {sameMarket,checkedProject,decodeProject,editSite,token,flowKey,exitFields,yuan,type Project,type Shop,type Flow} from './project'
 
 // A small binary envelope keeps JPEGs out of JSON, version history and route requests.
 export const maxPackBytes=64*1024*1024
@@ -74,7 +76,6 @@ export function saveFile(blob:Blob,name:string){
 const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b)
 const minutes=(t:string)=>parseInt(t)*60+Number(t.slice(3))
 const overlaps=(a:Flow,b:Flow)=>a.id===b.id&&a.kind===b.kind&&a.date===b.date&&Math.abs(minutes(a.time)-minutes(b.time))<15
-const matchedSurvey=(a:Survey,b:Survey)=>a.key===b.key||a.id===b.id&&a.name===b.name&&a.date===b.date&&a.period===b.period
 const fieldKeys=['name','address','rent','area','lease','availability','source','date','rivals','waiting','transfer','deposit','note','contact','phone','payment','validUntil','sourceUrl','walkSeconds','walkPath','walkDate','walkSource'] as const
 export function mergeField(local:Project,incoming:Project,take=new Set<string>()){
  let p=checkedProject(local)
@@ -113,6 +114,30 @@ export function mergeField(local:Project,incoming:Project,take=new Set<string>()
      const shop=p.shops.find(x=>x.id===s.id)!
      shop.checks={...shop.checks,[k]:row}
    }
+   const shop=p.shops.find(x=>x.id===s.id)!
+   for(const k of Object.keys(s.preparation??{}) as PreparationKey[]){
+     const old=shop.preparation?.[k],row=s.preparation![k]!
+     if(same(old,row)){duplicates++;continue}
+     const label=(t:typeof row)=>(t.done?'已完成':'未完成')+' · '+(t.due??'无截止日')
+     if(old&&!replace('prep/'+s.id+'/'+k,s.id+' · '+preparationNames[k]+' '+label(old)+' → '+label(row)))continue
+     if(!old)added++
+     shop.preparation={...shop.preparation,[k]:row}
+   }
+   // An exit scenario is one set of assumptions. Never combine individual amounts
+   // from two different plans, or infer deletion from a legacy project.
+   if(s.exitPlan){
+     const old=shop.exitPlan,row=s.exitPlan
+     if(same(old,row))duplicates++
+     else{
+       const details=old?(Object.keys(exitFields) as (keyof typeof exitFields)[]).filter(k=>old[k]!==row[k])
+         .map(k=>exitFields[k]+' '+yuan(old[k])+' → '+yuan(row[k])):[]
+       if(old&&old.month!==row.month)details.unshift('第 '+old.month+' 月 → 第 '+row.month+' 月')
+       if(!old||replace('exit/'+s.id,s.id+' · 退租试算 '+details.join('，'))){
+         if(!old)added++
+         shop.exitPlan=row
+       }
+     }
+   }
  }
  for(const f of remote.flow){
    if(f.kind==='shop'&&skipped.has(f.id))continue
@@ -132,12 +157,23 @@ export function mergeField(local:Project,incoming:Project,take=new Set<string>()
    if(same(prev,v)){duplicates++;continue}
    if(replace('visit/'+v.key,v.id+' · '+v.date+' '+v.time+' 实勘内容不同'))p.visits[i]=v
  }
+ const bySurveyId=new Map(p.surveys.map((s,i)=>[s.key,i]))
+ const byObservation=new Map(p.surveys.map((s,i)=>[surveyKey(s),i]))
  for(const s of remote.surveys){
    if(skipped.has(s.id))continue
-   const i=p.surveys.findIndex(x=>matchedSurvey(x,s))
-   if(i<0){p.surveys.push(s);added++;continue}
+   const identity=surveyKey(s),i=bySurveyId.get(s.key)??byObservation.get(identity)
+   if(i==null){
+     bySurveyId.set(s.key,p.surveys.length);byObservation.set(identity,p.surveys.length)
+     p.surveys.push(s);added++;continue
+   }
    if(same({...p.surveys[i],key:s.key},s)){duplicates++;continue}
-   if(replace('survey/'+s.key,s.id+' · '+s.name+' '+s.date+' 竞品调查不同'))p.surveys[i]=s
+   if(replace('survey/'+s.key,s.id+' · '+s.name+(s.branchId?' · '+s.branchId:'')+' '+s.date+' 竞品调查不同')){
+     if(p.surveys[i].id!==s.id||byObservation.has(identity)&&byObservation.get(identity)!==i)throw Error('竞品调查编号与铺位或分店冲突，请先核对两边的调查')
+     byObservation.delete(surveyKey(p.surveys[i]))
+     bySurveyId.delete(p.surveys[i].key)
+     p.surveys[i]=s
+     bySurveyId.set(s.key,i);byObservation.set(identity,i)
+   }
  }
  for(const a of remote.audience){
    if(skipped.has(a.id))continue

@@ -1,7 +1,7 @@
-import {lazy,Suspense,useState,useRef,type FormEvent,type ReactNode} from 'react'
-import {BusyLabel,PanelMotion,Segments,Spinner} from './Feedback'
+import {lazy,Suspense,useLayoutEffect,useState,useRef,type FormEvent,type ReactNode} from 'react'
+import {BusyLabel,PanelMotion,Segments,Spinner,useActivity} from './Feedback'
 import {SurfaceDialog} from './MotionUI'
-import {ArrowLeft,ArrowRight,Check,ChevronRight,Copy,Download,FileUp,FolderOpen,History,PenLine,Plus,Save,Trash2,X,UploadCloud,MapPin,Store,MapPinned,Smartphone} from 'lucide-react'
+import {ArrowLeft,ArrowRight,Check,ChevronRight,Copy,Download,FileUp,FolderOpen,History,PenLine,Plus,Save,Trash2,X,UploadCloud,MapPin,Store,MapPinned,Smartphone,UsersRound} from 'lucide-react'
 import {ListingImport} from './MarketData'
 const MarketIndicators=lazy(()=>import('./SourceManager').then(x=>({default:x.MarketIndicators})))
 const LeadEditor=lazy(()=>import('./Listings').then(x=>({default:x.LeadEditor})))
@@ -11,14 +11,15 @@ import {IndustryFields,ReuseTemplate,TemplateOption,formProfile,saveTemplateIfSe
 import {profiles,profileFor,samplingKey,type Data,type Industry} from './types'
 import {useApp,standAlone} from './store'
 const Team=lazy(()=>import('./Team'))
-import {cloneProject,loadProject,openDialog,removeProject,restoreVersion,saveProject,snapshot,useDemo,useProjects,selectSite,say,useBound,useProject,rebindProject} from './projectStore'
+const TeamExpansion=lazy(()=>import('./TeamExpansion'))
+import {cloneProject,go,loadProject,openDialog,removeProject,restoreVersion,saveProject,snapshot,useDemo,useProjects,selectSite,say,useBound,useProject,rebindProject} from './projectStore'
 import {availabilityLabels,costFields,csvFile,csvColumns,decodeProject,encodeProject,flowKey,insertRow,newProject,nextCode,operatingFields,parseImport,sectionTitles,targets,today,uniqueId,validateOps,ages,groups,demographicLabels,type Section,type Project,type Shop} from './project'
 import {ConditionPreview,ProjectAssistant} from './ProjectPreview'
 import {download} from './projectReport'
 import {Exchange,fieldUrl} from './Exchange'
 import {SurveyDialog} from './Competition'
 import {sharedProject} from './fieldPack'
-import {cashFields,editSite,type IndustryTemplate} from './project'
+import {cashFields,editSite,planKinds,planStages,type IndustryTemplate} from './project'
 
 const titles={sources:'数据来源管理',lead:'招租线索',market:'商圈数据',listing:'导入招租信息',team:'账号与同步',survey:'竞品调查',exchange:'实勘包与备份',create:'新建选址项目',library:'项目管理',shop:'铺位资料',flow:'记录分时客流',audience:'客群画像',rules:'经营参数与目标',preview:'预览推荐条件',history:'项目历史',versions:'项目历史',rename:'重命名项目',delete:'删除项目',import:'导入资料',guide:'从哪里开始',remove:'移除记录',assistant:'经营助手'}
 const stamp=(v:number)=>new Date(v).toLocaleString('zh-CN',{hour12:false})
@@ -26,15 +27,17 @@ const close=()=>openDialog()
 const formValues=(event:FormEvent<HTMLFormElement>)=>{event.preventDefault();return Object.fromEntries(new FormData(event.currentTarget)) as Record<string,string>}
 function Form({submit,children,label='保存',secondary,disabled=false}:{submit:(values:Record<string,string>)=>void|Promise<void>,children:ReactNode,label?:string,secondary?:ReactNode,disabled?:boolean}){
  const [error,fail]=useState(''),[busy,working]=useState(false)
- return <form autoComplete="off" onChange={()=>fail('')} onSubmit={async e=>{
+ const message=useRef<HTMLDivElement>(null)
+ useLayoutEffect(()=>{if(error)message.current?.scrollIntoView({block:'nearest'})},[error])
+ return <form autoComplete="off" aria-busy={busy} onChange={()=>fail('')} onSubmit={async e=>{
    const v=formValues(e)
-   if(busy)return
+   if(busy||disabled)return
    try{working(true);await submit(v)}
    catch(e){fail((e as Error).message||'请核对表单')}
    finally{working(false)}
  }}>
    {children}
-   {error&&<div role="alert" className="v5-warn">{error}</div>}
+   {error&&<div ref={message} role="alert" className="v5-warn">{error}</div>}
    <div className="v5-cta">{secondary??<button type="button" onClick={close}>取消</button>}
      <button type="submit" disabled={disabled||busy} aria-busy={busy} className="v5-btn main"><BusyLabel busy={busy} label="正在处理…">{label}<ArrowRight size={16}/></BusyLabel></button></div>
  </form>
@@ -185,6 +188,7 @@ function ShopForm({p,shop,back}:{p:Project,shop?:Shop,back?:()=>void}){
 }
 function VisitForm({p,subject,flow,d}:{p:Project,subject?:string,flow:boolean,d:Data}){
  const original=flow?p.flow.find(x=>flowKey(x)===subject):undefined
+ const suggested=flow&&subject?.startsWith('sample/')?subject.split('/'):undefined
  const person=!flow?p.audience.find(x=>x.id===subject):undefined
  const selected=useProjects(x=>x.selected)
  const [kind,setKind]=useState(original?.kind??'shop')
@@ -192,12 +196,15 @@ function VisitForm({p,subject,flow,d}:{p:Project,subject?:string,flow:boolean,d:
  const existing=!flow?p.audience.find(x=>x.id===site):undefined
  const links=useBound(p,d)
  return <Form label={flow?'保存客流':'保存画像'} submit={raw=>{
+   if(raw.date>today())throw Error('采样日期晚于今天，请核对日期')
+   if(existing&&existing.date<=today()&&raw.date<existing.date)throw Error('该店已有更新的画像，请核对采样日期')
    const next=insertRow({...p,flow:p.flow.filter(x=>x!==original),audience:p.audience.filter(x=>x!==existing)},flow?'flow':'audience',raw)
    saveProject(next)
    if(kind==='shop')selectSite(raw.id)
    close();say(flow?'采样已保存，可在经营分析查看趋势':'已更新该铺位的匿名客群画像')
  }}>
    <p>{flow?'每次记录连续 15 分钟。无人经过填 0，未采样无需填表。':'仅录入匿名汇总数据。每组占比请填全并合计 100%，没有资料的整组可留空。'}</p>
+   {suggested&&<p className="v5-note">建议补采 {suggested[2]} {suggested[1]}。请填实际观察日期，并按记录调整开始时间。</p>}
    <div className="v5-grid">
     {flow&&<label>采样位置<select aria-label="采样位置" name="kind" value={kind} onChange={e=>setKind(e.target.value as typeof kind)}><option value="shop">铺位门前</option><option value="origin">路线起点</option></select></label>}
     {kind==='shop'?<label>选择铺位<select aria-label="选择铺位" name="id" required value={site??''} onChange={e=>setSite(e.target.value)}>{p.shops.map(x=><option key={x.id} value={x.id}>{x.id} · {x.name}</option>)}</select></label>:
@@ -206,11 +213,13 @@ function VisitForm({p,subject,flow,d}:{p:Project,subject?:string,flow:boolean,d:
    </div>
    <div key={existing?.id??'-'}>
      <div className="v5-grid">
-       <Entry title="采样日期" name="date" kind="date" required v={original?.date??existing?.date??today()}/>
+       <Entry title="采样日期" name="date" kind="date" required v={original?.date??existing?.date??(suggested?'':today())}/>
        <Entry title="数据来源" name="source" kind="text" max={100} required v={original?.source??existing?.source??(p.demo?'合成演练':'现场实勘')}/>
-       {flow?<><Entry title="开始时间" name="time" kind="time" required v={original?.time??(subject?.startsWith('sample/')?subject.slice(7):'08:00')}/>
+       {flow?<><Entry title="开始时间" name="time" kind="time" required v={original?.time??suggested?.[1]??'08:00'}/>
        <Entry title="人次" name="people" max={999999} step={1} required v={original?.people}/></>:
-       <Entry title="均次消费（元）" name="spend" v={existing?.spend}/>}
+       <><Entry title="均次消费（元）" name="spend" v={existing?.spend}/>
+       <Entry title="样本量（份）" name="sampleSize" min={1} max={10000000} step={1} v={existing?.sampleSize}/>
+       <Entry title="统计时段" name="period" kind="text" max={100} v={existing?.period} hint="例如 工作日 12:00–14:00"/></>}
      </div>
      {!flow&&[ages,groups].map((list,i)=><div key={i}><h3>{i?'主要身份':'年龄构成'}（%）</h3><div className="v5-grid four">{list.map(k=><Entry title={demographicLabels[k]} key={k} name={k} max={100} v={existing?.[k]}/>)}</div></div>)}
      {existing&&<p className="v5-note">保存会更新该店当前画像，可先在项目管理中保存版本。</p>}
@@ -226,32 +235,39 @@ function ImportData({p,initial}:{p:Project,initial:Section}){
  const [kind,choose]=useState(initial)
  const [preview,stage]=useState<Project>(),[error,fail]=useState('')
  const [file,fileName]=useState('')
+ const [reading,setReading]=useState(false)
+ useActivity(reading)
  const token=useRef(0)
- function reset(){stage(undefined);fail('');fileName('');token.current++}
+ useLayoutEffect(()=>()=>{token.current++},[])
+ function reset(){stage(undefined);fail('');fileName('');setReading(false);token.current++}
  async function read(f?:File){
    reset()
    if(!f)return
    const attempt=token.current
+   setReading(true)
    try{
      const text=await fileText(f,2)
      if(attempt!==token.current)return
      stage(parseImport(p,kind,text));fileName(f.name)
    }catch(e){if(attempt===token.current)fail((e as Error).message)}
+   finally{if(attempt===token.current)setReading(false)}
  }
  const count=preview?preview[kind].length-p[kind].length:0
  return <><Segments className="v5-switch" multiline selection={kind} aria-label="导入表格类型">{(Object.keys(sectionTitles) as Section[]).map(k=>
-   <button key={k} aria-pressed={kind===k} onClick={()=>{reset();choose(k)}}>{sectionTitles[k]}表</button>)}</Segments>
-   <p>{kind==='markets'?'填写范围、日期和来源，以及至少一项指标。客流请注明统计时段，记录编号可留空。':kind==='shops'?'铺位名称和唯一编号必填。出租状态可填确认在租、不可租、已出租、已失效或待核实。金额填元。':kind==='flow'?'类型填铺位或起点。编号对应铺位编号或路线起点编号。每行记录 15 分钟的人次，时段填写开始时间。':kind==='actuals'?'按铺位编号和月份填写月报。总成本包含月租，利润可留空自动计算。':kind==='surveys'?'按铺位编号填写竞品名称、日期和来源。统计销量时还需注明时段。调查编号可留空。':'按铺位编号关联。年龄与身份两组百分比各合计 100%，可留空一整组。'}</p>
+   <button key={k} aria-pressed={kind===k} onClick={()=>{if(k!==kind){reset();choose(k)}}}>{sectionTitles[k]}表</button>)}</Segments>
+   <PanelMotion scene={kind} order={Object.keys(sectionTitles).indexOf(kind)}>
+   <p>{kind==='markets'?'填写范围、日期和来源，至少提供一项指标或一条规划。客流需注明统计时段。规划请填名称、类型和进度，日期填公告日。':kind==='shops'?'铺位名称和唯一编号必填。出租状态可填确认在租、不可租、已出租、已失效或待核实。金额填元。':kind==='flow'?'类型填铺位或起点。编号对应铺位编号或路线起点编号。每行记录 15 分钟的人次，时段填写开始时间。':kind==='actuals'?'按铺位编号和月份填写月报。总成本包含月租，利润可留空自动计算。':kind==='surveys'?'按铺位编号填写竞品名称、日期和来源。同一门店沿用同一个分店标识，比较销量时注明商品和时段。调查编号可留空。':'按铺位编号关联，建议注明统计时段和样本量。年龄与身份两组百分比各合计 100%，可留空一整组。'}</p>
    <button className="v5-btn" onClick={()=>openDialog('sources',kind)}>Excel / CSV 自定义列名</button>
    <button className="v5-text" onClick={()=>download(sectionTitles[kind]+'导入模板.csv',csvFile(p,kind,true))}><Download size={16}/>下载{sectionTitles[kind]}模板</button>
-   <label className="v5-upload"><UploadCloud size={29}/>{file||'选择 CSV 文件'}<small>UTF-8 · 最大 2 MB</small><input aria-label="上传 CSV" type="file" accept=".csv,text/csv" onChange={e=>{read(e.target.files?.[0]);e.target.value=''}}/></label>
+   <label className="v5-upload" aria-busy={reading}><UploadCloud size={29}/><BusyLabel busy={reading} label="正在校验表格…">{file||'选择 CSV 文件'}</BusyLabel><small>UTF-8 · 最大 2 MB</small><input aria-label="上传 CSV" type="file" accept=".csv,text/csv" onChange={e=>{read(e.target.files?.[0]);e.target.value=''}}/></label>
+   </PanelMotion>
    {error&&<div role="alert" className="v5-warn">{error}</div>}
-   {preview&&<><h3>新增 {count} 条{sectionTitles[kind]}记录</h3><p>下方预览前 5 条。确认后写入当前{p.demo?'合成演示':'实勘'}项目。</p>
+   {preview&&<PanelMotion scene={file} enter><h3 aria-live="polite">新增 {count} 条{sectionTitles[kind]}记录</h3><p>下方预览前 5 条。确认后写入当前{p.demo?'合成演示':'实勘'}项目。</p>
      <div className="v5-scroll"><table><thead><tr>{Object.values(csvColumns[kind]).map(k=><th key={k}>{k}</th>)}</tr></thead><tbody>
        {preview[kind].slice(p[kind].length,p[kind].length+5).map((row,i)=><tr key={i}>{Object.keys(csvColumns[kind]).map(k=>{
          const v=String((row as Record<string,unknown>)[k]??'—')
          return <td key={k}>{k==='availability'?availabilityLabels[v as keyof typeof availabilityLabels]:k==='kind'?v==='shop'?'铺位':'起点':v??'—'}</td>})}</tr>)}
-     </tbody></table></div></>}
+     </tbody></table></div></PanelMotion>}
    <div className="v5-cta"><button onClick={close}>取消</button><button className="v5-btn main" disabled={!preview} onClick={()=>{
        if(!preview)return
        saveProject(preview);if(kind!=='markets')selectSite(kind==='shops'?preview.shops.at(-1)?.id??'':preview[kind].at(-1)?.id??'');close();say('已导入 '+count+' 条记录')
@@ -259,7 +275,7 @@ function ImportData({p,initial}:{p:Project,initial:Section}){
  </>
 }
 function Library({p}:{p:Project}){
- const {projects,active,issue,saving}=useProjects()
+ const {projects,active,issue,saving,subject}=useProjects()
  const [error,fail]=useState(''),[busy,lock]=useState(false)
  const [incoming,preview]=useState<Project>()
  async function safe(action:()=>Promise<void>){
@@ -267,6 +283,18 @@ function Library({p}:{p:Project}){
     try{await action()}catch(e){fail((e as Error).message)}finally{lock(false)}
  }
  const all=Object.values(projects).sort((a,b)=>b.value.updated-a.value.updated)
+ if(subject==='expansion')return <TeamExpansion projects={all.map(x=>x.value)} active={active} busy={busy} error={error||issue}
+   onOpen={(project,target)=>safe(async()=>{
+     const current=useProjects.getState()
+     if(current.projects[project.id]?.value!==project)throw Error('本机项目已变化，请重新选择')
+     if(target==='trial'&&!project.selection)throw Error('请先选择带有商圈比较的项目')
+     // Switching the active copy must not change the order of local revisions.
+     if(target==='project'||target==='trial'||current.active!==project.id)await loadProject(project,false)
+     if(target==='trial'){
+       useProjects.setState({propertyTab:'trial'})
+       go('properties')
+     }else if(target!=='project')openDialog(target)
+   })}/>
  return <>
   <div className="v5-actions">
     <button className="v5-btn main" disabled={busy} onClick={()=>openDialog('create')}><Plus size={16}/>新建项目</button>
@@ -279,6 +307,7 @@ function Library({p}:{p:Project}){
     <button className="v5-text" disabled={busy} onClick={()=>download(p.name+'.json',encodeProject(sharedProject(p)))}><Download size={16}/>导出项目</button>
   </div>
   <div className="v5-actions v6-actions">
+   <button className="v5-btn" disabled={busy} onClick={()=>openDialog('library','expansion')}><UsersRound size={16}/>团队拓店</button>
    {!standAlone&&<button className="v5-btn" disabled={busy||!!saving} onClick={()=>location.assign(fieldUrl())}><Smartphone size={16}/>手机实勘</button>}
    <button className="v5-btn" onClick={()=>openDialog('exchange')}><UploadCloud size={16}/>实勘包与备份</button>
    {!standAlone&&<button className="v5-btn" onClick={()=>openDialog('team')}><UploadCloud size={16}/>账号与同步</button>}</div>
@@ -338,6 +367,16 @@ function DialogBody({p,d}:{p:Project,d:Data}){
      <Entry name="amenities" title="商业配套" kind="text" max={300} v={existing?.amenities} hint="例如 500 米内的写字楼、商场"/>
      <Entry name="sourceUrl" title="原始链接" kind="text" max={600} v={existing?.sourceUrl}/>
      <label>核实状态<select name="verified" defaultValue={existing?.verified?'true':'false'}><option value="false">待核实</option><option value="true">已核实</option></select></label>
+     <details className="v5-fold" open={!!existing?.planName}>
+       <summary>新增或更新规划事项</summary>
+       <p>上方数据日期填公告发布日期。预计落地日期单独记录，规划不计入实测客流或评分。</p>
+       <Entry name="planName" title="规划事项" kind="text" max={120} v={existing?.planName} hint="如 地铁新线北站"/>
+       <div className="v5-grid">
+         <label>规划类型<select name="planKind" defaultValue={existing?.planKind??''}><option value="">请选择</option>{planKinds.map(k=><option key={k}>{k}</option>)}</select></label>
+         <label>建设状态<select name="planStage" defaultValue={existing?.planStage??''}><option value="">请选择</option>{planStages.map(k=><option key={k}>{k}</option>)}</select></label>
+         <Entry name="expectedOn" title="预计落地日期" kind="date" v={existing?.expectedOn}/>
+       </div>
+     </details>
      <MarketIndicators data={existing?.extra}/>
    </Form>
  }
@@ -396,10 +435,11 @@ export function ProjectDialogs({data}:{data:Data}){
  const p=useProject(data)
  const dialog=useProjects(s=>s.dialog)
  const subject=useProjects(s=>s.subject)
- const scene=[dialog,subject].join('/')
+ const section=useProjects(s=>s.section)
+ const scene=[dialog,subject,section].join('/')
  return <SurfaceDialog active={!!dialog} scene={scene} className="v5-dialog" labelledBy="v5-title" onDismiss={close}>
    {dialog&&<>
-    <div className="v5-cap"><h2 id="v5-title">{titles[dialog]}</h2><button type="button" aria-label="关闭窗口" onClick={close}><X size={20}/></button></div>
+    <div className="v5-cap"><h2 id="v5-title">{dialog==='library'&&subject==='expansion'?'团队拓店':titles[dialog]}</h2><button type="button" aria-label="关闭窗口" onClick={close}><X size={20}/></button></div>
     <div className="v5-dialog-body" key={scene}>
       {p.demo&&['shop','flow','audience','import','rules','preview'].includes(dialog)&&<div className="v5-note">合成演练 · 真实资料请先<button type="button" onClick={()=>openDialog('create')}>新建项目</button></div>}
       <Suspense fallback={<p role="status"><Spinner/> 载入中…</p>}><DialogBody p={p} d={data}/></Suspense>

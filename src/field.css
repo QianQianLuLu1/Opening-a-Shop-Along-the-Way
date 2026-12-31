@@ -82,7 +82,8 @@
  .field-page .field-step button{transition:background-color var(--fast),opacity var(--fast),scale var(--normal) var(--spring)}
  .field-page .field-step button:active:enabled{transition-duration:var(--press);background-color:#ffffff33}
  .field-page .field-step button:last-child:active:enabled{background-color:#83dfaa}
- .field-page .field-saved,.field-page .v5-warn,.field-photos img{animation:small-rise var(--normal) var(--ease-out)}
+ .field-page .field-saved,.field-page .v5-warn,.field-meter{animation:small-rise var(--normal) var(--ease-out)}
+ .field-step button{touch-action:manipulation;--pressed-scale:.977}
  .field-saved svg{animation:confirm var(--travel) var(--spring)}
  .field-tabs button[aria-pressed=true] svg{animation:glyph-pop var(--travel) var(--ease-out)}
  .field-page .v6-sync-state{transition:opacity var(--fast),color var(--fast),border-color var(--fast),background-color var(--fast),scale var(--normal) var(--spring)}
@@ -90,6 +91,8 @@
 }
 
 .v6-team .v5-switch{margin-block:10px 15px}
+.v6-team .invite-field{border:0;margin:0;padding:0;min-inline-size:0}
+.v6-team .invite-field:empty{display:none}
 .v6-team .v5-line>b,.v6-team .v6-remotes b{overflow-wrap:anywhere}
 .v6-team .v6-binding{padding:12px 16px;border:1px solid #deebe5;border-radius:13px;background:#f8fbf9}
 .v6-binding>h3:first-child{margin-top:0}

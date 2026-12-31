@@ -1,7 +1,9 @@
 import {useState,type FormEvent} from 'react'
 import {ArrowRight} from 'lucide-react'
 import {useApp,ui} from './store'
-import type {Footfall, Network} from './types'
+import {samplingKey,type Footfall,type Network} from './types'
+import {sameCity} from './cityIdentity'
+import {sameSourceArea} from './flowReview'
 import './footfall.css'
 import {activeProject,saveProject,useProject} from './projectStore'
 import {insertRow,today} from './project'
@@ -14,7 +16,10 @@ const hasSlot=(t:Footfall,i:number)=>Object.values(t.counts).some(v=>v[i]!=null)
 export function FootfallEditor({network,disabled}:{network:Network,disabled:boolean}){
  const {show,tally,data}=useApp()
  const p=useProject(data!)
- const [store,archive]=useState(!!activeProject())
+ const compatible=p.demo===(network.source==='demo')&&!(p.demo&&p.selection)&&sameCity(p.city,network.city)&&
+   sameSourceArea(p.area,network.area)&&samplingKey(network)===samplingKey(p)
+ const [saveRequested,archive]=useState(!!activeProject())
+ const store=compatible&&saveRequested
  const [error,setError]=useState('')
  const [confirm,setConfirm]=useState(false)
  const slots=tally?.times??defaults
@@ -42,6 +47,7 @@ export function FootfallEditor({network,disabled}:{network:Network,disabled:bool
      counts[p.id]=entries.map(v=>v===''?null:Number(v))
    }
    const next={day:get('day'),times,counts,slot:tally?.slot??0}
+   if(next.day>today()){setError('采样日期晚于今天，请核对日期。');return}
    if(!hasSlot(next,next.slot))next.slot=times.findIndex((_,i)=>hasSlot(next,i))
    if(next.slot<0){setError('请至少录入一处人次。未采集的格子可以留空。');return}
    if(store){
@@ -70,7 +76,8 @@ export function FootfallEditor({network,disabled}:{network:Network,disabled:bool
      {slots.map((_,i)=><td key={i}><input aria-label={p.id+' 第 '+(i+1)+' 段人次'} type="text" inputMode="numeric"
         name={p.id+'-'+i} placeholder="—" defaultValue={tally?.counts[p.id]?.[i]??''}/></td>)}
    </tr>)}</tbody></table>
-   <label className="v5-archive"><input type="checkbox" checked={store} onChange={e=>archive(e.target.checked)}/>同时保存到本机项目</label>
+   <label className="v5-archive"><input type="checkbox" disabled={!compatible} checked={store} onChange={e=>archive(e.target.checked)}/>同时保存到本机项目</label>
+   {!compatible&&<p className="notice">当前地图与项目的区域、业态或数据来源不一致。请先打开对应项目的地图再保存起点采样。</p>}
    <p className="notice">{network.source==='demo'?'当前为合成起点，仅供演练。':''}{store?'按日期、起点、时段更新已有记录，空白不覆盖。可在铺位对比查看多日记录，预览后采用客流加权。':'只在本页显示，不上传。刷新或重载地图会清空。'}</p>
    {error&&<p role="alert">{error}</p>}
    <button type="submit" disabled={disabled} className="primary">查看分时热力 <ArrowRight size={15}/></button>

@@ -6,6 +6,7 @@ import {allPoints,currentPlan,distance,profileFor,type Data,type Point} from './
 import {coord,pointAt,type Coordinate,type Pair} from './mapScene'
 import {categories,identical,searchPage,suggestions,validPolygon,type Item,type Query,type Results} from './poi'
 import {DrawRegion,SearchOverlays,type Drawing,type Projection} from './ExploreMap'
+import {MapSurface} from './SceneUI'
 import {PlaceDetails} from './Online'
 import {ChangeMark,ReorderGroup,Segments,Spinner,StateSwap} from './Feedback'
 import {ms,play} from './motion'
@@ -38,10 +39,10 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close,closi
  const [linked,link]=useState<string>()
  const [located,setLocated]=useState<Item>()
  const [minimised,setMinimised]=useState(false)
- const panel=useRef<HTMLElement>(null)
+ const panel=useRef<HTMLDivElement>(null)
  const scroller=useRef<HTMLDivElement>(null)
  const listPosition=useRef<{id:string,top:number}>()
- const previousHeight=useRef(0)
+ const lastDrawing=useRef<Drawing>()
  const content=useExit(minimised?undefined:true,ms.normal)
  const search=useRef<AbortController>()
  const last=useRef<Query>()
@@ -81,7 +82,7 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close,closi
    const escape=(e:KeyboardEvent)=>{
     if(e.key!=='Escape')return
     if(drawing)setDrawing(undefined)
-    else if(chosen)choose(undefined)
+    else if(chosen){choose(undefined);setMinimised(false);setError('')}
     else if(candidates.length)setTyping(false)
     else close()
    }
@@ -93,27 +94,18 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close,closi
      frame?.removeEventListener('keydown',escape)
    }
  },[drawing,chosen,candidates.length,close,session,closing])
- // Observe only the floating panel. Map projection changes do not need a
- // layout read. During a reversal start at the visible, partly expanded size.
+ // Drawing replaces the form. Return keyboard users to the range control,
+ // including when Escape cancels the selection in the map iframe.
  useLayoutEffect(()=>{
-   const el=panel.current
-   if(!el){previousHeight.current=0;return}
-   const height=el.offsetHeight,from=previousHeight.current
-   const resize=from&&Math.abs(height-from)>2?play(el,[
-     {height:from+'px',maxHeight:from+'px'},
-     {height:height+'px',maxHeight:height+'px'}
-   ],ms.normal):undefined
-   const measure=()=>{previousHeight.current=el.offsetHeight}
-   const observer=new ResizeObserver(measure)
-   observer.observe(el)
-   measure()
-   return ()=>{observer.disconnect();resize?.cancel()}
- },[drawing,minimised,chosen?.id,advanced,watch,result?.page,error])
+   if(lastDrawing.current&&!drawing&&!closing)
+     panel.current?.querySelector<HTMLButtonElement>('.poi-areas [aria-pressed=true]')?.focus({preventScroll:true})
+   lastDrawing.current=drawing
+ },[drawing,closing])
  useLayoutEffect(()=>{
    const el=scroller.current,pos=listPosition.current
    if(!el)return
-   el.inert=minimised
-   if(!pos||minimised)return
+   el.inert=minimised||closing
+   if(!pos||minimised||closing)return
    if(chosen){
      el.scrollTop=0
      panel.current?.querySelector<HTMLButtonElement>('header button')?.focus({preventScroll:true})
@@ -124,9 +116,9 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close,closi
      focus?.focus({preventScroll:true})
      listPosition.current=undefined
    }
-   const swap=play(el,[{opacity:.55,transform:'translateX('+(chosen?9:-9)+'px)'},{opacity:1,transform:'none'}],ms.normal)
+   const swap=play(el,[{opacity:.6,transform:'translateX('+(chosen?7:-7)+'px)'},{opacity:1,transform:'none'}],ms.normal)
    return ()=>swap?.cancel()
- },[chosen?.id,minimised])
+ },[chosen?.id,minimised,closing])
  function clear(){
    search.current?.abort()
    setBusy(false);choose(undefined);setError('');setResult(undefined);link(undefined)
@@ -200,11 +192,14 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close,closi
  }}/>
  const boundary=watch?blank:area==='viewport'?last.current?.polygon??blank:region
  const otherFilters=!!(brand||rating||hours||order!=='near')
+ const scene=minimised?'compact':chosen?'place/'+chosen.id+'/'+!!located?.detail:
+   [watch,area,advanced,result?.page,candidates.length,error].join('/')
 
  return <>
   {!closing&&<SearchOverlays items={priority} selected={chosen} anchor={located} select={select} session={session}
     linked={linked} link={link} screen={screen} boundary={boundary} nearby={!watch&&area==='nearby'?center:undefined} radius={radius}/>}
-  <section ref={panel} className={'poi-panel raised'+(chosen?' poi-detail':'')+(minimised?' minimised':'')+(closing?' map-out':'')} aria-label="地点探索" aria-hidden={closing||undefined}>
+  <MapSurface panel={panel} scene={scene} bottom={!!chosen} resize closing={closing} role="region"
+    className={'poi-panel raised'+(chosen?' poi-detail':'')+(minimised?' minimised':'')+(closing?' map-out':'')} aria-label="地点探索" aria-hidden={closing||undefined}>
    <header>
      {chosen?<button aria-label="返回检索列表" onClick={()=>{choose(undefined);setError('');setMinimised(false)}}><ArrowLeft size={17}/>返回列表</button>:<>
        <button aria-pressed={!watch} onClick={()=>setWatch(false)}>地点检索</button>
@@ -298,6 +293,6 @@ export function Explorer({data,session,width,height,screen,toGeo,fly,close,closi
    </>}
    {error&&<p className="notice" role="alert">{error}</p>}
    </div>
-  </section>
+  </MapSurface>
  </>
 }

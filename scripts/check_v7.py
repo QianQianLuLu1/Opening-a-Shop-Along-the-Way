@@ -313,7 +313,12 @@ def run(browser,url,dest):
                    ('主推产品','早间拿铁'),('评价摘要','出杯快'),('营业时间','08:00-20:00')]:
         field(dlg,name).fill(v)
     click(dlg,'保存竞品')
-    expect(page.locator('.v7-compare')).to_contain_text('低于 ¥6')
+    # A lone product quote cannot establish a like-for-like comparison or
+    # serve as a substitute for an average order value.
+    comparison=page.locator('.v7-compare')
+    expect(comparison).to_contain_text('同款同时段对比')
+    expect(comparison).to_contain_text('暂无可比样本')
+    expect(comparison).not_to_contain_text('低于 ¥6')
     widths(page,dest,'competition')
     sources(page,dest)
     click(page,'决策报告')

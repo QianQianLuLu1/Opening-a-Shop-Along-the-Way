@@ -1,7 +1,7 @@
 import {Component,createRef,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import {CheckCircle2, CircleAlert, Info, TriangleAlert, X} from 'lucide-react'
 import {Spinner, StateSwap} from './Feedback'
-import {finishReplays,isReduced,ms,useReducedMotion,play} from './motion'
+import {exitCurve,finishReplays,isReduced,ms,useReducedMotion,play,useSurfaceTransition} from './motion'
 import {ui,useApp,chatVisible,compactLayout} from './store'
 import {currentPlan,type Data} from './types'
 
@@ -68,13 +68,14 @@ export class ResultLayout extends Component<ResultsProps>{
     for(const [id,slot] of after){
       const old=before.get(id)
       if(!old){
-        if(slot.top<height)this.animate(slot.node,[
-          {opacity:0,transform:'translateY(9px)'},{opacity:1,transform:'none'}
-        ],ms.normal,65)
+        if(slot.top<height&&slot.top+slot.height>0)this.animate(slot.node,[
+          {opacity:.25,transform:'translateX(8px)'},{opacity:1,transform:'none'}
+        ],ms.travel)
         continue
       }
       const dy=old.top-slot.top,dx=old.left-slot.left
-      if(Math.abs(dy)+Math.abs(dx)<.5||Math.min(old.top,slot.top)>height)continue
+      if(Math.abs(dy)+Math.abs(dx)<.5||Math.min(old.top,slot.top)>height||
+        Math.max(old.top+old.height,slot.top+slot.height)<0)continue
       this.animate(slot.node,[
         {transform:'translate('+dx+'px,'+dy+'px)'},{transform:'none'}
       ],ms.slow)
@@ -151,13 +152,14 @@ export function useExit<T>(value:T|undefined,duration=ms.fast){
 
 // Exit in the document layer, so the native top layer releases focus and
 // pointer input immediately. A reversal continues from its current frame.
-export function useDialog(closing:boolean){
+export function useDialog(closing:boolean,pose?:{current?:Keyframe}){
   const ref=useRef<HTMLDialogElement>(null)
-  const interrupted=useRef<Keyframe>()
+  const fallback=useRef<Keyframe>()
+  const interrupted=pose??fallback
   useLayoutEffect(()=>{
     const dialog=ref.current!,opener=document.activeElement
     const viewport=window.visualViewport
-    const sheet=window.matchMedia('(max-width:730px)').matches
+    const sheet=window.matchMedia('(max-width:730px)')
     const resize=()=>{
       const height=viewport?.height??window.innerHeight
       dialog.style.setProperty('--available-h',height+'px')
@@ -170,17 +172,16 @@ export function useDialog(closing:boolean){
       viewport?.addEventListener('resize',resize)
       viewport?.addEventListener('scroll',resize)
     }
-    const edge={opacity:sheet?.35:0,transform:sheet?'translateY(100%)':'translateY(10px) scale(.97)'}
+    const edge={opacity:sheet.matches?0.35:0,transform:sheet.matches?'translateY(100%)':'translateY(10px) scale(.97)'}
     const rest={opacity:1,transform:'none'}
     const from=interrupted.current??(closing?rest:edge)
     interrupted.current=undefined
-    const move=play(dialog,[from,closing?edge:rest],closing?ms.fast:sheet?ms.slow:ms.travel,
-      closing?'cubic-bezier(.42,0,.78,.32)':undefined)
+    const move=play(dialog,[from,closing?edge:rest],closing?ms.fast:sheet.matches?ms.slow:ms.travel,
+      closing?exitCurve:undefined)
+    const settle=()=>move?.cancel()
+    sheet.addEventListener('change',settle)
     return ()=>{
-      if(move?.playState==='running'){
-        const {opacity,transform}=getComputedStyle(dialog)
-        interrupted.current={opacity,transform}
-      }
+      sheet.removeEventListener('change',settle)
       move?.cancel()
       if(closing)return
       viewport?.removeEventListener('resize',resize)
@@ -190,40 +191,73 @@ export function useDialog(closing:boolean){
         const {modal,reviewSite}=useApp.getState()
         if(modal||reviewSite||document.querySelector('dialog[open]'))return
         const target=opener instanceof HTMLElement&&opener!==document.body&&opener.isConnected&&
-          !opener.matches(':disabled')&&opener.getClientRects().length?opener:document.querySelector<HTMLElement>('#main-panel')
+          !opener.matches(':disabled')&&!opener.closest('[inert],[aria-hidden=true]')&&opener.getClientRects().length?
+            opener:document.querySelector<HTMLElement>('#main-panel')
         target?.focus({preventScroll:true})
       })
     }
-  },[closing])
+  },[closing,interrupted])
   return ref
 }
 
 // React unmounts forms, subscriptions and network effects at close. Keep the
 // last painted content in an inert sibling for the short exit. React alone
 // owns the live subtree. Strip credentials before attaching the snapshot.
-type FrameProps={closing:boolean,children:ReactNode}
-type DialogSnapshot={frame:HTMLElement,scrollTop:number}
+type FrameProps={scene:string,closing:boolean,children:ReactNode,interrupted:{current?:Keyframe}}
+type DialogSnapshot={height:number,scrollTop:number,pose:Keyframe,veil?:string,frame?:HTMLElement}
 class DialogFrame extends Component<FrameProps>{
   private live=createRef<HTMLDivElement>()
   private outgoing=createRef<HTMLDivElement>()
-  getSnapshotBeforeUpdate(previous:FrameProps){
-    if(previous.closing||!this.props.closing||isReduced())return null
-    const frame=this.live.current!.cloneNode(true) as HTMLElement
+  private resize?:Animation
+  getSnapshotBeforeUpdate(previous:FrameProps):DialogSnapshot|null{
+    if(isReduced()||previous.closing===this.props.closing&&previous.scene===this.props.scene)return null
+    const live=this.live.current!,dialog=live.parentElement!
+    // Read the transform before the outgoing subtree is removed. A mobile
+    // sheet's translateY(100%) would otherwise refer to an empty dialog.
+    const {opacity,transform}=getComputedStyle(dialog)
+    const backdrop=dialog.previousElementSibling
+    const veil=this.props.closing?getComputedStyle(dialog,'::backdrop').opacity:
+      previous.closing&&backdrop?.matches('.dismissed-backdrop')?getComputedStyle(backdrop).opacity:undefined
+    const snapshot={height:dialog.offsetHeight,scrollTop:dialog.scrollTop,pose:{opacity,transform},veil}
+    if(!this.props.closing)return snapshot
+    const frame=live.cloneNode(true) as HTMLElement
+    frame.inert=true
     for(const el of frame.querySelectorAll('[id]'))el.removeAttribute('id')
-    for(const field of frame.querySelectorAll<HTMLInputElement>('input[type=password],input[autocomplete=off],textarea')){
-      field.value=''
-      field.removeAttribute('value')
-      field.textContent=''
+    for(const field of frame.querySelectorAll<HTMLInputElement|HTMLTextAreaElement>('input,textarea')){
+      field.removeAttribute('name')
+      field.removeAttribute('form')
+      if(field.matches('input[type=password],input[autocomplete=off],input[type=hidden],input[type=file],textarea,.online-secret input')){
+        field.value=''
+        field.removeAttribute('value')
+        field.textContent=''
+      }
     }
-    return {frame,scrollTop:this.live.current!.parentElement!.scrollTop}
+    return {...snapshot,frame}
   }
   componentDidUpdate(prev:FrameProps,_state:unknown,snapshot:DialogSnapshot|null){
-    const target=this.outgoing.current!
-    if(snapshot){
+    const target=this.outgoing.current!,dialog=target.parentElement!
+    if(prev.closing===this.props.closing&&prev.scene===this.props.scene)return
+    this.resize?.cancel()
+    if(this.props.closing!==prev.closing)this.props.interrupted.current=snapshot?.pose
+    if(snapshot?.frame){
+      const backdrop=dialog.previousElementSibling
+      if(backdrop instanceof HTMLElement&&backdrop.matches('.dismissed-backdrop'))
+        backdrop.style.setProperty('--veil-from',snapshot.veil||'1')
+      dialog.style.height=snapshot.height+'px'
       target.replaceChildren(snapshot.frame)
-      target.parentElement!.scrollTop=snapshot.scrollTop
-    }else if(prev.closing&&!this.props.closing)target.replaceChildren()
+      dialog.scrollTop=snapshot.scrollTop
+    }else if(prev.closing){
+      target.replaceChildren()
+      dialog.style.setProperty('--veil-from',snapshot?.veil||'0')
+      dialog.style.removeProperty('height')
+      dialog.scrollTop=0
+    }else if(snapshot){
+      const height=dialog.offsetHeight
+      if(Math.abs(snapshot.height-height)>1)
+        this.resize=play(dialog,[{height:snapshot.height+'px'},{height:height+'px'}])
+    }
   }
+  componentWillUnmount(){this.resize?.cancel()}
   render(){
     return <>
       <div ref={this.live} className="dialog-frame">{!this.props.closing&&this.props.children}</div>
@@ -234,31 +268,41 @@ class DialogFrame extends Component<FrameProps>{
 
 type SurfaceProps={
   active:boolean,onDismiss:()=>void,labelledBy:string,scene:string,className:string,children:ReactNode
+  busy?:boolean,dismissOnBackdrop?:boolean
 }
 export function SurfaceDialog(props:SurfaceProps){
-  const {item,closing}=useExit(props.active?props.scene:undefined)
-  return item===undefined?null:<DialogLayer {...props} scene={item} closing={closing}/>
+  const {scene,className}=props
+  const {item,closing}=useExit(props.active?{scene,className}:undefined)
+  return item===undefined?null:<DialogLayer {...props} {...item} closing={closing}/>
 }
-function DialogLayer({scene,closing,onDismiss,labelledBy,className,children}:SurfaceProps&{closing:boolean}){
-  const ref=useDialog(closing)
+function DialogLayer({scene,closing,onDismiss,labelledBy,className,children,busy,dismissOnBackdrop}:SurfaceProps&{closing:boolean}){
+  const interrupted=useRef<Keyframe>()
+  const ref=useDialog(closing,interrupted)
+  const arrive=useSurfaceTransition()
+  const backdrop=useRef(false)
   const last=useRef(scene)
   useLayoutEffect(()=>{
+    backdrop.current=false
     if(closing||last.current===scene)return
     last.current=scene
     const dialog=ref.current!
     dialog.scrollTop=0
-    dialog.querySelector<HTMLElement>('.v5-cap button')?.focus({preventScroll:true})
-    const animation=play(dialog.querySelector('.v5-dialog-body'),[
-      {opacity:.56,transform:'translateY(6px)'},{opacity:1,transform:'none'}
-    ])
-    return ()=>animation?.cancel()
-  },[scene,closing,ref])
+    dialog.querySelector<HTMLElement>(':is(.v5-cap,.modal-head,.field-heading) button')?.focus({preventScroll:true})
+    const body=dialog.querySelector('.v5-dialog-body,.dialog-body,.field-dialog form')
+    if(body)return arrive(body,0)
+  },[scene,closing,ref,arrive])
   return <>
     {closing&&<div aria-hidden="true" className="dismissed-backdrop"/>}
     <dialog ref={ref} data-surface="dialog" className={className+(closing?' leaving':'')}
-      aria-hidden={closing||undefined} aria-labelledby={closing?undefined:labelledBy}
+      aria-hidden={closing||undefined} aria-labelledby={closing?undefined:labelledBy} aria-busy={busy}
+      onPointerDown={event=>{backdrop.current=event.target===event.currentTarget}}
+      onPointerCancel={()=>{backdrop.current=false}}
+      onClick={event=>{
+        if(dismissOnBackdrop&&!closing&&backdrop.current&&event.target===event.currentTarget)onDismiss()
+        backdrop.current=false
+      }}
       onCancel={event=>{event.preventDefault();if(!closing)onDismiss()}}>
-      <DialogFrame closing={closing}>{children}</DialogFrame>
+      <DialogFrame closing={closing} scene={scene} interrupted={interrupted}>{children}</DialogFrame>
     </dialog>
   </>
 }
@@ -324,26 +368,37 @@ export function PlanChange({data}:{data:Data}) {
 export function useNavigationMotion(view:string,panel:string,project?:string){
   const previous=useRef<{view:string,panel:string,project?:string}>()
   const reduced=useReducedMotion()
+  const enter=useSurfaceTransition()
   useLayoutEffect(()=>{
     const prev=previous.current
     previous.current={view,panel,project}
-    if(!prev||!prev.view||!view||reduced)return
+    if(!prev||!prev.view||!view||document.hidden)return
     if(view==='home'&&!document.documentElement.classList.contains('m-enter-done'))return
     const mobile=compactLayout.matches
     const page=prev.view!==view||prev.project!==project
     if(!page&&(!mobile||panel===prev.panel||view!=='desk'))return
     const order=page?['home','desk','properties','analysis','lab','report']:['chat','map','result']
+    const fromSelection=prev.view==='home'&&view==='properties'
     const direction=Math.sign(order.indexOf(page?view:panel)-order.indexOf(page?prev.view:prev.panel))
     const selector=page?'#main-panel':'.workspace > .'+({map:'middle',chat:'chat',result:'results'}[panel])
-    let anim:Animation|undefined,watch:MutationObserver|undefined
+    let stop:(()=>void)|undefined,watch:MutationObserver|undefined,accent:Animation|undefined
     function arrive(){
       const target=document.querySelector(selector)
       if(!target)return false
       watch?.disconnect()
+      if(fromSelection&&!document.querySelector('dialog[open]')){
+        const site=target.querySelector<HTMLElement>('.v8-sites [aria-pressed=true]')
+        if(site){
+          site.focus({preventScroll:true})
+          site.scrollIntoView({block:'nearest',behavior:'instant'})
+          accent=play(site,[{backgroundColor:'#c4efde',borderColor:'#17a77d'},{backgroundColor:'#eff9f4',borderColor:'#087357'}],ms.data)
+        }
+      }
       // Revealing a hidden pane must not replay old replies or map markers.
-      if(view==='desk')finishReplays(target,true)
-      const shift=direction?'translateX('+direction*(mobile?14:10)+'px)':'translateY(6px)'
-      anim=play(target,[{opacity:.7,transform:shift},{opacity:1,transform:'none'}],page?ms.travel:ms.normal)
+      if(view==='desk'&&!reduced)finishReplays(target,true)
+      // Moving a map ancestor changes the coordinate system during a drag.
+      const map=target.matches('.workspace,.middle')
+      stop=enter(target,direction,page?ms.travel:ms.normal,map?0:mobile?14:10)
       return true
     }
     // The first project page can mount after a Suspense fallback. Watch just
@@ -352,7 +407,7 @@ export function useNavigationMotion(view:string,panel:string,project?:string){
       watch=new MutationObserver(arrive)
       watch.observe(document.getElementById('root')!,{childList:true})
     }
-    return ()=>{watch?.disconnect();anim?.cancel()}
-  },[view,panel,project,reduced])
+    return ()=>{watch?.disconnect();stop?.();accent?.cancel()}
+  },[view,panel,project,reduced,enter])
 }
 

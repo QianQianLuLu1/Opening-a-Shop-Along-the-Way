@@ -1,0 +1,26 @@
+.flow-change,.audience-overview{margin:16px 0;padding-top:12px;border-top:1px solid var(--divider);overflow-wrap:anywhere;min-width:0}
+.flow-change summary{color:var(--fern);font-size:14px;font-weight:600;cursor:pointer;padding:5px 0}
+.flow-change-grid,.survey-distributions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 32px}
+.flow-change-grid h4,.survey-distributions h4,.audience-overview h3{color:var(--dark);font-size:14px;margin:0}
+.flow-period{border-top:1px solid var(--divider);padding:8px 0}
+.flow-period>div:first-child{display:flex;gap:6px;flex-wrap:wrap;justify-content:space-between;font-size:13px}
+.flow-period strong,.audience-overview dd{color:var(--fern)}
+.flow-period strong[data-loss=true],.audience-overview dd[data-higher=true]{color:#98441c}
+.flow-level,.survey-share{display:grid;align-items:center;gap:8px;margin-block:4px;font-size:13px;grid-template-columns:3em minmax(0,1fr) 8em}
+.survey-share{grid-template-columns:7em minmax(0,1fr) 4.5em}
+.flow-level span:last-child,.survey-share span:last-child{text-align:right}
+.flow-level i,.survey-share i{display:block;height:7px;background:#e9f1ed;border-radius:4px}
+.flow-level i i{background:var(--chart3)}
+.flow-level+.flow-level i i,.survey-share i i{background:var(--chart0)}
+.audience-overview p{margin:8px 0}
+.audience-overview dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}
+.audience-overview dt{font-size:13px;color:var(--hint)}
+.audience-overview dd{font-size:17px;font-weight:640;margin:3px 0}
+.audience-overview .v5-actions{min-width:0;max-width:100%}
+@media(max-width:680px){
+ .flow-change-grid,.survey-distributions{grid-template-columns:minmax(0,1fr)}
+ .flow-change summary{min-height:44px;padding-block:10px}
+ .audience-overview dl{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .audience-overview dl div:last-child{grid-column:1/-1}
+ .audience-overview .v5-actions,.audience-overview select{width:100%}
+}

@@ -1,6 +1,7 @@
-import {areaPriority,areaSource,type CurrentArea} from './selectionAreas'
+import {areaPriority,areaSource,studyMembers,type CurrentArea} from './selectionAreas'
 import {ages,amount,demographicLabels,groups,mean,today,weekend,yuan,type AreaSummary,type Project} from './project'
 import {rivalAnalysis} from './sourceData'
+import {planNotices,planNote} from './marketPlans'
 
 export function areaDelta(original:AreaSummary[],current:CurrentArea[],name:string){
  const i=original.findIndex(a=>a.name===name),j=current.findIndex(a=>a.name===name)
@@ -62,6 +63,7 @@ export const evidenceNote='门前客流按 06–10、11–14、17–21 时的 15
 
 export function comparisonReport(p:Project,current:CurrentArea[],members:Project[]=[p]){
  const study=p.selection!
+ const related=studyMembers(p,members)
  const safe=(s:string)=>s.replace(/[|<>\r\n\\\[\]*\x60]/g,' ')
  const lines=['# '+safe(p.city)+' · 商圈复查',p.demo?'本组为模拟资料。':'根据本机记录比较，签约前需复核。',
   '首次 '+(study.comparedOn??'日期未记录')+'，总月租预算 '+yuan(study.budget??p.budget)+'。最新 '+today()+'，预算 '+yuan(p.budget)+'。',
@@ -72,8 +74,18 @@ export function comparisonReport(p:Project,current:CurrentArea[],members:Project
    lines.push('## '+safe(a.name),safe(areaDelta(study.areas,current,a.name)))
    if(initial)lines.push('首次 · '+describe(initial))
    if(!a.missing)lines.push('最新 · '+describe(a))
-   const m=members.find(m=>m.area===a.name)
-   if(m)lines.push(...evidenceLines(m))
+   const m=related.find(m=>m.area===a.name)
+   if(!m||a.missing)continue
+   lines.push(...evidenceLines(m))
+   const notices=planNotices(m,today())
+   if(notices.length){
+     lines.push('### 本项目的规划事项',planNote)
+     for(const {row,expected,warning} of notices){
+       lines.push('- '+safe(row.scope)+' · '+safe(row.planName)+'（'+row.planKind+'，'+row.planStage+'）'+
+         ' · 公告 '+row.date+' · '+expected+' · 来源 '+safe(row.source)+'（'+(row.verified?'已核实':'待核实')+
+         '）。'+warning+(row.sourceUrl?' 原文 '+safe(row.sourceUrl):''))
+     }
+   }
  }
  return [...lines,evidenceNote].join('\n\n')
 }

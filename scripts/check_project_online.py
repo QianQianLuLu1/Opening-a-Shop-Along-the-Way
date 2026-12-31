@@ -10,6 +10,31 @@ from scripts.check_online_ui import SDK, LOCA, local_service, providers, llm_tra
 from scripts.check_v5 import check
 
 
+def check_map_return(page):
+    """Switch away and back during navigation without restarting the authorized SDK."""
+    frame = page.locator('.live-base[aria-busy=false] iframe')
+    expect(frame).to_be_visible()
+    expect(page.locator('.notice-feedback[role=status]:not(.leaving)')).to_contain_text('在线演示')
+    expect(page.locator('.notice-feedback.kind-working:not(.leaving)')).to_have_count(0)
+    state = frame.evaluate("""async frame=>{
+        const original=frame.contentDocument
+        const visit=async view=>{
+            document.querySelector('.top nav [data-view='+view+']').click()
+            await new Promise(requestAnimationFrame)
+            return document.querySelector('.top nav [aria-current=page]')?.dataset.view
+        }
+        const properties=await visit('properties')
+        const hidden=!!document.querySelector('.workspace[hidden]')
+        const desk=await visit('desk')
+        return {properties,hidden,desk,retained:!!original && frame.contentDocument===original &&
+            frame===document.querySelector('.workspace:not([hidden]) .live-base[aria-busy=false] iframe')}
+    }""")
+    assert state == dict(properties='properties', hidden=True, desk='desk', retained=True), state
+    expect(page.locator('.live-base iframe')).to_have_count(1)
+    expect(page.locator('.sample.connected')).to_have_text('在线演示')
+    expect(page.locator('.task-progress,.map-scan,.online-failure')).to_have_count(0)
+
+
 def check_link(browser, origin, custom=False):
     page = browser.new_page(locale='zh-CN', reduced_motion='reduce', service_workers='block',
                             viewport={"width": 1440, "height": 900})
@@ -87,8 +112,13 @@ def check_link(browser, origin, custom=False):
     btn('重试地图核对').click()
     expect(cell('S1 名称')).to_have_value('西门原店')
     expect(cell('A 名称')).to_have_value('北门铺')
+    if not custom:
+        page.emulate_media(reduced_motion='no-preference')
     btn('保存并开始分析').click()
     expect(page.locator('.sample')).to_have_text('在线演示', timeout=12000)
+    if not custom:
+        check_map_return(page)
+        page.emulate_media(reduced_motion='reduce')
     assert len(requests) == 2 and requests[0] == requests[1]
     first = requests[0]
     assert [row['name'] for row in first['candidates']] == ['北门铺', '南门铺']

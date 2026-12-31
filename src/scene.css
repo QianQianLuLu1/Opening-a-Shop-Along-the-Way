@@ -183,7 +183,9 @@
 
 .mapview button.relief-toggle[aria-pressed=true]{color:#067c5d;background:#e7f7ee;box-shadow:inset 0 0 0 1px #9dd6bd,var(--float)}
 .mapview[data-basemap=demo] .map-credit{font-weight:500}
-.scene-legend.collapsed{min-width:0;padding:7px 11px;gap:6px;font-weight:600}
+.scene-legend.collapsed{min-width:0;padding:0}
+.scene-legend.collapsed>button{border-radius:inherit;padding:7px 11px;gap:6px;font-weight:600;min-height:32px}
+.scene-legend.collapsed>button:hover{background:#e6f6f0}
 .scene-legend .fold-legend{position:absolute;right:-9px;top:-10px;width:25px;height:25px;border-radius:50%;color:#33574b;background:white;box-shadow:0 1px 5px #18453230}
 .scene-legend .fold-legend:hover{background:#e6f6f0}
 .mapview[data-short][data-basemap=demo] .scene-legend.collapsed{bottom:18px}

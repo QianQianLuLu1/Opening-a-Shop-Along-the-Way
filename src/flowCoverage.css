@@ -1,0 +1,17 @@
+.flow-coverage{margin-block:16px;padding-top:16px;border-top:1px solid var(--divider);overflow-wrap:anywhere}
+.flow-coverage h3{margin:0;font-size:16px}
+.flow-coverage p{font-size:13px;line-height:1.65;margin:8px 0;color:var(--hint)}
+.flow-coverage b{color:var(--dark);font-weight:620}
+.v5-page .flow-coverage table{width:100%;table-layout:fixed;margin-top:12px}
+.v5-page .flow-coverage :is(th,td){padding:7px 4px;text-align:center;white-space:normal}
+.flow-coverage th:first-child{width:16%}
+.flow-coverage td span,.flow-coverage small{font-size:12px;color:var(--hint)}
+.flow-coverage table small{display:block;font-weight:400}
+.flow-suggest,.flow-suggest label{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+.flow-suggest{margin-top:12px;font-size:13px}
+@media(max-width:600px){
+ .flow-coverage .v5-line select{width:100%}
+ .v5-page .flow-coverage :is(th,td){font-size:12px;padding-inline:2px}
+ .flow-suggest{gap:4px 12px}
+ .flow-suggest .v5-text{min-height:44px}
+}

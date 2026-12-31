@@ -44,7 +44,10 @@
 .mapview .pin.pin-offscreen {visibility:hidden;pointer-events:none}
 .mapview .pin svg,.mapview .pin small,.mapview .pin b,.mapview .pin span {pointer-events:none}
 .mapview .pin:not(.candidates) svg {transition:scale var(--normal) var(--spring)}
-.mapview .pin:not(.candidates):is(:hover,:focus-visible) svg {scale:1.14}
+.mapview .pin:not(.candidates):focus-visible svg {scale:1.14}
+@media(hover:hover) and (pointer:fine){
+  .mapview .pin:not(.candidates):hover svg {scale:1.14}
+}
 .mapview .pin:not(.candidates):active svg {scale:.9;transition-duration:90ms}
 .mapview .pin.candidates {
   --arrive:125ms;
@@ -78,7 +81,10 @@
 }
 .mapview .pin.candidates.best::before {
   opacity:1;transform:translate(-50%,-50%);
-  animation:map-recommend 650ms var(--ease-out);
+  animation:map-recommend var(--data-time) var(--ease-out);
+}
+.mapview .pin.candidates.linked:not(.is-moving,.map-wait)::before {
+  opacity:1;transform:translate(-50%,-50%) scale(1.08);
 }
 .mapview .pin.candidates .pin-caption {
   display:block;position:absolute;bottom:47px;background:#036950;color:white;
@@ -212,25 +218,27 @@
 @keyframes map-hint-in {from{opacity:0;translate:0 -5px}}
 /* Only the geometry's paint changes. The root transform always belongs to
    the geographic projection, even if the user pans during a topic change. */
-.mapview .scene-drawing{animation:soft-in var(--travel) var(--ease-out)}
-.mapview .scene-drawing.map-out{animation:map-fade-out var(--fast) ease-out forwards}
+.mapview .scene-drawing{opacity:1;transition:opacity var(--normal) var(--ease-out)}
+.mapview .scene-drawing.map-out{opacity:0;transition-duration:var(--fast)}
+@starting-style{.mapview .scene-drawing{opacity:0}}
 .mapview .value-pillar text{animation:soft-in var(--normal) ease-out 90ms backwards}
 .mapview .value-pillar>g{
   transform-origin:bottom;transform-box:fill-box;
   animation:rise-pillar var(--data-time) var(--ease-out)
 }
 @keyframes rise-pillar{from{transform:scaleY(.1)}}
-.mapview .scene-list,.mapview .scene-legend{transform-origin:bottom left}
-.mapview .scene-legend{animation:map-legend-in var(--normal) var(--ease-out)}
-.mapview .scene-legend.collapsed{animation-duration:var(--fast)}
-@keyframes map-legend-in{from{opacity:.46;transform:translateY(4px) scale(.965)}}
+.mapview .scene-list,.mapview .scene-legend,.mapview .legend{transform-origin:bottom left}
+.mapview .route-key{transform-origin:top left}
+.mapview .legend-title button[aria-expanded] svg{transition:rotate var(--normal) var(--ease-out)}
 .mapview .legend-title button[aria-expanded=true] svg{rotate:180deg}
-.mapview .legend,.mapview .route-key,
+.mapview .legend,.mapview .scene-legend,.mapview .route-key,
 .mapview .poi-panel,.mapview .poi-draw-controls,.mapview .indoor-card{
   animation:panel-enter var(--travel) var(--ease-out)
 }
 .mapview .poi-panel.map-out{pointer-events:none;animation:map-menu-out var(--fast) var(--exit) both;transform-origin:top left}
 .mapview .poi-panel.poi-detail.map-out{transform-origin:bottom left;animation-name:panel-enter;animation-direction:reverse}
+.mapview .indoor-card.map-out{pointer-events:none;animation:map-menu-out var(--fast) var(--exit) both;transform-origin:top left}
+.mapview .indoor-card>svg:not(.turn){animation:confirm var(--normal) var(--ease-out)}
 .mapview .route-key .focus-line+span,.mapview .pin .focus-name{animation:soft-in var(--fast) var(--ease-out)}
 .mapview .poi-draw circle{transform-box:fill-box;transform-origin:center;animation:confirm var(--fast) var(--ease-out)}
 .mapview .search-bounds{animation:soft-in var(--normal) var(--ease-out)}

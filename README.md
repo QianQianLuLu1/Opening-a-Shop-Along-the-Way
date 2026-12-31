@@ -6,7 +6,13 @@ Windows 免安装版解压后双击 `start.cmd`。从 Git 获取的源码需先[
 
 在首页输入“我有 30 万元，想在杭州开一家咖啡店，希望一年半回本”，核对城市、业态、可用资金和单独的月租预算。首页选址支持开 1 至 4 家店，可比较同城最多 3 个商圈。点「体验杭州三商圈」可用模拟数据走完流程。
 
-[V9 使用指南](docs/V9使用指南.md)包含租金建议、公告提取、授权接口、考察建议、商圈复查和跨商圈多店试算。按订单降至 80% 时的保本能力给出可编辑的租金建议。单店投入和回本目标已知时再按较低上限计算。目标默认提示风险，可开启严格筛选。没有可靠报价时给出找铺方向与现场清单。
+还没确定店型时，可以只写“我有 20 万元，想在杭州开店”。开店顾问先在本机比较八种店型的月租上限。填入总月租后，可对照日保本单量和订单少 20% 时的月结余。点击「让模型解读」可先核对准备发送的分类摘要。已有项目的团队可从首页「团队拓店」进入。
+
+[V10 使用指南](docs/V10使用指南.md)包含租金建议、公告提取、授权接口、考察建议、商圈复查和跨商圈多店试算。按订单降至 80% 时的保本能力给出可编辑的租金建议。单店投入和回本目标已知时再按较低上限计算。目标默认提示风险，可开启严格筛选。没有可靠报价时给出找铺方向与现场清单。
+
+在考察和自动组合中切换「盈利优先」「回本优先」「低风险优先」，可查看不同条件下的入选方案。低风险仅按订单少 20% 后的月结余比较，其他风险仍需逐项核实。签约前可查看同款竞品价格和销量、两期客流变化、商圈复查趋势与规划公告。开业后可在「经营复盘」对照实际月报，预览并导出脱敏案例。
+
+在「数据来源管理」绑定已保存的 HTTPS 模板，可为招租、客流和客群分别设置本机提醒。到期后由用户发起查询并核对差异，令牌不写入模板。网站没有内置实时房源或客流供应商，独立 HTML 支持本机表格导入。
 
 每个商圈独立保存。综合评分按盈利与回本、资金与月租、可比客流、步行和竞争五项合计 100 分。资料不全时保留分项结果。点击「使用最新数据重新比较」可查看报价与排序的变化。进入「多店组合试算」可以给同组最多 3 个商圈、4 家店设置共用预算，自动推荐或手动选店，再下载试算报告。
 
@@ -35,9 +41,9 @@ Windows 免安装版解压后双击 `start.cmd`。从 Git 获取的源码需先[
 
 | 使用方式 | 打开方法 | 能力 |
 | --- | --- | --- |
-| Windows 免安装版 | 解压 `顺路开店-V9-Windows.zip`，进入 `Shunlu`，双击 `start.cmd` | Windows 10/11 x64，自带 Python 和依赖。可按需接入高德与大模型 |
-| 宝塔公开版 | 解压 `顺路开店-V9-宝塔部署版.zip`，按[宝塔部署说明](docs/宝塔部署说明.md)配置 Python 项目 | 访客各自配置高德和模型密钥。内含预构建网页，服务器无需 Node.js |
-| 独立 HTML | 用新版 Edge 或 Chrome 打开 `顺路开店-V9-浏览器演示.html` | 离线识别、杭州三商圈模拟、八种业态的路线示例、项目管理、实勘比铺、经营分析和报告 |
+| Windows 免安装版 | 解压 `顺路开店-V10-Windows.zip`，进入 `Shunlu`，双击 `start.cmd` | Windows 10/11 x64，自带 Python 和依赖。可按需接入高德与大模型 |
+| 宝塔公开版 | 解压 `顺路开店-V10-宝塔部署版.zip`，按[宝塔部署说明](docs/宝塔部署说明.md)配置 Python 项目 | 访客各自配置高德和模型密钥。内含预构建网页，服务器无需 Node.js |
+| 独立 HTML | 用新版 Edge 或 Chrome 打开 `顺路开店-V10-浏览器演示.html` | 离线识别、杭州三商圈模拟、八种业态的路线示例、项目管理、实勘比铺、经营分析和报告 |
 | 源码与预构建网页 | Windows x64 已安装 Python 3.12 时可解压后运行 `start.cmd`。其他方式见[源码启动](#从源码启动)与 [Docker 部署](#docker-单服务部署) | 包含前后端、自动化测试、技术文档及构建后的页面。开发使用 Python 3.12 和 Node.js 22 |
 
 Windows 启动器优先打开[本机工作台](http://127.0.0.1:8000/)，端口被占用时请以窗口显示为准。保持窗口开启，使用完毕按 Ctrl+C。可在 PowerShell 中执行 `.\start.cmd --check` 自检，详见 [Windows 免安装说明](docs/Windows免安装.md)。
@@ -185,6 +191,7 @@ python3.12 -m venv .venv
 | `POST /api/selection/intent` | `text` 为 1 至 500 字的开店需求，默认用本站规则识别。启用 `useModel: true` 时需 `X-Selection-Consent: once` 和 `X-LLM-Revision` |
 | `POST /api/data/test`、`POST /api/data/query` | 请求授权的公网 HTTPS 接口。测试返回记录数和列名，查询另返回数据行。访问令牌仅用于本次请求 |
 | `GET /api/llm/plan-target`、`POST /api/llm/plan` | 先核对服务域名、模型和版本，确认后向模型发送本次规划书摘要。请求需带 `X-Plan-Consent: once` 和 `X-LLM-Revision` |
+| `POST /api/llm/industry-advice` | 复用 `GET /api/llm/plan-target` 核对服务。请求需带 `X-Industry-Consent: once` 和 `X-LLM-Revision`。只接收 `rent`、`funding` 分类和 `candidates` 中的业态、淡季盈亏、报价有无，返回 `focus` 和 `action`。分类解读不参与排序 |
 | `POST /api/amap/config`、`DELETE /api/amap/config` | 保存或清除高德配置。本机版默认 `storage: "local"` 写入本机文件，`storage: "browser"` 由浏览器保管密钥、服务端仅保留会话。清除时同步移除本机对应配置 |
 | `POST /api/amap/test` | 核验 Web 地点检索，浏览器另行测试地图 |
 | `POST /api/amap/search`、`POST /api/amap/detail` | 按城市、关键词或类型、圆形或多边形范围分页检索，查询 POI 详情或按坐标反查地址 |
@@ -224,7 +231,7 @@ python3.12 -m venv .venv
 Windows x64 维护者先按 [Windows 免安装说明](docs/Windows免安装.md)准备固定版本的运行环境和 wheel 缓存。完整验收与本机正式出包按交付目标二选一。
 
 - 仅验证交付内容时运行 `npm run accept:release`，完整包留在本次验收目录的 `verified/` 下。
-- 需要本机正式出包时直接运行 `npm run accept:release -- --deliver`。通过后在 `deliverables/` 下生成 `V9/`、`顺路开店-V9-完整交付包.zip` 和对应的 `.sha256` 文件。已有同名目标时会停止。
+- 需要本机正式出包时直接运行 `npm run accept:release -- --deliver`。通过后在 `deliverables/` 下生成 `V10/`、`顺路开店-V10-完整交付包.zip` 和对应的 `.sha256` 文件。已有同名目标时会停止。
 
 **单项自查**适合排查构建或打包故障。先安装依赖并执行 `npm run build`，再按需选用一条命令。`--check` 只检查构建输入和内容，不写入交付文件。
 
@@ -235,7 +242,7 @@ Windows x64 维护者先按 [Windows 免安装说明](docs/Windows免安装.md)�
 | 宝塔部署版 | `python -m scripts.package_baota --check` |
 | 独立 HTML | `python -m scripts.standalone --check` |
 
-单独构建时去掉 `--check`，默认写入 `deliverables/V9/`。可用 `--output` 指定尚不存在的新文件，避免与正式交付目录冲突。源码包可另传 `--wheels .artifacts/wheels` 附带已校验的 Windows 离线依赖。
+单独构建时去掉 `--check`，默认写入 `deliverables/V10/`。可用 `--output` 指定尚不存在的新文件，避免与正式交付目录冲突。源码包可另传 `--wheels .artifacts/wheels` 附带已校验的 Windows 离线依赖。
 
 ## Docker 单服务部署
 

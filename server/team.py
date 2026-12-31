@@ -259,8 +259,26 @@ SHOP_AMOUNTS={**OPS,"area":(10**6,.01),"lease":(1200,1,0),"waiting":(3600,0,0),"
               "lng":(180,-180,9),"lat":(90,-90,9),"loss":(100,),
               "passers":(10**9,0,0),"delivery":(10**6,0,0),"targetNet":(10**12,),"rentMonths":(1200,1,0)}
 OPTIONAL_LABELS={"address":160,"payment":64,"contact":64,"phone":64,"source":100,"note":160,
-                 "brand":160,"hours":160,"period":160,"product":160,"review":160,
+                 "brand":160,"branchId":80,"hours":160,"period":160,"product":160,"review":160,
                  "walkPath":120,"walkDate":10,"walkSource":100}
+
+
+def survey_key(row):
+    """Mirror competitorIdentity.ts without rewriting the submitted labels."""
+    def normal(text):
+        # ECMAScript whitespace includes the byte-order mark, but excludes NEL.
+        spaces = r"[\t-\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]"
+        return re.sub(spaces, "", normalize("NFKC", text)).lower()
+
+    branch = normal(row.get("branchId", ""))
+    competitor = ("b", branch) if branch else ("n", normal(row["name"]))
+    period = normal(row.get("period", ""))
+    times = re.fullmatch(r"([0-9]{1,2}):([0-9]{2})[-–—~至]([0-9]{1,2}):([0-9]{2})", period)
+    if times:
+        h1, m1, h2, m2 = map(int, times.groups())
+        if m1 < 60 and m2 < 60 and h1*60+m1 < h2*60+m2 <= 1440:
+            period = f"{h1:02}:{m1:02}-{h2:02}:{m2:02}"
+    return row["id"], competitor, row["date"], period, normal(row.get("product", ""))
 
 
 def check_public_link(value):
@@ -297,6 +315,7 @@ def validate_rows(p):
     if "reviewDays" in p:
         number(p["reviewDays"],365,1,0)
     market_keys, scopes = set(), set()
+    today = date.today().isoformat()
     for row in p["markets"]:
         once(market_keys,row["id"])
         check_text(row.get("source"))
@@ -304,7 +323,15 @@ def validate_rows(p):
         check_date(row.get("date"))
         if "people" in row or "period" in row:
             check_text(row.get("period"),80)
-        once(scopes,(row["scope"],row["date"],row["source"],row.get("period")))
+        if any(k in row for k in ("planName","planKind","planStage","expectedOn")):
+            check_text(row.get("planName"),120)
+            if (row.get("planKind") not in ("轨道交通","住宅小区","商业综合体","其他")
+                    or row.get("planStage") not in ("规划中","建设中","已落地","已延期","已取消")
+                    or row["date"] > today):
+                invalid()
+            if "expectedOn" in row:
+                check_date(row["expectedOn"])
+        once(scopes,tuple(row.get(k,"").strip() for k in ("scope","date","source","period","planName","planKind")))
         if "verified" in row and type(row["verified"]) is not bool:
             invalid()
         if "sourceUrl" in row:
@@ -321,7 +348,7 @@ def validate_rows(p):
             once(names,item["name"])
             check_text(item.get("unit"),16)
             number(item.get("value"),10**12,-10**12,4)
-        if not extra and not any(k in row for k in ("people","spend","residents","workers","amenities")):
+        if not extra and not any(k in row for k in ("people","spend","residents","workers","amenities","planName")):
             invalid()
         for key in ("people","residents","workers"):
             if key in row:
@@ -365,11 +392,27 @@ def validate_rows(p):
                 check_date(check.get("date"))
                 if "note" in check:
                     check_text(check["note"],160)
+        if "preparation" in s:
+            progress=s["preparation"]
+            fields(progress,"","contract license fitout equipment staff trial review".split())
+            for task in progress.values():
+                fields(task,"done due")
+                if type(task.get("done")) is not bool:
+                    invalid()
+                if "due" in task:
+                    check_date(task["due"])
+        if "exitPlan" in s:
+            plan=s["exitPlan"]
+            amounts="depositRefund prepaidRefund stockResale equipmentResale penalty clearance"
+            fields(plan,"month "+amounts)
+            number(plan.get("month"),12,1,0)
+            for key in amounts.split():
+                number(plan.get(key))
         check_text(s.get("name"))
         if s.get("availability","unknown") not in ("available","unavailable","unknown","leased","expired") or ("lng" in s)!=("lat" in s):
             invalid()
         for k,v in s.items():
-            if k not in OPTIONAL_LABELS and k not in ("id","name","availability","date","curve","stress","validUntil","sourceUrl","checks"):
+            if k not in OPTIONAL_LABELS and k not in ("id","name","availability","date","curve","stress","validUntil","sourceUrl","checks","preparation","exitPlan"):
                 number(v,*SHOP_AMOUNTS.get(k,()))
         once(locations,(s["name"],s.get("address"),s.get("lng"),s.get("lat")))
     if "applied" in p:
@@ -452,13 +495,17 @@ def validate_rows(p):
                 for k in ("rating","price","queue","distance","sales"):
                     if k in r:
                         number(r[k],5 if k=="rating" else 10**8,0,2 if k in ("price","rating") else 0)
-                once(surveys,(code,r["name"],r["date"],r.get("period")))
+                once(surveys,survey_key(r))
             elif section=="quotes":
                 if r.get("availability","unknown") not in ("available","unavailable","unknown","leased","expired"):
                     invalid()
                 number(r.get("rent"))
             elif section=="audience":
                 once(profiles,code)
+                if "sampleSize" in r:
+                    number(r["sampleSize"],10**7,1,0)
+                if "period" in r:
+                    check_text(r["period"],100)
                 if "spend" in r:
                     number(r["spend"],10**6)
                 if not any(k in r for k in ("spend","young","office")):
@@ -472,6 +519,8 @@ def validate_rows(p):
             elif section=="launches":
                 once(launches,code)
                 check_month(r.get("start"))
+                if "lockedOn" in r:
+                    check_date(r["lockedOn"])
                 if "curve" not in r:
                     invalid()
                 for k,bounds in OPS.items():
@@ -493,7 +542,9 @@ def validate_rows(p):
 
 
 def check_selection(v, area):
-    fields(v, "group budget district minArea maxArea investment comparedOn budgetOrigin", ("areas",))
+    fields(v, "group budget district minArea maxArea investment comparedOn budgetOrigin priority", ("areas",))
+    if "priority" in v and v["priority"] not in ("profit","payback","downside"):
+        invalid()
     if "district" in v:
         check_text(v["district"],40)
     if "comparedOn" in v:
@@ -546,19 +597,20 @@ def clean(body:Submission):
     p = body.project
     allowed = "id name city area industry demo updated budget count limit summary reviewDays"
     sections={
-        "markets":(1000,"id scope date source period residents workers spend people amenities verified sourceUrl",("extra",)),
+        "markets":(1000,"id scope date source period residents workers spend people amenities verified sourceUrl "
+                        "planName planKind planStage expectedOn",("extra",)),
         "listings":(1000,"id name city district address date source sourceUrl availability rent lease area payment validUntil transfer",()),
         "shops":(20,"id name address availability rent area lease lng lat source date note rivals waiting payment "
                     "contact phone price orders variable days fixed renovation equipment franchise transfer deposit "
                     "stock prepaid promotion reserve loss validUntil sourceUrl passers delivery targetNet rentMonths "
-                    "walkSeconds walkPath walkDate walkSource",('curve','stress','checks')),
+                    "walkSeconds walkPath walkDate walkSource",('curve','stress','checks','preparation','exitPlan')),
         "visits":(2000,"key id date time note source waiting",('photos','position','assessments')),
         "flow":(5000,"kind id date time people source",()),
-        "audience":(20,"id spend date source young adult middle senior office resident student visitor",()),
+        "audience":(20,"id spend date source young adult middle senior office resident student visitor sampleSize period",()),
         "quotes":(5000,"id rent date source payment validUntil sourceUrl availability",()),
-        "surveys":(2000,"id key name date source brand distance rating hours price queue sales period note product review status",()),
+        "surveys":(2000,"id key name branchId date source brand distance rating hours price queue sales period note product review status",()),
         "actuals":(2400,"id month days orders revenue cost profit",()),
-        "launches":(20,"id start rent orders price variable days fixed loss investment",('curve','stress')),
+        "launches":(20,"id start lockedOn rent orders price variable days fixed loss investment",('curve','stress')),
     }
     fields(p,allowed,(*sections,"ops","goals","applied","customProfile","selection"))
     if "selection" in p:

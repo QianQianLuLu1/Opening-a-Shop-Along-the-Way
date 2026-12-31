@@ -1,5 +1,5 @@
 import {useEffect,useState,type FormEvent} from 'react'
-import {BusyLabel,PanelMotion,Segments} from './Feedback'
+import {BusyLabel,PanelMotion,Segments,Reveal} from './Feedback'
 import {UserCircle2,Users,Cloud,RefreshCw,ArrowDownToLine,Plus,UploadCloud,FileArchive,ChevronRight,Check,AlertTriangle} from 'lucide-react'
 import {uniqueId,type Project} from './project'
 import {openDialog,persistPack,useProjects} from './projectStore'
@@ -163,7 +163,9 @@ export default function Team({p}:{p:Project}){
     <p>本地选址无需账号。登录后可以选择需要同步的项目，或连接自己的云盘。</p>
     <label>本站账号<input name="username" required minLength={3} maxLength={40} placeholder="3 至 40 个字符" autoComplete="username"/></label>
     <label>登录密码<input name="password" type="password" required minLength={8} maxLength={128} placeholder="至少 8 个字符" autoComplete={registration?'new-password':'current-password'}/></label>
-    {registration&&<label>注册邀请码<input name="code" maxLength={128} placeholder="仅管理员要求时填写" autoComplete="off"/></label>}
+    <fieldset className="invite-field" disabled={!registration}><Reveal>
+      {registration&&<label>注册邀请码<input name="code" maxLength={128} placeholder="仅管理员要求时填写" autoComplete="off"/></label>}
+    </Reveal></fieldset>
     <button className="v5-btn main" disabled={busy} aria-busy={busy}><BusyLabel busy={busy} label="正在处理…">{registration?'注册并登录':'登录本站'}</BusyLabel></button>
    </form>:<>
     <div className="v5-line"><b><UserCircle2 size={17}/> {account}</b>

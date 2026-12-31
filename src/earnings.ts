@@ -23,6 +23,7 @@ export function projectYear(s:AnnualInput,ops:Operations){
  const input=forecastInput(s,ops)
  const {investment,fullCash}=funding(s)
  const stable=s.rent==null?null:period(input,s.rent,100)
+ const downside=s.rent==null?null:period(input,s.rent,80).profit
  let stock=cents(s.stock??0),prepaid=cents(s.prepaid??0),balance=cents(s.reserve??0),min=balance
  const months=s.rent==null?[]:input.curve.map((pct,i)=>{
    const row=period(input,s.rent!,pct,i+1)
@@ -30,12 +31,13 @@ export function projectYear(s:AnnualInput,ops:Operations){
    prepaid-=rentUsed;stock-=stockUsed
    const net=cents(row.profit)+rentUsed+stockUsed
    balance+=net;min=Math.min(min,balance)
-   return {month:i+1,pct,...row,net:fullCash==null?null:net/100,balance:fullCash==null?null:balance/100}
+   return {month:i+1,pct,...row,net:fullCash==null?null:net/100,balance:fullCash==null?null:balance/100,
+     prepaidRemaining:s.prepaid==null?null:prepaid/100,stockRemaining:s.stock==null?null:stock/100}
  })
  const gap=fullCash==null||s.rent==null?null:Math.max(0,-min)/100
  const needed=gap==null||fullCash==null?null:(cents(fullCash)+cents(gap))/100
  const payback=investment!=null&&stable&&stable.profit>0?ratio(cents(investment),cents(stable.profit)):null
- return {input,months,stable,payback,gap,needed}
+ return {input,months,stable,downside,payback,gap,needed}
 }
 
 export function projectionFor(own:ShopBudget|undefined,rent:number,ops:Operations){

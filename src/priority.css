@@ -1,0 +1,27 @@
+.priority-picker{
+ --indicator-fill:#fff;--indicator-edge:0 1px 4px #0a493426;
+ display:grid;grid-template-columns:repeat(3,minmax(0,1fr));min-width:0;max-width:100%;
+ gap:3px;padding:4px;border-radius:11px;background:#e7f0ea
+}
+.priority-picker button{
+ min-width:0;min-height:38px;border-radius:8px;padding:6px 12px;
+ font-size:14px;line-height:1.5;color:#245744;white-space:normal;text-wrap:balance
+}
+.priority-picker button[aria-pressed=true]{color:#05573f;font-weight:650}
+.v9-plan .priority-rule{margin:7px 0 12px}
+.priority-auto{margin-top:20px;padding-top:18px;border-top:1px solid #dbe6df}
+.v9-trial .priority-auto+.v9-ranked{margin-top:6px;padding-top:0;border-top:0}
+.v9-ranked small.priority-warning{color:#8a451c}
+@media(hover:hover) and (pointer:fine){
+ .priority-picker button:enabled:hover:not([aria-pressed=true]){background:#d9e9df}
+}
+@media(max-width:740px){
+ .priority-picker{width:100%;order:1}
+ .priority-picker button{min-height:44px;padding:5px 2px;font-size:13px}
+}
+@media(max-width:380px){
+ .priority-picker button{font-size:12px}
+}
+@media(forced-colors:active){
+ .priority-picker button[aria-pressed=true]{outline:2px solid Highlight;outline-offset:-3px}
+}

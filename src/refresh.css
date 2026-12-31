@@ -1,0 +1,17 @@
+.source-changes { margin-top:16px; min-width:0 }
+.source-changes h3 { display:flex; align-items:baseline; justify-content:space-between; gap:10px; flex-wrap:wrap }
+.source-changes h3 small,.source-changes .source-tally { color:var(--fern); font-size:13px; font-weight:600 }
+.source-filters { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap }
+.source-filters select { width:auto; min-width:140px; max-width:100% }
+.source-changes ul { list-style:none; padding:0; margin:8px 0; border-top:1px solid var(--line,#dce6e1) }
+.v7-sources .source-changes li label { display:grid; grid-template-columns:auto 95px minmax(0,1fr); align-items:center; gap:8px; padding:10px 0; border-bottom:1px solid var(--line,#dce6e1); line-height:1.55; cursor:pointer; margin:0; overflow-wrap:anywhere }
+.v7-sources .source-changes label input[type=checkbox] { width:18px; height:18px; accent-color:var(--fern); margin:0 }
+.source-changes label span:first-of-type { color:var(--fern); font-weight:600 }
+.source-changes label[data-kind=duplicate] span:first-of-type,.source-changes label small { color:#546b62 }
+.source-changes label:is([data-kind=invalid],[data-kind=conflict],[data-kind=closed],[data-kind=increase]) span:first-of-type { color:#9c4524 }
+.source-changes label small { display:block; font-size:12px; font-weight:400 }
+@media(max-width:520px){
+ .v7-sources .source-changes li label { grid-template-columns:22px minmax(0,1fr); gap:4px 8px }
+ .source-changes .source-detail { grid-column:2 }
+ .source-filters button { min-height:44px }
+}

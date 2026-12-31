@@ -1,7 +1,7 @@
 import {useState} from 'react'
 import {segment} from './motion'
 import {ArrowRight,Check,ClipboardList,X} from 'lucide-react'
-import {amount,compareFlow,missingCosts,unavailable,yuan,type Goals,type Measurement,type Project} from './project'
+import {amount,compareFlow,missingCosts,today,unavailable,yuan,type Goals,type Measurement,type Project} from './project'
 import {openDialog,selectSite,useProjects} from './projectStore'
 
 export function Steps({step}:{step:number}){
@@ -38,7 +38,8 @@ export function NextStep({rows,goals}:{rows:Measurement[],goals:Goals}){
 
 export function ComparableTraffic({p,ids}:{p:Project,ids:string[]}){
  const [day,pickDay]=useState('all'),[time,pickTime]=useState('')
- const times=[...new Set(p.flow.filter(f=>f.kind==='shop'&&ids.includes(f.id)).map(f=>f.time))].sort()
+ const asOf=today()
+ const times=[...new Set(p.flow.filter(f=>f.kind==='shop'&&ids.includes(f.id)&&f.date<=asOf).map(f=>f.time))].sort()
  const chosen=times.includes(time)?time:''
  const {rows,common}=compareFlow(p.flow,ids,day,chosen)
  if(ids.length<2)return null

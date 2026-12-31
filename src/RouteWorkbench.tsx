@@ -232,10 +232,10 @@ export function RouteWorkbench({anchor,beforeResize,data,route,points,demoPaths,
   const error=useRef<HTMLDivElement>(null)
   const [collapsed,setCollapsed]=useState(false)
   const mark=useRef<HTMLSpanElement>(null)
-  const last=useRef<DOMRect>()
+  const last=useRef<{mark?:DOMRect,key?:DOMRect}>()
   const align=useRef<void|(()=>void)>()
   function toggle(){
-    last.current=mark.current?.getBoundingClientRect()
+    last.current={mark:mark.current?.getBoundingClientRect(),key:anchor.current?.querySelector('.route-key')?.getBoundingClientRect()}
     align.current=beforeResize()
     setCollapsed(!collapsed)
   }
@@ -243,7 +243,7 @@ export function RouteWorkbench({anchor,beforeResize,data,route,points,demoPaths,
     if(!container)return
     align.current?.()
     align.current=undefined
-    const from=last.current
+    const from=last.current?.mark,priorKey=last.current?.key
     last.current=undefined
     const icon=mark.current
     if(!icon)return
@@ -252,11 +252,19 @@ export function RouteWorkbench({anchor,beforeResize,data,route,points,demoPaths,
     const to=icon.getBoundingClientRect()
     const dx=from?from.x-to.x:0
     const dy=from?Math.max(-22,Math.min(22,from.y-to.y)):6
+    // The legend changes columns on desktop. Follow the shared map edge
+    // without moving the geographic layer or slowing down the grid resize.
+    const key=anchor.current?.querySelector('.route-key')
+    const nextKey=key?.getBoundingClientRect()
+    const slide=key&&priorKey&&nextKey&&Math.abs(priorKey.x-nextKey.x)>1?play(key,[
+      {translate:(priorKey.x-nextKey.x)+'px '+(priorKey.y-nextKey.y)+'px'},
+      {translate:'0px 0px'}
+    ],ms.travel):undefined
     const move=play(icon,[
       {transform:'translate('+dx+'px,'+dy+'px) scale(.9)',opacity:.65},
       {transform:'none',opacity:1}
     ],ms.travel)
-    return ()=>move?.cancel()
+    return ()=>{move?.cancel();slide?.cancel()}
   },[collapsed,container])
   const [drawing,setDrawing]=useState(demo)
   const loading=demo?drawing:requested&&!routeError&&!evidence

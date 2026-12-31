@@ -1,21 +1,33 @@
 import {useMemo,useState} from 'react'
 import {Download,MapPin,RotateCcw} from 'lucide-react'
-import {amount,targets,yuan,type Project} from './project'
+import {amount,targets,yuan,type Priority,type Project} from './project'
 import {manualPlan,portfolioPool,rankPlans,trialReport,type Trial,type TrialPlan} from './portfolio'
 import {download} from './projectReport'
-import {ChangeMark,PanelMotion,Reveal} from './Feedback'
+import {ChangeMark,PanelMotion,ReorderGroup,Reveal} from './Feedback'
+import {downsideText,trialDecision} from './decisionSummary'
+import DecisionNote from './DecisionNote'
+import PriorityPicker from './PriorityPicker'
+import {priorityRule} from './priority'
 
 function figures(p:Project){
  return {budget:String(p.budget),count:String(Math.max(1,p.count)),cash:String(p.goals.cash??''),
    months:String(p.goals.months??''),strictPayback:!!p.goals.strictPayback}
 }
 function trial(p:Project):Trial{
- return {budget:p.budget,count:Math.max(1,p.count),cash:p.goals.cash,months:p.goals.months,strictPayback:p.goals.strictPayback}
+ return {budget:p.budget,count:Math.max(1,p.count),cash:p.goals.cash,months:p.goals.months,
+   strictPayback:p.goals.strictPayback,priority:p.selection?.priority??'profit'}
 }
 const names=(plan:TrialPlan)=>plan.sites.map(s=>s.name).join(' + ')
 
+function rankedMetric(plan:TrialPlan,priority:Priority){
+ if(priority==='downside')return '订单少 20% 后 '+yuan(plan.downside)
+ if(priority==='payback')return '回本 '+(plan.payback==null?'待核实':amount(plan.payback)+' 个月')
+ return '月结余 '+yuan(plan.monthly)
+}
+
 function Plan({p,limits,plan}:{p:Project,limits:Trial,plan:TrialPlan}){
  const warnings=[...new Set(plan.advice)]
+ const problems=[...new Set(plan.problems)].filter(x=>!plan.shortfall||x!=='开店资金缺口 '+yuan(plan.shortfall))
  const payback=plan.payback!=null?amount(plan.payback)+' 个月':plan.monthly!=null&&plan.monthly<=0?'无法回本':'待补充'
  const totals=[
    ['总月租',yuan(plan.rent)],['稳定月结余',yuan(plan.monthly)],['组合回本期',payback],
@@ -31,11 +43,13 @@ function Plan({p,limits,plan}:{p:Project,limits:Trial,plan:TrialPlan}){
     {totals.map(([name,value,className])=><div key={name}><dt>{name}</dt>
       <dd className={className}><ChangeMark value={value}>{value}</ChangeMark></dd></div>)}
    </dl>
-   {plan.problems.length>0&&<p className="v5-warn">{[...new Set(plan.problems)].join('。')}。</p>}
+   {problems.length>0&&<p className="v5-warn">{problems.join('。')}。</p>}
    <p>{plan.overlap}。按各店已填分流和压力条件计算。</p>
+   <DecisionNote decision={trialDecision(plan)} downside={plan.downside}/>
    <details>
     <summary>计算方法与待核实事项{warnings.length?'（'+warnings.length+'）':''}</summary>
     <p>一次性投入合计 ÷ 稳定月结余合计 = 组合回本期。建议备款含可退押金、备货、预付、推广、储备和首年周转缺口。可退押金不计入回本成本。</p>
+    {plan.sites.length>1&&plan.sites.map(s=><p key={s.key}>{s.area} · {s.name}，{downsideText(s.downside)}。</p>)}
     {warnings.map(w=><p key={w}>{w}</p>)}
    </details>
  </div>
@@ -49,6 +63,8 @@ export default function StoreTrial({p,members}:{p:Project,members:Project[]}){
  const [dirty,mark]=useState(false)
  const pool=useMemo(()=>portfolioPool(p,members,limits),[p,members,limits])
  const auto=useMemo(()=>rankPlans(pool,limits),[pool,limits])
+ const priority=limits.priority??'profit'
+ const order=auto.top.map(plan=>JSON.stringify(plan.sites.map(s=>s.key)))
  const keys=picked?.filter(k=>pool.some(x=>x.key===k))??auto.top[0]?.sites.map(s=>s.key)??[]
  const current=keys.length?manualPlan(pool,keys,limits):undefined
  function toggle(key:string){
@@ -67,7 +83,7 @@ export default function StoreTrial({p,members}:{p:Project,members:Project[]}){
      try{
        const {count,budget,goals}=targets({...input,limit:p.limit})
        if(!count)throw Error('至少试算 1 家')
-       apply({count,budget,...goals});mark(false);select(null);fail('')
+       apply({count,budget,...goals,priority});mark(false);select(null);fail('')
      }catch(e){fail((e as Error).message)}
    }}>
     <div className="v9-limits">
@@ -87,16 +103,21 @@ export default function StoreTrial({p,members}:{p:Project,members:Project[]}){
    </form>
    <PanelMotion scene={dirty?'editing':'results'}>
    {dirty?<p className="v5-note" role="status">条件已修改，点击“自动组合”后查看新结果。</p>:<>
-    <div className="v9-ranked">
+    <div className="v9-heading priority-auto">
      <h3>自动推荐</h3>
-     <p>{auto.total?'有 '+amount(auto.total)+' 种组合符合条件。按稳定月结余降序，同额优先周转缺口、备款和月租较低的方案。最多展示 5 种。':
+     {auto.total>0&&<PriorityPicker value={priority} scope="trial" onChange={value=>apply({...limits,priority:value})}/>}
+    </div>
+    <ReorderGroup className="v9-ranked" order={order}>
+     <p role="status">{auto.total?'有 '+amount(auto.total)+' 种组合符合条件，最多展示 5 种。'+priorityRule(priority,'trial')+'切换排序保留手动选择。':
       pool.length?'暂无满足条件的组合。可调整预算或手动勾选下方候选，查看缺口和未通过的原因。':'还没有候选。请在各商圈的“商铺招租”中加入候选，并补齐开店费用。'}</p>
-     {auto.top.map((plan,i)=><button key={JSON.stringify(plan.sites.map(s=>s.key))} aria-pressed={plan.sites.length===keys.length&&plan.sites.every(s=>keys.includes(s.key))}
+     {auto.top.map((plan,i)=><button key={order[i]} data-order-id={order[i]} aria-pressed={plan.sites.length===keys.length&&plan.sites.every(s=>keys.includes(s.key))}
       onClick={()=>select(plan.sites.map(s=>s.key))}>
        <span>{i+1}</span><b>{names(plan)}<small>{plan.sites.map(s=>s.area).join('、')}</small></b>
-       <span>月结余 {yuan(plan.monthly)}</span><span>备款 {yuan(plan.needed)}</span>
+       <span>{rankedMetric(plan,priority)}
+        {plan.sites.some(s=>s.downside!=null&&s.downside<=0)&&<small className="priority-warning">订单少 20% 时有店无盈余</small>}
+       </span><span>备款 {yuan(plan.needed)}</span>
      </button>)}
-    </div>
+    </ReorderGroup>
     <Reveal>{current&&<Plan p={p} limits={limits} plan={current}/>}</Reveal>
     {pool.length>0&&<div className="v9-manual">
      <div className="v9-heading"><h3>手动选店　<ChangeMark value={keys.length}>{keys.length} / {limits.count}</ChangeMark></h3>

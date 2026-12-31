@@ -27,27 +27,28 @@ def validate_prior(directory: Path):
 
 
 def bundle(run: Path, deliver: bool):
-    folder=run/"V9"
+    folder=run/"V10"
     if not run.is_relative_to(root/".artifacts"/"acceptance") or not folder.is_dir():
         raise SystemExit("请运行 npm run accept:release。")
     validate_prior(root/"deliverables"/"V8")
+    validate_prior(root/"deliverables"/"V9")
     render(run)
-    demo='顺路开店-V9-浏览器演示.html'
+    demo='顺路开店-V10-浏览器演示.html'
     editions=[*REPORTS,*SAMPLES]
     titles=['开始使用.html','使用指南.html','验收结果.html']+[f+'.html' for f in editions]
-    archives=['顺路开店-V9-'+s+'.zip' for s in ['Windows','源码与预构建网页','宝塔部署版']]
+    archives=['顺路开店-V10-'+s+'.zip' for s in ['Windows','源码与预构建网页','宝塔部署版']]
     manifest='SHA256SUMS.txt'
-    name='顺路开店-V9-完整交付包'
+    name='顺路开店-V10-完整交付包'
     all_files=sorted(p.relative_to(folder).as_posix() for p in folder.rglob('*') if p.is_file() and p.name!=manifest)
-    expected=set(titles+archives+[demo,'V9使用指南.md','验收结果.md']+[f+'.md' for f in editions])
+    expected=set(titles+archives+[demo,'V10使用指南.md','验收结果.md']+[f+'.md' for f in editions])
     assert expected.issubset(all_files),sorted(expected-set(all_files))
     for f in all_files:
         assert f in expected or (f.startswith('templates/') and f.endswith('.csv')) or (f.startswith('界面预览/') and f.endswith('.png')),f
         assert not (folder/f).is_symlink() and (folder/f).stat().st_size>0
     assert set(all_files)==expected | {'templates/'+name+'导入模板.csv' for name in TABLES} | {'界面预览/'+name+'.png' for name in PREVIEWS}
-    assert (folder/'V9使用指南.md').read_bytes()==(root/'docs/V9使用指南.md').read_bytes()
+    assert (folder/'V10使用指南.md').read_bytes()==(root/'docs/V10使用指南.md').read_bytes()
     assert all((folder/f).read_bytes()==(root/'docs'/f).read_bytes() for f in all_files if f.endswith('.csv'))
-    assert b'9.0.0' in (folder/demo).read_bytes() and b"connect-src 'none'" in (folder/demo).read_bytes()
+    assert b'10.0.0' in (folder/demo).read_bytes() and b"connect-src 'none'" in (folder/demo).read_bytes()
     def digest(data):
         return hashlib.sha256(data).hexdigest()
     def read_hashes(directory):
@@ -99,27 +100,27 @@ def bundle(run: Path, deliver: bool):
             assert not errors and not external,(errors,external)
             browser.close()
         print('离线开始使用、说明文档、下载入口、桌面和手机页面已验证。',flush=True)
-    check_browser(folder,'v9-start')
+    check_browser(folder,'v10-start')
     dest=root/'deliverables' if deliver else run / 'verified'
     dest.mkdir(exist_ok=True)
-    final=dest/'V9'
+    final=dest/'V10'
     outer=dest/(name+'.zip')
     verification=dest/(name+'.sha256')
     assert not any(p.exists() for p in [final,outer,verification]),'请使用独立的交付路径。'
-    with tempfile.TemporaryDirectory(dir=dest,prefix='.v9-check-') as t:
+    with tempfile.TemporaryDirectory(dir=dest,prefix='.v10-check-') as t:
         release=Path(t)/outer.name
         with zipfile.ZipFile(release,'x') as z:
             for f in sorted(all_files+[manifest]):
-                info=zipfile.ZipInfo('顺路开店-V9/'+f)
+                info=zipfile.ZipInfo('顺路开店-V10/'+f)
                 z.writestr(info,(folder/f).read_bytes(),compress_type=zipfile.ZIP_STORED if f.endswith(('.zip','.png')) else zipfile.ZIP_DEFLATED)
         with zipfile.ZipFile(release) as z:
             assert not z.testzip() and len(z.namelist())==len(all_files)+1
-            unpacked=Path(t)/'顺路开店-V9'
+            unpacked=Path(t)/'顺路开店-V10'
             z.extractall(t)
             assert read_hashes(unpacked)==sums=={f:digest((unpacked/f).read_bytes()) for f in all_files}
             for f in archives:
                 with zipfile.ZipFile(unpacked/f) as archive:assert archive.testzip() is None
-            check_browser(unpacked,'v9-verified')
+            check_browser(unpacked,'v10-verified')
         checksum=digest(release.read_bytes())
         unpacked.rename(final)
         release.rename(outer)

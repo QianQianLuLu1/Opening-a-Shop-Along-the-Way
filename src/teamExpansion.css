@@ -1,0 +1,18 @@
+.team-expansion>.v5-grid{margin-top:14px}
+.team-expansion select{text-overflow:ellipsis}
+.team-study{
+  border:1px solid #c8e1d6;border-radius:12px;background:#f4faf7;
+  padding:15px;overflow-wrap:anywhere;font-size:14px
+}
+.team-study strong{color:var(--dark);font-size:15px}
+.team-study ul{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0;padding:0;list-style:none}
+.team-study li{background:#e2f2eb;color:#245f4c;font-size:12px;padding:5px 9px;border-radius:6px}
+.team-study li span{font-weight:600;margin-right:4px}
+.team-study .v5-actions{margin-top:12px}
+.v5-dialog .team-study .team-missing{color:#80501a}
+.team-expansion .v5-cta .v5-text{display:flex;align-items:center;gap:5px}
+@media(max-width:420px){
+ .team-study{padding:12px}
+ .team-expansion .v5-cta{gap:4px}
+ .team-expansion .v5-cta .v5-text{padding-inline:0}
+}

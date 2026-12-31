@@ -41,7 +41,7 @@ def check(root: Path = ROOT, documents=DOCUMENTS) -> list[str]:
         local = unquote(url.path)
         display = unquote(href)
         # The release renders the guide offline and only ships the template directory alongside it.
-        if path.name == "V9使用指南.md" and (url.scheme or url.netloc or local not in templates):
+        if path.name == "V10使用指南.md" and (url.scheme or url.netloc or local not in templates):
             errors.append(f"离线指南引用了未随包提供的目标：{display}")
             continue
         if url.scheme or url.netloc:

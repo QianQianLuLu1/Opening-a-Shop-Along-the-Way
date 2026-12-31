@@ -1,9 +1,9 @@
 import {cents,funding,ratio,type Operations} from './businessMath'
-import {editSite,idOf,isEmpty,numeric,validateOps,type Project,type Shop} from './project'
+import {dateOf,editSite,idOf,isEmpty,numeric,today,validateOps,type Project,type Shop} from './project'
 
 export type Actual={id:string,month:string,days:number,orders:number,revenue:number,cost:number,profit:number}
 import type {Projection,Stress} from './types'
-export type Launch=Operations&Projection&{id:string,start:string,rent:number,investment:number}
+export type Launch=Operations&Projection&{id:string,start:string,lockedOn?:string,rent:number,investment:number}
 export function readStress(value:unknown):Stress|undefined{
  if(value==null)return
  if(typeof value!=='object')throw Error('经营压力参数格式错误')
@@ -31,6 +31,7 @@ export function readActual(x:Record<string,unknown>):Actual{
 }
 export function readLaunch(x:Launch):Launch{
  return {...validateOps({...x}),id:idOf(x.id),start:month(x.start),rent:numeric(x.rent,'基准租金'),
+   ...(x.lockedOn===undefined?{}:{lockedOn:dateOf(x.lockedOn)}),
    stress:readStress(x.stress),loss:numeric(x.loss,'订单分流',100),curve:readCurve(x.curve),investment:numeric(x.investment,'基准投入',5e9)}
 }
 export function freezeLaunch(p:Project,id:string,start:string):Project{
@@ -39,7 +40,7 @@ export function freezeLaunch(p:Project,id:string,start:string):Project{
  const investment=funding(site).investment
  if(investment==null)throw Error('请先补齐一次性投入')
  if(p.launches.some(x=>x.id===id))throw Error('该铺位已有开业预测，不能覆盖')
- const launch=readLaunch({...forecastInput(site,p.ops),id,start,rent:site.rent,investment})
+ const launch=readLaunch({...forecastInput(site,p.ops),id,start,lockedOn:today(),rent:site.rent,investment})
  return {...p,launches:[...p.launches,launch]}
 }
 function serial(m:string){return Number(m.slice(0,4))*12+Number(m.slice(5))}

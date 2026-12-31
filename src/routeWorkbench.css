@@ -66,7 +66,12 @@
 .review-refresh p {margin-top:6px;font-size:12px;color:#556b62}
 .review-subhead {margin:16px 0 6px}
 .review-subhead small {font-size:11px}
-.review-leg {padding-block:3px;border-block-end:1px solid var(--line)}
+.review-leg {position:relative;padding-block:3px;border-block-end:1px solid var(--line)}
+.review-leg::before {
+  content:"";position:absolute;inset:7px auto 7px -7px;width:2px;pointer-events:none;
+  background:#de6518;border-radius:2px;transform-origin:top;transform:scaleY(.12);opacity:0
+}
+.review-leg:has(button[aria-pressed=true])::before {opacity:1;transform:scaleY(1)}
 .review-focus {min-height:35px;width:100%;justify-content:flex-start;padding:5px 3px;gap:6px;border-radius:7px}
 .review-focus i {width:13px;border-top:3px solid #1864d7;flex:none}
 .review-leg.direct .review-focus i {border-top:2px dashed #576574}
@@ -166,6 +171,9 @@
   .route-workbench footer button {min-height:32px}
 }
 @media(prefers-reduced-motion:no-preference) {
+  .review-leg::before {transition:transform var(--travel) var(--ease-out),opacity var(--fast)}
+  .walk-links summary svg:last-child {transition:transform var(--normal) var(--ease-out)}
+  .walk-links[open] .walk-pair,.field-qr img {animation:soft-in var(--normal) var(--ease-out)}
   .review-focus[aria-pressed=true] svg {translate:1px -1px}
   .review-diff,.review-leg .review-steps[open]>button {animation:soft-in var(--normal) var(--ease-out)}
   .route-workbench h2,.route-workbench .route-summary,.route-workbench .review-trial,

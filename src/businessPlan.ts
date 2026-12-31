@@ -1,11 +1,17 @@
-import {amount,canNegotiate,availabilityLabels,excludedReasons,independentRanking,metrics,periodText,quoteWarning,ratioText,unavailable,yuan,type Project,type Shop} from './project'
+import {amount,canNegotiate,availabilityLabels,excludedReasons,independentRanking,marketEvidence,metrics,periodText,quoteAlert,quoteWarning,ratioText,unavailable,yuan,type Project,type Shop} from './project'
 import {funding} from './businessMath'
-import {projectYear,period} from './earnings'
+import {projectYear} from './earnings'
+import {exitLines} from './exitFinance'
+import {flowCoverageLine} from './flowReview'
 import {checkNames,checkStates,openingNumbers,reviewState} from './opening'
 import {profileFor,type Industry} from './types'
 import {rivalAnalysis} from './sourceData'
+import {competitorSummary} from './competitorComparison'
+import {isMapSurvey} from './competitorIdentity'
 import {selectionReport} from './selectionReport'
 import {scoreSites,type SiteScore} from './scoreSites'
+import {preparationLines} from './preparation.ts'
+import {retailAdviceLines} from './retailAdvice.ts'
 
 export type Edition='owner'|'partner'
 export type Advice={focus:string,action:string}
@@ -26,9 +32,9 @@ export function planDigest(p:Project,id:string,edition:Edition){
   checks:failed.length?'failed':pending.length?'pending':'passed',
   profit:!stable?'unknown':stable.profit>0?'positive':'loss',
   traffic:conversion==null?'missing':conversion>100?'review':'sampled',
-  lease:unavailable(s)?'unavailable':s.availability==='available'&&!quoteWarning(s,p.reviewDays)?'available':'unknown',
+  lease:unavailable(s)?'unavailable':s.availability==='available'&&!quoteWarning(s,p.reviewDays)&&!quoteAlert(p,s)?'available':'unknown',
   funding:gap==null?'missing':gap>0||p.goals.cash!=null&&needed!=null&&needed>p.goals.cash?'gap':'ready',
-  competition:p.surveys.some(r=>r.id===id)?'recorded':'missing'
+  competition:p.surveys.some(r=>r.id===id&&!isMapSurvey(r))?'recorded':'missing'
  } as const
 }
 const guides:Record<Industry| 'custom',[string,string,string]>={
@@ -43,7 +49,9 @@ const guides:Record<Industry| 'custom',[string,string,string]>={
  custom:['列出关键设备、用电和场地要求，取得物业及主管部门确认','拆分高峰岗位，明确培训和交接责任','小批量测试核心产品，记录转化率、复购和实际单均贡献']
 }
 export function marketLine(m:Project['markets'][number]){
- const values=[m.residents!=null?'常住人口 '+amount(m.residents):'',m.workers!=null?'办公人口 '+amount(m.workers):'',
+ const values=[m.planName?'规划事项 '+safe(m.planName)+'（'+m.planKind+'，'+m.planStage+'，公告 '+m.date+
+   (m.expectedOn?'，预计落地 '+m.expectedOn:'，预计日期待核实')+'，不计入评分）':'',
+   m.residents!=null?'常住人口 '+amount(m.residents):'',m.workers!=null?'办公人口 '+amount(m.workers):'',
    m.spend!=null?'均次消费 '+yuan(m.spend):'',m.people!=null?'客流 '+amount(m.people)+' 人次（'+safe(m.period??'时段待核')+'）':'',
    m.amenities?'配套 '+safe(m.amenities):'',...(m.extra??[]).map(x=>safe(x.name)+' '+x.value.toLocaleString('zh-CN',{maximumFractionDigits:4})+' '+safe(x.unit))]
  return safe(m.scope)+' · '+m.date+' · '+safe(m.source)+' · '+(m.verified?'已核实':'待核实')+'　'+values.filter(Boolean).join('，')+(m.sourceUrl?'　'+safe(m.sourceUrl):'')
@@ -71,6 +79,7 @@ export function businessPlan(p:Project,id:string,edition:Edition,advice?:Advice,
  const evaluated=scores??scoreSites(p)
  const site=evaluated.find(r=>r.shop.id===s.id)
  const reasons=excludedReasons(m,p.applied?.rules??{maxCapital:p.goals.cash})
+ if(site?.alert)reasons.push(site.alert)
  if(site)for(const reason of site.blocked)if(!reasons.includes(reason))reasons.push(reason)
  const lease=quoteWarning(s,p.reviewDays)
  const action=reasons.length?'暂缓签约，'+reasons.join('、')+'。':
@@ -97,19 +106,28 @@ export function businessPlan(p:Project,id:string,edition:Edition,advice?:Advice,
    lines.push('|月份|订单达成率|经营结余|净现金流|月末余额|','|---|---|---|---|---|')
    for(const a of year.months)lines.push('|'+[a.month,ratioText(a.pct),yuan(a.profit),yuan(a.net),yuan(a.balance)].join('|')+'|')
  }
+ if(s.exitPlan)lines.push('## 提前退租试算',...exitLines(p,s))
  const rivals=rivalAnalysis(p,id)
- lines.push('## 商圈与竞品',
+ lines.push('## 商圈与竞品',safe(flowCoverageLine(p,id)),
     '门前 15 分钟采样均值 '+amount(m.average)+' 人次。仅比较同类日期与时段，不能据此推算全天订单。')
- const marketRows=[...p.markets].sort((a,b)=>b.date.localeCompare(a.date))
- for(const record of marketRows.slice(0,6))lines.push('- '+marketLine(record))
- if(!marketRows.length)lines.push('暂无商圈汇总数据，请补充统计口径、范围和来源。')
- if(marketRows.length>6)lines.push('这里只列出最近的六条记录，完整资料请查看商圈数据。')
- lines.push(rivals.count?'调查 '+rivals.count+' 家竞品，按同名门店最近一次调查比较。价格中位数 '+yuan(rivals.median)+'，评分中位数 '+amount(rivals.rating)+'，排队中位数 '+amount(rivals.queue)+' 人。':'暂无竞品实勘，需核对附近同业的价格、营业时段和主推品。')
+ const {facts,notices}=marketEvidence(p)
+ for(const record of facts.slice(0,6))lines.push('- '+marketLine({...record,planName:undefined}))
+ if(!facts.length)lines.push('暂无商圈汇总数据，请补充统计口径、范围和来源。')
+ if(notices.length)lines.push('### 规划事项','仅供复核，不计入评分或客流。')
+ for(const {row,expected,warning} of notices.slice(0,6)){
+   lines.push('- '+safe(row.scope)+' · '+safe(row.planName)+'（'+row.planKind+'，'+row.planStage+'） · 公告 '+row.date+' · '+
+     expected+' · '+safe(row.source)+'（'+(row.verified?'已核实':'待核实')+'）。'+warning+(row.sourceUrl?' 原文 '+safe(row.sourceUrl):''))
+ }
+ if(facts.length>6||notices.length>6)lines.push('商圈指标和规划公告各列最多六条，完整资料请查看商圈数据。')
+ lines.push(rivals.count?'调查 '+rivals.count+' 家竞品，按分店标识取最新记录，未填标识时按名称归并。评分中位数 '+amount(rivals.rating)+'，排队中位数 '+amount(rivals.queue)+' 人。':'暂无竞品实勘，需核对附近同业的价格、营业时段和主推品。')
+ if(rivals.count)lines.push(safe(competitorSummary(p,id)))
  if(rivals.closed)lines.push('暂停营业或已停业 '+rivals.closed+' 家，不计入价格、评分与排队中位数。')
  if(rivals.future)lines.push(rivals.future+' 条调查日期晚于今天，未纳入统计。')
  if(rivals.bands.some(b=>b.shops.length))lines.push('已记录距离的竞品样本 · '+rivals.bands.map(b=>b.label+' '+b.shops.length+' 家').join('，')+'。按区间上限归组，未确认的营业状态需另行核实。')
- for(const x of rivals.latest.slice(0,5))lines.push('- '+safe(x.name)+' · '+(x.status??'状态待核实')+' · '+amount(x.distance)+' 米 · '+safe(x.product??'主推产品待核实')+' · '+yuan(x.price)+' · '+safe(x.review??'评价待补充')+'（'+safe(x.source)+'，'+x.date+'）')
+ for(const x of rivals.latest.slice(0,5))lines.push('- '+safe(x.name)+(x.branchId?' · '+safe(x.branchId):'')+' · '+(x.status??'状态待核实')+' · '+amount(x.distance)+' 米 · '+safe(x.product??'主推产品待核实')+' · '+yuan(x.price)+' · '+safe(x.review??'评价待补充')+'（'+safe(x.source)+'，'+x.date+'）')
+ lines.push('## 试营业建议',...retailAdviceLines(p,s).map(safe))
  if(edition==='owner'){
+   lines.push(...preparationLines(p,s))
    lines.push('## 开业排期 · 按实际审批与交付时间调整',
      '- 签约前　复查租约、物业费、转让费和押金返还条款。'+(failed.length?'先解决未通过的开店条件，期间暂停不可退支出。':'许可条件明确后再安排装修。'),
      '- 交付后 · 装修与采购　'+equipment+'。当前装修预算 '+yuan(s.renovation)+'，设备预算 '+yuan(s.equipment)+'，逐项核价。',
@@ -129,9 +147,8 @@ export function businessPlan(p:Project,id:string,edition:Edition,advice?:Advice,
      for(const x of rank.plans.slice(0,3))lines.push('- '+x.ids.join(' + ')+'　稳定月结余 '+yuan(x.earnings.monthly)+'　建议备款 '+yuan(x.earnings.needed))
    }
    lines.push('## 敏感性分析')
-   if(f&&s.rent!=null){
-     const downside=period(year.input,s.rent,80)
-     lines.push('叠加分流和已采用的压力条件，订单达成率为 80% 时，月结余 '+yuan(downside.profit)+'。'+(downside.profit<0?'下行情景会亏损，需先明确可承受亏损期与补资方案。':'结合淡旺季实测核对经营假设。'))
+   if(year.downside!=null){
+     lines.push('叠加分流和已采用的压力条件，订单达成率为 80% 时，月结余 '+yuan(year.downside)+'。'+(year.downside<0?'下行情景会亏损，需先明确可承受亏损期与补资方案。':'结合淡旺季实测核对经营假设。'))
    }else lines.push('补齐租金后对照订单上下波动时的经营结余。')
  }
  lines.push('## 风险与签约核查')

@@ -14,10 +14,10 @@ from typing import Iterator
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "9.0.0"
-OUTPUT = ROOT / "deliverables" / "V9"
+VERSION = "10.0.0"
+OUTPUT = ROOT / "deliverables" / "V10"
 DOCUMENTS = (
-    "README.md", "AGENTS.md", "docs/V9使用指南.md", "docs/自动验收.md",
+    "README.md", "AGENTS.md", "docs/V10使用指南.md", "docs/自动验收.md",
     "docs/Windows免安装.md", "docs/宝塔部署说明.md", "docs/高德接入.md", "docs/validation.md",
 )
 HEX_KEY = re.compile(rb"(?<![a-fA-F0-9])[a-fA-F0-9]{32}(?![a-fA-F0-9])")
@@ -89,7 +89,7 @@ def check_web_build(picked: dict[str, Path]) -> None:
             or not worker or not worker.is_file() or b"shunlu-field-" not in worker.read_bytes()
             or b"waitSeconds" not in code or b"inspections" not in code or b"shunlu-projects-v1" not in code
             or b"selectionBrief" not in code):
-        raise SystemExit("缺少 V9 离线采集、网页入口、本机项目、等待试算或核验功能。请执行 npm run build 并重新打包。")
+        raise SystemExit("缺少 V10 离线采集、网页入口、本机项目、等待试算或核验功能。请执行 npm run build 并重新打包。")
 
 
 def check_web_snapshot(picked: dict[str, Path], expected: dict[str, str]) -> None:
@@ -129,6 +129,12 @@ def files(wheels: Path | None, *, dist: Path | None = None) -> dict[str, Path]:
     web = (dist or ROOT / "dist").resolve()
     required = [
         *DOCUMENTS, "scripts/check_docs.py", "scripts/check_v9.py", "scripts/check_v9.mjs", "scripts/acceptance.py",
+        "scripts/check_v10.py", "scripts/check_area_monitor.mjs", "scripts/check_listing_refresh.mjs",
+        "scripts/check_flow_review.mjs", "scripts/check_retail_advice.mjs", "scripts/check_preparation.mjs",
+        "scripts/check_exit_finance.mjs", "scripts/check_decisions.mjs", "scripts/check_upgrade.mjs",
+        "scripts/check_feed_bindings.mjs", "scripts/check_audience.mjs", "scripts/check_competitor_comparison.mjs",
+        "scripts/check_priority.mjs", "scripts/check_industry_advice.mjs", "scripts/check_area_trends.mjs",
+        "scripts/check_business_cases.mjs", "scripts/check_site_extensions.mjs",
         "scripts/release_checks.py", "scripts/release_bundle.py", "scripts/release_pages.py",
         "requirements-release.txt", "docs/china-division-LICENSE.txt", "server/selection_places.json", "scripts/public_districts.py",
         "scripts/check_v8.py",
@@ -180,7 +186,7 @@ def files(wheels: Path | None, *, dist: Path | None = None) -> dict[str, Path]:
     package = json.loads(picked["package.json"].read_bytes())
     lock = json.loads(picked["package-lock.json"].read_bytes())
     if {package["version"], lock["version"], lock["packages"][""]["version"]} != {VERSION}:
-        raise SystemExit("项目版本与 V9 发布版本不一致，请核对 package.json 和 package-lock.json。")
+        raise SystemExit("项目版本与 V10 发布版本不一致，请核对 package.json 和 package-lock.json。")
     check_web_snapshot(picked, current_web_hashes())
     for line in picked[".env.example"].read_text(encoding="utf-8-sig").splitlines():
         key, _, value = line.partition("=")
@@ -243,10 +249,10 @@ def app_payload(picked: dict[str, Path]) -> dict[str, bytes]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="打包顺路开店 V9 源码和预构建网页。")
+    parser = argparse.ArgumentParser(description="打包顺路开店 V10 源码和预构建网页。")
     parser.add_argument("--dist", type=Path, help="指定当前源码的前端构建目录，默认为 dist")
     parser.add_argument("--wheels", type=Path, help="可选的 Python 3.12 Windows x64 离线依赖目录")
-    parser.add_argument("--output", type=Path, default=OUTPUT / "顺路开店-V9-源码与预构建网页.zip")
+    parser.add_argument("--output", type=Path, default=OUTPUT / "顺路开店-V10-源码与预构建网页.zip")
     parser.add_argument("--check", action="store_true", help="只检查文件清单，不写入 ZIP")
     args = parser.parse_args()
     picked = files(args.wheels, dist=args.dist)

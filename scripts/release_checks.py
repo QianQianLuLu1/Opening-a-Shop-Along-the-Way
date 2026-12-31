@@ -17,14 +17,14 @@ from scripts.package_windows import DOCUMENTS, ROOT as root
 
 
 def offline(folder: Path) -> None:
-    path=folder/"顺路开店-V9-浏览器演示.html"
+    path=folder/"顺路开店-V10-浏览器演示.html"
     html=path.read_text("utf8")
     assert all(t in html for t in ("connect-src 'none'", "china-division", "GeoNames","v9-trial", "v9-notice"))
     for version in range(4,9):
         args=["--offline",str(path)] if version>6 else [path.as_uri()]
         subprocess.run([sys.executable,"-B","-X","utf8","-m","scripts.check_v"+str(version),*args],
                        check=True,cwd=root,timeout=180)
-    demo=folder/'顺路开店-V9-浏览器演示.html'
+    demo=folder/'顺路开店-V10-浏览器演示.html'
     with sync_playwright() as pw:
         browser=pw.chromium.launch(channel='msedge')
         ctx=browser.new_context(offline=True,locale='zh-CN',viewport={'width':1440,'height':900})
@@ -101,7 +101,14 @@ def packages(pack: Path) -> None:
             for f in ['server/selection.py','server/selection_rules.json','server/selection_places.json','server/main.py','server/providers.py','server/team.py','start.py']:
                 check[f]=root/f
             if product!=baota:
-                for f in [*DOCUMENTS,'tests/test_acceptance.py','scripts/check_docs.py','scripts/check_v7.py','scripts/check_v8.py','src/SelectionWizard.tsx','src/scoreSites.ts','src/selectionAreas.ts','src/portfolio.ts','src/VisitPlan.tsx','src/areaReview.ts','scripts/acceptance.py','scripts/release_checks.py','scripts/release_bundle.py','scripts/release_pages.py','scripts/check_v9.py','scripts/check_v9.mjs']:
+                for f in [*DOCUMENTS,'tests/test_acceptance.py','scripts/check_docs.py','scripts/check_v7.py','scripts/check_v8.py','src/SelectionWizard.tsx','src/scoreSites.ts','src/selectionAreas.ts','src/portfolio.ts','src/VisitPlan.tsx','src/areaReview.ts','scripts/acceptance.py','scripts/release_checks.py','scripts/release_bundle.py','scripts/release_pages.py','scripts/check_v9.py','scripts/check_v9.mjs',
+                          'src/decisionSummary.ts','src/refresh.ts','src/flowReview.ts','src/listingRefresh.ts',
+                          'src/exitFinance.ts','src/retailAdvice.ts','src/preparation.ts','src/areaMonitor.ts',
+                          'scripts/check_v10.py','scripts/check_upgrade.mjs',
+                          'src/TeamExpansion.tsx','src/IndustryAdvisor.tsx','src/industryAdvice.ts','src/priority.ts',
+                          'src/feedBindings.ts','src/audienceReview.ts','src/competitorComparison.ts',
+                          'src/marketPlans.ts','src/businessCases.ts','scripts/check_site_extensions.mjs',
+                          'tests/test_site_extensions.py','tests/test_industry_advice.py']:
                     check[f]=root/f
             else:
                 check['宝塔部署说明.md']=root/'docs/宝塔部署说明.md'
@@ -109,7 +116,7 @@ def packages(pack: Path) -> None:
                 assert z.read(folder+'/'+n)==path.read_bytes(),n
             print(product.name, '已核对',len(names),'项，含',len(check),'个源码和构建快照',flush=True)
 
-    with tempfile.TemporaryDirectory(prefix='顺路 V9 公开测试 ') as td:
+    with tempfile.TemporaryDirectory(prefix='顺路 V10 公开测试 ') as td:
         with zipfile.ZipFile(baota) as z:z.extractall(td)
         app=Path(td)/'shunlu'
         with socket.socket() as probe:
@@ -147,7 +154,7 @@ if __name__=="__main__":
     parser.add_argument("mode",choices=("offline","packages"))
     parser.add_argument("run",type=Path)
     args=parser.parse_args()
-    folder=args.run.resolve()/"V9"
+    folder=args.run.resolve()/"V10"
     if not folder.is_relative_to(root/".artifacts"/"acceptance") or not folder.is_dir():
         raise SystemExit("请先运行 npm run accept:release。")
     if args.mode=="offline":

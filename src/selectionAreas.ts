@@ -1,5 +1,5 @@
 import {
- checkedProject,newProject,quoteWarning,readPreferences,sizeStatus,readLead,today,uniqueId,yuan,
+ checkedProject,hasMarketFacts,hasMarketMeasures,newProject,quoteWarning,readPreferences,sameMarketRecord,sizeStatus,readLead,today,uniqueId,yuan,
  type AreaSummary,type Listing,type Market,type Preferences,type Project
 } from './project'
 import {normal,physicalKey,preferredQuote} from './listingIdentity'
@@ -37,7 +37,9 @@ export function refreshSummary(option:Option,criteria:Criteria):Option{
    ids.add(record.id)
    return record
  })
- const now=today(),m=markets.find(x=>x.date<=now)
+ // A project announcement is not a new measurement of actual demand.
+ const now=today(),m=markets.find(x=>x.date<=now&&hasMarketMeasures(x))??
+   markets.find(x=>x.date<=now&&!x.planName&&hasMarketFacts(x))
  const summary={...option.summary}
  if(m){
    const {date,source,people,period,workers,residents,spend,verified}=m
@@ -88,7 +90,7 @@ export function localAreas(c:Criteria,projects:Project[],requested:string[]):Opt
      const label=m.scope.startsWith(prefix)&&/^市?[ ·-]+/.test(rest)?rest.replace(/^市?[ ·-]+/,''):m.scope
      if(!relevant(label))continue
      const group=area(label)
-     if(group&&!group.markets.some(y=>y.date===m.date&&y.source===m.source&&y.period===m.period))group.markets.push(m)
+     if(group&&!group.markets.some(y=>sameMarketRecord(y,m)))group.markets.push(m)
    }
    // Carry only the leasing evidence, never photos, owners, phone numbers or notes.
    if(p.area.length<=80&&!p.customProfile&&p.industry===c.industry)for(const s of p.shops){

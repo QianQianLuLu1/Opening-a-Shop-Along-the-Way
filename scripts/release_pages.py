@@ -15,6 +15,11 @@ PREVIEWS = {
     "手机首页":"projects/home-390","手机确认条件":"criteria-390","手机考察建议":"suggestions-390",
     "手机评分":"projects/scores-390","手机多店组合":"manual-390",
     "资料导入":"records/mapping-1440","租金谈判":"records/rent-1440","开店核查":"records/checks-1440",
+    "报价更新":"v10-refresh-1440","本机复查":"v10-monitor-1440","采样覆盖":"v10-flow-1440",
+    "试营业建议":"v10-retail-1440","开店筹备":"v10-preparation-1440","退租试算":"v10-exit-1440",
+    "手机核对报价":"v10-refresh-390","手机采样覆盖":"v10-flow-390","手机退租试算":"v10-exit-390",
+    "八种业态试算":"v10-industry-1440","团队拓店":"v10-team-1440",
+    "手机业态试算":"v10-industry-390","手机团队拓店":"v10-team-390",
 }
 TABLES = ("商圈","招租线索","铺位","客流","客群","竞品","招租","月报")
 
@@ -33,7 +38,7 @@ def verified_checks(run: Path) -> list[dict]:
 
 def render(run: Path):
     results=verified_checks(run)
-    dest=run/"V9"
+    dest=run/"V10"
     style="""*{box-sizing:border-box}
     :root{color-scheme:light;font:16px/1.75 "Segoe UI","Microsoft YaHei",system-ui,sans-serif;color:#173b32;background:#f7faf7;--line:#d4e4da;--ink:#0c5945}
     body,h1,h2,h3,p,figure{margin:0}
@@ -83,17 +88,18 @@ def render(run: Path):
     intro="""<section class="intro">
       <div><p class="tag">杭州咖啡店 · 模拟选址</p>
       <h1>先去哪看铺？<br>开两家店要备多少钱？</h1>
-      <p>打开演示，点「体验杭州三商圈」，再点第一处的「查看模拟评分」。可比较 3 个商圈的 12 处模拟铺位，也可在「多店组合试算」中检查资金缺口。</p>
-      <div class="actions"><a class="primary" href="顺路开店-V9-浏览器演示.html">打开离线演示　→</a><a href="使用指南.html">阅读使用指南</a></div>
+      <p>点「体验杭州三商圈」，查看 12 处模拟铺位的考察建议。第一处每月预计结余 21,220 元，订单少 20% 后还剩 7,276 元。选中铺位可继续核对开店条件、模拟退租或比较双店资金缺口。</p>
+      <div class="actions"><a class="primary" href="顺路开店-V10-浏览器演示.html">打开离线演示　→</a><a href="使用指南.html">阅读使用指南</a></div>
       <p class="minor">用新版 Edge 或 Chrome 打开，无需安装和密钥。模拟数据仅供练习。</p></div>
       <a href="界面预览/铺位评分.png"><img width="1440" height="900" alt="模拟的江畔办公楼北门在钱江新城排名第一，点击查看评分大图" src="界面预览/铺位评分.png"></a>
     </section>
     <section><h2>用自己的条件试一次</h2>
      <p>在首页输入「我有30万元，想在杭州开一家咖啡店，希望一年半回本」。确认可用资金 30 万元和回本目标 18 个月。月租另算，按示例的 80% 订单保本条件，单店建议月租上限为 26,400 元。可改成自己的目标。</p>
+     <p style="margin-top:12px">还没定店型时，只写城市和预算即可<a href="界面预览/八种业态试算.png">比较八种业态</a>。已有多处铺位时，可从<a href="界面预览/团队拓店.png">团队拓店</a>筛选项目，切换盈利、回本和低风险三种排序。</p>
      <div class="tiles">
-     <div><a href="顺路开店-V9-Windows.zip">Windows 免安装版　↓</a><p>完整解压 ZIP，打开 Shunlu 文件夹，双击 <code>start.cmd</code>。自带运行环境，适用于 Windows 10 或 11 x64。</p></div>
-     <div><a href="顺路开店-V9-宝塔部署版.zip">宝塔部署版　↓</a><p>服务器使用 Python 3.12，按包内说明配置 <code>start.py</code> 和反向代理。访客自行配置地图和模型授权。</p></div>
-     <div><a href="顺路开店-V9-源码与预构建网页.zip">源码与预构建网页　↓</a><p>包含前后端、网页构建结果、操作说明和自动化测试。继续开发请从包内 README 开始。</p></div>
+     <div><a href="顺路开店-V10-Windows.zip">Windows 免安装版　↓</a><p>完整解压 ZIP，打开 Shunlu 文件夹，双击 <code>start.cmd</code>。自带运行环境，适用于 Windows 10 或 11 x64。</p></div>
+     <div><a href="顺路开店-V10-宝塔部署版.zip">宝塔部署版　↓</a><p>服务器使用 Python 3.12，按包内说明配置 <code>start.py</code> 和反向代理。访客自行配置地图和模型授权。</p></div>
+     <div><a href="顺路开店-V10-源码与预构建网页.zip">源码与预构建网页　↓</a><p>包含前后端、网页构建结果、操作说明和自动化测试。继续开发请从包内 README 开始。</p></div>
      </div>
      <p class="minor" style="margin-top:16px">项目默认保存在当前浏览器。切换版本、网址或设备前，请先在「我的项目」逐个导出备份。高德、模型和外部接口需要联网版及相应授权。</p>
     </section>
@@ -124,7 +130,7 @@ def render(run: Path):
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' file: data:; base-uri 'none'">
-    <title>{label} · 顺路开店 V9</title>
+    <title>{label} · 顺路开店 V10</title>
     <link rel="icon" type="image/svg+xml" href="{icon}">
     <style>{style}
     .paper{{max-width:1024px}}.sheet{{width:100%;overflow:auto}}.sheet table{{min-width:645px}}.sheet td,.sheet th{{padding:9px 10px;font-size:14px}}.sheet th:first-child{{width:auto}}
@@ -132,9 +138,9 @@ def render(run: Path):
     </style>
     </head>
     <body>
-    <header><a class="brand" href="{home}">{brand}顺路开店 <span>V9</span></a><nav><a href="使用指南.html">使用指南</a><a href="{home}#preview">界面预览</a><a href="{home}#templates">导入模板</a><a href="验收结果.html">验收结果</a></nav></header>
+    <header><a class="brand" href="{home}">{brand}顺路开店 <span>V10</span></a><nav><a href="使用指南.html">使用指南</a><a href="{home}#preview">界面预览</a><a href="{home}#templates">导入模板</a><a href="验收结果.html">验收结果</a></nav></header>
     <main>{body}</main>
-    <footer><a href="{home}">返回开始使用</a><div class="chips"><a href="V9使用指南.md">指南原文</a><a href="验收结果.md">验收记录</a><a href="SHA256SUMS.txt">SHA-256 校验清单</a></div></footer></body></html>'''
+    <footer><a href="{home}">返回开始使用</a><div class="chips"><a href="V10使用指南.md">指南原文</a><a href="验收结果.md">验收记录</a><a href="SHA256SUMS.txt">SHA-256 校验清单</a></div></footer></body></html>'''
 
     photos=[]
     extra=[]
@@ -155,15 +161,18 @@ def render(run: Path):
 
     timings=[f"| {r['title']} | 通过 {r['message']} | {r['seconds']:g} |" for r in results]
     report="\n".join([
-        "# 顺路开店 V9 验收结果","",
+        "# 顺路开店 V10 验收结果","",
         "本次交付使用 Windows x64、Python 3.12、Node.js 22 和 Microsoft Edge。网页与断网流程均使用隔离数据，接口与报价为模拟样本。","",
         "## 自动验收","",
         "下表从本次运行记录生成。用时仅包括生成本页之前的步骤。完整包另行解压、验证本地链接、比对 SHA-256 并试开离线演示，任一步失败均停止交付。","",
         "| 检查内容 | 结果 | 秒 |","| --- | --- | ---: |",*timings,"",
         "## 可复现的样例","",
-        "- 杭州模拟首选为江畔办公楼北门，月租 24,500 元，稳定月结余 21,220 元，回本期 4.81 个月。钱江新城同组评分为 85 / 100。",
+        "- 杭州模拟首选为江畔办公楼北门，月租 24,500 元，稳定月结余 21,220 元，订单少 20% 时月结余 7,276 元，回本期 4.81 个月。钱江新城同组评分为 85 / 100。",
         "- 模拟双店按同名编号的两个不同铺位合计，月租 44,300 元，备款 358,600 元。资金 30 万元时缺口为 58,600 元。",
         "- 模拟修改报价后，钱江新城预算内有效报价由 3 处降至 2 处，首次比较保留。",
+        "- 在三种排序间切换后，手选双店和资金缺口保持不变。通过团队拓店打开武林广场，查看同组 12 处候选和两期可比客流。",
+        "- 验证八种业态的本机试算和模型摘要的单次确认。授权客群接口使用模拟响应，绑定不触发查询，更新旧画像需要逐条勾选。",
+        "- 逐条核对招租变动和客流冲突，保存两次本机复查。检查了切换铺位、筹备勾选、调价、退租保存与清空，以及店主报告里的筹备和退租资料。",
         "- 逐档检查 1440、1024、820、768、390、320 像素宽度。主要容器无横向溢出。手机上向下滚动可以查看全部入口，宽表可在表内滑动。",
         "- 测试了关闭接口、请求取消、部分来源失败、跨市过滤和同址去重，核对了公告原文和访问令牌没有存入测试项目。","",
         "## 验证范围","",
@@ -172,12 +181,12 @@ def render(run: Path):
         "没有在公网或实际宝塔面板部署，没有使用真实高德、模型、网盘或付费房源服务。公开网站可用性和数据授权以提供方为准。",
         "查看 [SHA-256 校验清单](SHA256SUMS.txt)。",""])
     save("验收结果.md",report)
-    save("V9使用指南.md",(root/"docs/V9使用指南.md").read_bytes())
+    save("V10使用指南.md",(root/"docs/V10使用指南.md").read_bytes())
     for label in SAMPLES:
         save(label+".md",(run/"samples"/(label+".md")).read_bytes())
     markdown=MarkdownIt("commonmark",{"html":False}).enable("table")
     for label in ("使用指南","验收结果",*SAMPLES,*REPORTS):
-        orig=("V9" if label=="使用指南" else "")+label+".md"
+        orig=("V10" if label=="使用指南" else "")+label+".md"
         text=(dest/orig).read_text("utf-8-sig")
         body=markdown.render(text)
         if label in REPORTS:

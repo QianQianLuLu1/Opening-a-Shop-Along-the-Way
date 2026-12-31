@@ -49,13 +49,13 @@ def test_start_needs_both_web_pages(tmp_path, monkeypatch):
         with pytest.raises(RuntimeError, match=entry):
             launch.check_web_files()
         (tmp_path / "dist" / entry).touch()
-    with pytest.raises(RuntimeError, match="V9"):
+    with pytest.raises(RuntimeError, match="V10"):
         launch.check_web_files()
     (tmp_path / "dist" / "index.html").write_text(
         f'<meta name="application-version" content="{package_windows.VERSION}"><script src="/assets/main.js"></script>')
     (tmp_path / "dist" / "assets").mkdir()
     (tmp_path / "dist" / "assets" / "main.js").write_bytes(b"x.waitSeconds + x.inspections shunlu-projects-v1 selectionBrief")
-    with pytest.raises(RuntimeError, match="V9"):
+    with pytest.raises(RuntimeError, match="V10"):
         launch.check_web_files()
     (tmp_path / "dist" / "field-sw.js").write_bytes(b"shunlu-field-1234")
     launch.check_web_files()

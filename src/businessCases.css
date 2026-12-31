@@ -1,0 +1,7 @@
+.business-case{min-width:0;overflow-wrap:anywhere}
+.business-case dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:14px;margin:16px 0}
+.business-case dt{font-size:13px;color:#49665b}
+.business-case dd{margin:4px 0 0;font-size:17px;font-weight:650;font-variant-numeric:tabular-nums}
+.business-case details{margin:12px 0}
+.business-case-preview{margin-top:12px}
+.business-case-preview pre{max-height:320px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#f2f7f5;border:1px solid #d7e5df;border-radius:10px;padding:12px;line-height:1.7;font-size:13px}

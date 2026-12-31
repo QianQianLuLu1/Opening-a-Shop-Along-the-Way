@@ -2,10 +2,14 @@ import {profileFor} from './types'
 import {projectYear,reviewFor} from './forecast'
 import {funding} from './businessMath'
 import {marketLine,openingLines} from './businessPlan'
+import {competitorSummary} from './competitorComparison'
 import {selectionReport} from './selectionReport'
+import {flowCoverageLine} from './flowReview'
+import {preparationLines} from './preparation.ts'
+import {exitLines} from './exitFinance'
 import type {SiteScore} from './scoreSites'
 import {checkNames,checkStates,type CheckKey} from './opening'
-import {compareFlow,assessmentText,independentRanking,amount,availabilityLabels,costFields,demographicLabels,groups,ages,mean,metrics,periodText,ratioText,weekend,yuan,type Project} from './project'
+import {compareFlow,assessmentText,independentRanking,amount,availabilityLabels,costFields,demographicLabels,groups,ages,mean,metrics,periodText,ratioText,today,weekend,yuan,type Project} from './project'
 
 export function download(file:string,content:string){
  const ext=file.split('.').at(-1)
@@ -19,6 +23,7 @@ export function download(file:string,content:string){
 const safe=(v:string)=>v.replace(/[|<>\r\n\\\[\]*\x60]/g,' ')
 export function projectReport(p:Project,append=false,scores?:SiteScore[]){
  const rows=metrics(p)
+ const asOf=today()
  const lines=[(append?'## 项目经营附录 · ':'# 选址经营决策书 · ')+safe(p.name),
     safe(p.city)+' · '+safe(p.area)+' · '+safe(profileFor(p).name)+' · '+(p.demo?'合成演示，金额与客流仅供试算。':'用户录入资料，签约前请核实。'),
     ...(p.customProfile?['自定义业态 · '+profileFor(p).from+' → '+profileFor(p).to+'，竞品关键词 '+safe(p.customProfile.rival)+'，周边配套 '+p.customProfile.amenities.join('、')+'。默认权重为覆盖 '+p.customProfile.priorities.coverage+'、配套 '+p.customProfile.priorities.amenities+'、竞争 '+p.customProfile.priorities.competition+'。']:[]),
@@ -51,7 +56,7 @@ export function projectReport(p:Project,append=false,scores?:SiteScore[]){
    for(const row of fair.rows)lines.push('- '+row.id+' · '+(row.value==null?'待补采':amount(row.value)+' 人次 / 15 分钟')+
      '，可比 '+row.count+' / '+row.observed+' 次，'+row.dates.length+' 天。'+(row.missing.length?'待补采 '+row.missing.slice(0,8).join('、')+(row.missing.length>8?' 等 '+row.missing.length+' 个时段':'')+'。':''))
  }
- const origins=p.flow.filter(x=>x.kind==='origin')
+ const origins=p.flow.filter(x=>x.kind==='origin'&&x.date<=asOf)
  if(origins.length)lines.push('## 起点采样','共 '+origins.length+' 条起点记录，仅同日同时段的可比记录用于加权。未采集的时段不计为零。',
     ...[...new Set(origins.map(x=>x.id))].sort().map(id=>{
       const list=origins.filter(x=>x.id===id)
@@ -74,19 +79,22 @@ export function projectReport(p:Project,append=false,scores?:SiteScore[]){
     if(history.length)lines.push('### 报价历史',...history.map(q=>'- '+(q.date??'日期待核')+' · '+safe(q.source??'来源待核')+' · '+yuan(q.rent)+' '+(q.availability?availabilityLabels[q.availability]:'')+
        (q.payment?' · '+safe(q.payment):'')+(q.validUntil?' · 有效至 '+q.validUntil:'')+(q.sourceUrl?' · '+safe(q.sourceUrl):'')))
     if(f)lines.push('保守 / 基准 / 乐观月结余 '+[f.conservative,f.base,f.optimistic].map(yuan).join(' / ')+'。回本期 '+[0,1,2].map(i=>periodText(f,i)).join(' / ')+'。年回报率 '+[0,1,2].map(i=>ratioText(f.annualRoi?.[i])).join(' / ')+'。')
-    const list=p.flow.filter(x=>x.kind==='shop'&&x.id===s.id)
+    lines.push(safe(flowCoverageLine(p,s.id)))
+    const list=p.flow.filter(x=>x.kind==='shop'&&x.id===s.id&&x.date<=asOf)
     const dates=[...new Set(list.map(x=>x.date))].sort()
     if(list.length){
        lines.push('客流 · '+list.length+' 次采样，平均 '+amount(mean(list))+' 人次 / 15 分钟。工作日 '+amount(mean(list.filter(x=>!weekend(x.date))))+'，周末 '+amount(mean(list.filter(x=>weekend(x.date))))+'。来源 '+safe([...new Set(list.map(x=>x.source))].join('、'))+'。',
         '日均趋势（最近 14 个采样日） · '+dates.slice(-14).map(day=>day+' '+amount(mean(list.filter(x=>x.date===day)))).join('，'))
     }
-    if(audience)lines.push('画像来源 '+safe(audience.source)+' · '+audience.date+' · 均次消费 '+yuan(audience.spend)+'。'+[...ages,...groups].filter(k=>audience[k]!=null).map(k=>demographicLabels[k]+ratioText(audience[k])).join('，'))
+    if(audience)lines.push('画像来源 '+safe(audience.source)+' · '+audience.date+' · '+safe(audience.period??'时段未注明')+' · 样本量 '+amount(audience.sampleSize)+' · 均次消费 '+yuan(audience.spend)+'。'+[...ages,...groups].filter(k=>audience[k]!=null).map(k=>demographicLabels[k]+ratioText(audience[k])).join('，'))
     const year=projectYear(s,p.ops),review=reviewFor(p,s.id)
     lines.push('资金细项 · 首批进货 '+yuan(s.stock)+'，预付租金 '+yuan(s.prepaid)+'，开业推广 '+yuan(s.promotion)+'，周转储备 '+yuan(s.reserve)+'。',
        '完整开店资金 '+yuan(funding(s).fullCash)+'，首年额外缺口 '+yuan(year.gap)+'，建议备款 '+yuan(year.needed)+'。',
        '自定分流 '+(s.loss??0)+'%，稳定月结余 '+yuan(year.stable?.profit)+'。')
     if(s.stress)lines.push('已采用压力假设 · 第 '+s.stress.from+' 月涨租 '+s.stress.rentRise+'%，月新增人工 '+yuan(s.stress.labor)+'，单均成本涨幅 '+s.stress.unitRise+'%，税费占营收 '+s.stress.tax+'%。')
     if(year.needed!=null)lines.push('前 12 个月订单达成率（%） '+year.input.curve.join(' / ')+'。','每月净现金流（元） '+year.months.map(m=>amount(m.net)).join(' / ')+'。')
+    if(s.exitPlan)lines.push('### 提前退租试算',...exitLines(p,s))
+    if(s.preparation)lines.push(...preparationLines(p,s,'### 开店筹备'))
     if(review.launch||review.rows.length){
        lines.push('### 经营复盘','开业预测 '+(review.launch?.start??'未保存')+'，开业后累计利润 '+(review.launch?yuan(review.total):'待核')+'，回本进度 '+ratioText(review.progress)+'。'+(review.missed?'缺 '+review.missed+' 个月，累计值只包含已录入记录。':''))
        for(const {actual:a,forecast:pred,diff} of review.rows)lines.push('- '+a.month+'　'+a.orders+' 单，营业额 '+yuan(a.revenue)+'，总成本 '+yuan(a.cost)+'，实际利润 '+yuan(a.profit)+'，预测 '+yuan(pred?.profit)+'，差额 '+yuan(diff)+'。')
@@ -95,7 +103,8 @@ export function projectReport(p:Project,append=false,scores?:SiteScore[]){
     for(const v of p.visits.filter(v=>v.id===s.id))for(const row of v.assessments??[]){
        lines.push('- '+v.date+' '+v.time+' '+safe(v.source)+' · '+safe(assessmentText(row)))
     }
-    for(const x of p.surveys.filter(a=>a.id===s.id))lines.push('- 竞品 '+safe(x.name)+' · '+(x.status??'状态待核实')+' · '+amount(x.distance)+' 米 · '+x.date+' '+safe(x.source)+' '+safe(x.product??'')+' '+safe(x.review??'')+'，价格 '+yuan(x.price)+'，排队 '+amount(x.queue)+' 人，'+(x.sales==null?'销量待核':safe(x.period!)+' '+x.sales+' 单')+'。')
+    if(p.surveys.some(a=>a.id===s.id))lines.push(safe(competitorSummary(p,s.id)))
+    for(const x of p.surveys.filter(a=>a.id===s.id))lines.push('- 竞品 '+safe(x.name)+(x.branchId?' · '+safe(x.branchId):'')+' · '+(x.status??'状态待核实')+' · '+amount(x.distance)+' 米 · '+x.date+' '+safe(x.source)+' '+safe(x.product??'')+' '+safe(x.review??'')+'，价格 '+yuan(x.price)+'，排队 '+amount(x.queue)+' 人，'+(x.sales==null?'销量待核':safe(x.period!)+' '+x.sales+' 单')+'。')
     if(s.note)lines.push('现场备注 · '+safe(s.note))
     for(const x of risks)lines.push('- '+x.level+' · '+x.title+'。'+x.text)
  }

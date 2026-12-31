@@ -1,10 +1,10 @@
 import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react'
 import {ArrowRight,Check,ChevronRight,CircleAlert,Cloud,ExternalLink,KeyRound,Map,MapPin,PanelsTopLeft,Search,SlidersHorizontal,Sparkles} from 'lucide-react'
-import {BusyLabel,Segments,Spinner,useActivity} from './Feedback'
+import {BusyLabel,PanelMotion,Reveal,Segments,Spinner,useActivity} from './Feedback'
 import {ModelSettings,SecretField} from './ModelSettings'
 import {AppearanceSettings} from './AppearanceSettings'
 import {KeyStorageSettings,sourceLabel,storageNote} from './KeyStorageSettings'
-import {play} from './motion'
+import {ms,play} from './motion'
 import {InitialSites} from './InitialSites'
 import {initialSites,siteErrors,siteKey,useSiteDraft} from './siteDraft'
 import {onlineApi,standAlone,ui,useApp} from './store'
@@ -95,12 +95,12 @@ function AreaSearch({city,area,selected,enabled,onChange}:AreaProps){
    {enabled&&<button type="button" aria-label="搜索高德地点" title="搜索高德地点" disabled={!keywords||!city}
      onClick={()=>{input.current?.focus();setOpen(true)}}>{loading?<Spinner/>:<Search size={16}/>}</button>}
   </div>
-  {expanded&&<div id={id+'-list'} className="online-matches" role="listbox" aria-label="高德地点联想">
+  <Reveal floating className="online-popover">{expanded&&<div id={id+'-list'} className="online-matches" role="listbox" aria-label="高德地点联想">
     {matches.map((item,i)=><div id={id+'-'+i} key={item.poiId} role="option" aria-selected={active===i}
      onMouseDown={e=>e.preventDefault()} onClick={()=>choose(item)}>
       <MapPin size={15}/><div><b>{item.name}</b><small>{item.address||item.city}</small></div>
     </div>)}
-  </div>}
+  </div>}</Reveal>
   {message&&<small role="status">{message}</small>}
   {selected&&<small role="status" className="online-chosen"><Check size={14}/>{selected.address||selected.name}</small>}
  </div>
@@ -127,11 +127,10 @@ export function Online(props:Props){
    dialog.scrollTop=0
    const to=dialog.offsetHeight
    if(Math.abs(from-to)<2)return
-   const resize=play(dialog,[{height:from+'px'},{height:to+'px'}],260)
+   const resize=play(dialog,[{height:from+'px'},{height:to+'px'}],ms.travel)
    return ()=>resize?.cancel()
  },[tab,closing])
- // The dialog can reopen while its exit animation is still mounted. Reset both
- // forms on close, but keep the outgoing tab in place until the next opening.
+ // The live forms are discarded by SurfaceDialog as soon as it closes.
  useLayoutEffect(()=>{
   if(!closing){setTab(state.settingsTab==='assistant'?1:0);setModelBusy(false)}
  },[closing,state.settingsTab])
@@ -149,7 +148,6 @@ export function Online(props:Props){
     </div>
   </section>
  </>
- const formKey=closing?'leaving':'open'
  const locked=closing||state.busy||state.pending||state.checking||modelBusy
  return <>
   <div ref={tabs} role="tablist" aria-label="设置分类" className="settings-tabs" data-tab={tab}>
@@ -165,15 +163,17 @@ export function Online(props:Props){
      }}><Icon size={16} aria-hidden="true"/>{name}</button>)}
   </div>
   {/* Leave each draft mounted, but remove inactive inputs and their visibility toggles. */}
+  <PanelMotion scene={tab} order={tab}>
   <div role="tabpanel" hidden={tab!==0} id={id+'-panel-0'} aria-labelledby={id+'-tab-0'}>
-   <MapSettings key={formKey} {...props} active={tab===0}/>
+   <MapSettings {...props} active={tab===0}/>
   </div>
   <div role="tabpanel" hidden={tab!==1} id={id+'-panel-1'} aria-labelledby={id+'-tab-1'}>
-   <ModelSettings key={formKey} {...props} active={tab===1} onBusy={setModelBusy}/>
+   <ModelSettings {...props} active={tab===1} onBusy={setModelBusy}/>
   </div>
   <div role="tabpanel" hidden={tab!==2} id={id+'-panel-2'} aria-labelledby={id+'-tab-2'}>
    {tab===2&&<AppearanceSettings/>}
   </div>
+  </PanelMotion>
   {sources}
  </>
 }
@@ -266,6 +266,7 @@ function MapSettings({state,closing,active}:Props&{active:boolean}){
     <Cloud size={16}/>在线演示{live&&<span>当前</span>}</button>
   </div>
   {!live&&busy&&state.taskSource==='city'&&<button className="secondary online-cancel" type="button" onClick={state.returnDemo}>取消分析，返回合成演示</button>}
+  <PanelMotion scene={Number(online)} order={Number(online)}>
   {!online?<section className="online-demo">
    <h3>杭州 · 钱江新城</h3>
    <p>使用合成出行样本、示意街区和假设租金。调整条件和拖动点位均不消耗高德配额。</p>
@@ -319,7 +320,7 @@ function MapSettings({state,closing,active}:Props&{active:boolean}){
       {!advanced&&<small>{invalid.length?'请检查参数':params.radius+' 米 · 最多 '+candidateCount+' 个候选点'}</small>}
       <ChevronRight size={16}/>
      </button>
-     {advanced&&<>
+     <fieldset disabled={!advanced}><Reveal>{advanced&&<>
       <div className="online-options">{options.map(([key,title,min,max])=>{
        const err=invalid.some(([k])=>k===key)
        return <label key={key}>{key==='candidates'&&own>0?'自动补充目标总数':title}
@@ -330,7 +331,7 @@ function MapSettings({state,closing,active}:Props&{active:boolean}){
       })}</div>
       {!invalid.length&&<p className="quota-hint">按 {draft.stores.length} 家已有店、最多 {candidateCount} 个候选点和 {params.offices} 个目的地估算，步行矩阵最多需要 {draft.stores.length+candidateCount+params.offices} 次请求，三项周边检索最多再用 {candidateCount*3} 次。定位、初始搜索和重试另占额度。若额度不足，将优先计算步行覆盖。</p>}
       <button type="button" className="online-reset" onClick={()=>setParams(defaultOnlineOptions)}>恢复默认设置</button>
-     </>}
+     </>}</Reveal></fieldset>
     </div>
     {saved&&<details className="online-checks">
      <summary>连接状态 <small>{dirty?'更换后需重新测试':checksDone.length?'已核验 '+checksDone.length+' / '+services.length+' 项':'待验证'}</small></summary>
@@ -341,13 +342,14 @@ function MapSettings({state,closing,active}:Props&{active:boolean}){
     <small className="online-private">测试和分析会消耗高德配额。JS Key 用于浏览器加载地图，Web 服务 Key 和安全密钥不会回显。{storageNote(state,'amap',edit)}</small>
     {onlineError&&<div className="notice" id="online-failure" role="alert" ref={alert}>{onlineError}</div>}
     <div className="online-actions">
-     <button type="button" className="secondary" disabled={!city.trim()||!area.trim()} onClick={()=>void apply(false)}>
+     <button type="button" className="secondary" aria-busy={action==='test'} disabled={!city.trim()||!area.trim()} onClick={()=>void apply(false)}>
       <BusyLabel busy={action==='test'} label="测试中">测试连接</BusyLabel></button>
-     <button type="submit" className="primary" disabled={!!missing.length||invalidRows||!city.trim()||!area.trim()}>
+     <button type="submit" className="primary" aria-busy={action==='save'} disabled={!!missing.length||invalidRows||!city.trim()||!area.trim()}>
       <BusyLabel busy={action==='save'} label="正在连接">保存并开始分析 <ArrowRight size={16}/></BusyLabel></button>
     </div>
    </fieldset>
   </form>}
+  </PanelMotion>
  </>
 }
 

@@ -19,7 +19,7 @@ export function AreaGrid({areas,budget,industry,demo,active,choose,disabled,pend
  const measure=(value?:number,unit='')=>value==null?'待核实':amount(value)+unit
  return <section className="v8-comparison" aria-label="同城商圈对比">
   <p className="v8-priority">{areaPriority(areas)}</p>
-  <ReorderGroup className="v8-area-list" order={areas.map(a=>a.name)}>
+  <ReorderGroup className="v8-area-list" order={areas.map(a=>a.name)} revision={first?'latest':'first'}>
    {areas.map(a=>{
      const {reason,risk}=areaReason(a,budget)
      const absent=unavailable?.(a.name)

@@ -1,0 +1,20 @@
+.feed-reminders,.feed-preferences{
+ min-width:0;margin:12px 0;background:#f5faf7;color:#33574b;border:1px solid #d5e5dc;
+ border-radius:10px;padding:10px 14px;font-size:13px;line-height:1.65;overflow-wrap:anywhere
+}
+.feed-reminders .feed-row,.feed-controls{display:flex;align-items:center;gap:6px 12px}
+.feed-reminders .feed-row+.feed-row{border-top:1px solid #d5e5dc;margin-top:8px;padding-top:8px}
+.feed-row>div{min-width:0;flex:1}
+.feed-row :is(svg,button){flex:none}
+.feed-row[data-due=true]{color:#8c461a}
+.feed-row small,.feed-preferences small{font-size:12px;font-variant-numeric:tabular-nums;display:block;color:#48665c}
+.feed-preferences p{font-size:13px;margin:5px 0;line-height:1.6}
+.feed-controls{align-items:flex-end;flex-wrap:wrap;margin:6px 0 8px}
+.v7-sources .feed-controls label{margin:0;flex:1 1 110px;max-width:150px}
+.feed-controls button{min-height:44px}
+@media(max-width:540px){
+ .feed-reminders,.feed-preferences{padding:10px 12px}
+ .feed-reminders .feed-row{display:grid;grid-template-columns:18px minmax(0,1fr);gap:3px 6px}
+ .feed-row svg{align-self:start;margin-top:2px}
+ .feed-row button{grid-column:2;justify-self:start;min-height:40px}
+}

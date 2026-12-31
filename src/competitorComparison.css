@@ -1,0 +1,14 @@
+.competitor-groups{min-width:0;border-top:1px solid #dce6e1;padding-top:16px;overflow-wrap:anywhere}
+.competitor-groups label{display:flex;align-items:center;gap:10px;font-size:13px;color:#466457;margin-block:10px}
+.competitor-groups select{width:auto;max-width:min(100%,560px);min-width:0;text-overflow:ellipsis}
+.competitor-groups p+p,.competitor-groups .v5-scroll+p{margin-top:6px}
+.competitor-groups strong{font-weight:620;color:#125942}
+.competitor-groups .v5-scroll{max-height:280px;background:white;margin-top:10px;border:1px solid #dce6e1;border-radius:9px}
+.competitor-groups .v5-scroll th{position:sticky;top:0;background:#e8f2ed}
+.v5-dialog[aria-labelledby="map-survey-title"] .v5-kv{gap:15px}
+.v5-dialog[aria-labelledby="map-survey-title"] .v5-kv span{flex:none}
+.v5-dialog[aria-labelledby="map-survey-title"] .v5-kv b{overflow-wrap:anywhere;text-align:right}
+@media(max-width:620px){
+ .competitor-groups label{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+ .competitor-groups select{width:100%}
+}

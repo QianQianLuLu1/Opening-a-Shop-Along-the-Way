@@ -1,4 +1,5 @@
 import {useState} from 'react'
+import {ChangeMark,ReorderGroup,StateSwap} from './Feedback'
 import {FileUp,Plus,Search,Trash2} from 'lucide-react'
 import {amount,availabilityLabels,readLead,today,unavailable,yuan,type Listing,type Project} from './project'
 import {openDialog,saveProject,say,selectSite,useProjects} from './projectStore'
@@ -7,6 +8,7 @@ import {standAlone} from './store'
 import {parseNotice,leadWarnings} from './listingNotice'
 import {OfficialSources} from './OfficialSources'
 import {sameCity} from './selectionAreas'
+import FeedBindings from './FeedBindings.tsx'
 
 export function LeadEditor({p,lead,stage,paste=false}:{p:Project,lead?:Listing,paste?:boolean,stage?:{accept:(next:Project)=>void,cancel:()=>void}}){
  const [notice,setNotice]=useState('')
@@ -64,7 +66,7 @@ export default function Listings({p}:{p:Project}){
  const [q,filter]=useState<Record<string,string>>({})
  const [limit,setLimit]=useState(20)
  const all=p.listings??[]
- const rows=findLeads(all,q)
+ const rows=findLeads(all,q),visible=rows.slice(0,limit)
  function add(x:Listing){
    try{
      const candidate=p.shops.find(s=>s.id===x.id)
@@ -81,14 +83,15 @@ export default function Listings({p}:{p:Project}){
  function set(key:string,value:string){filter({...q,[key]:value});setLimit(20)}
  return <section className="v5-panel v7-shell v7-leads">
   <div className="v5-line">
-    <h2><Search size={18}/>商铺招租 <small>{rows.length} / {all.length} 条</small></h2>
+    <h2><Search size={18}/>商铺招租 <small><ChangeMark value={rows.length}>{rows.length}</ChangeMark> / {all.length} 条</small></h2>
     <div className="v5-actions">
      <button className="v5-btn" onClick={()=>openDialog('sources','listings')}><FileUp size={15}/>表格与接口导入</button>
      <button className="v5-btn" onClick={()=>openDialog('lead',':notice')}>粘贴招租公告</button>
      <button className="v5-btn main" onClick={()=>openDialog('lead')}><Plus size={15}/>录入招租线索</button>
     </div>
   </div>
-  <p>筛选已收集的线索。公告仅供核实，地图上的店铺也可能正在营业。加入候选后才会参与经营测算。</p>
+  <p>筛选已收集的线索。通过表格{standAlone?'':'或授权接口'}刷新报价时，可先核对涨租、降租和停租记录。候选铺位需另行确认更新。</p>
+  <FeedBindings p={p} kind="listings"/>
   {p.selection&&<div className="v8-lead-actions v5-actions">
     <button className="v5-btn" disabled={p.shops.length>=20} onClick={()=>{useProjects.setState({propertyTab:'scores'});openDialog('shop')}}>直接添加候选铺位</button>
     {p.shops.length>0&&<button className="v5-text" onClick={()=>useProjects.setState({propertyTab:'scores'})}>查看 {p.shops.length} 处候选评分</button>}
@@ -101,10 +104,10 @@ export default function Listings({p}:{p:Project}){
     <button className="v5-text" onClick={()=>filter({})}>清空筛选</button>
   </div>
   {!rows.length&&<p className="v5-note">{all.length?'没有符合条件的记录。':'尚未收集招租线索。可录入公告、导入自己的表格，或在网站上查询已授权的数据接口。'}</p>}
-  {rows.slice(0,limit).map(x=>{
+  <ReorderGroup order={visible.map(x=>x.id)}>{visible.map(x=>{
    const matched=p.shops.find(y=>y.id===x.id)
    const reason=leadWarnings(x,all,p.reviewDays).join('。 ')
-   return <div className="v7-lead" key={x.id}>
+   return <div className="v7-lead" key={x.id} data-order-id={x.id}>
      <div><b>{x.name}</b>　{availabilityLabels[effectiveStatus(x)]}
        <p>{x.city} · {x.district}　{x.address}　{x.area==null?'面积待核':amount(x.area)+' ㎡'}</p>
        <p>{x.source} · {x.date}　{x.validUntil&&'有效至 '+x.validUntil} {x.sourceUrl&&<a href={x.sourceUrl} target="_blank" rel="noopener noreferrer">查看原文</a>}</p>
@@ -112,13 +115,14 @@ export default function Listings({p}:{p:Project}){
      <strong>{yuan(x.rent)}{x.rent!=null&&' / 月'}</strong>
      <div className="v5-actions">
        <button className="v5-text" onClick={()=>openDialog('lead',x.id)}>编辑</button>
-       <button className="v5-btn" onClick={()=>add(x)} disabled={!matched&&(unavailable(x)||p.shops.length>=20)}>{matched?'更新候选报价':'加入候选'}</button>
+       <button className="v5-btn" onClick={()=>add(x)} disabled={!matched&&(unavailable(x)||p.shops.length>=20)}><StateSwap stateKey={Number(!!matched)}>{matched?'更新候选报价':'加入候选'}</StateSwap></button>
        <button className="v5-icon" aria-label={'移除线索 '+x.name} onClick={()=>{
           if(window.confirm('移除“'+x.name+'”的招租线索？已加入的候选铺位保留。'))saveProject({...p,listings:all.filter(v=>v!==x)})
        }}><Trash2 size={16}/></button>
      </div>
    </div>
   })}
+  </ReorderGroup>
   {rows.length>limit&&<button className="v5-btn" onClick={()=>setLimit(limit+20)}>查看更多</button>}
  </section>
 }

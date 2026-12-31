@@ -1,7 +1,7 @@
 {
   "name": "shunlu-site-planner",
   "private": true,
-  "version": "9.0.0",
+  "version": "10.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host localhost",
@@ -9,7 +9,7 @@
     "accept:release": "python -B -X utf8 -m scripts.acceptance --release",
     "build": "tsc --noEmit && vite build",
     "check": "tsc --noEmit",
-    "test": "node scripts/check_projects.mjs && node --test scripts/check_v6.mjs scripts/check_v7.mjs scripts/check_v8.mjs scripts/check_v9.mjs && node scripts/check_agent.mjs && node scripts/check_scenarios.mjs && node scripts/check_checklist_storage.mjs"
+    "test": "node scripts/check_projects.mjs && node --test scripts/check_v6.mjs scripts/check_v7.mjs scripts/check_v8.mjs scripts/check_v9.mjs scripts/check_area_monitor.mjs scripts/check_listing_refresh.mjs scripts/check_flow_review.mjs scripts/check_retail_advice.mjs scripts/check_preparation.mjs scripts/check_exit_finance.mjs scripts/check_decisions.mjs scripts/check_upgrade.mjs scripts/check_feed_bindings.mjs scripts/check_audience.mjs scripts/check_competitor_comparison.mjs scripts/check_priority.mjs scripts/check_industry_advice.mjs scripts/check_area_trends.mjs scripts/check_business_cases.mjs scripts/check_site_extensions.mjs && node scripts/check_agent.mjs && node scripts/check_scenarios.mjs && node scripts/check_checklist_storage.mjs"
   },
   "dependencies": {
     "@amap/amap-jsapi-loader": "^1.0.1",

@@ -124,7 +124,8 @@ test('latest records per shop distinguish prices, reviews, products and unknowns
  const result=D.rivalAnalysis(q,'C')
  assert.equal(result.count,2)
  assert.equal(result.median,20)
- assert.equal(result.delta,2)
+ // A median across products cannot be compared to average order value.
+ assert.equal(result.delta,undefined)
  assert.equal(result.rating,4.5)
  assert.equal(result.queue,null)
  assert.equal(result.latest[0].review,'出杯快')

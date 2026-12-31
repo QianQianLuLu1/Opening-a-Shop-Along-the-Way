@@ -108,9 +108,9 @@ def test_optional_plan_requires_consent_and_same_model(monkeypatch):
 def test_distribution_contains_new_server_modules_and_uses_current_version():
     from scripts import package_baota, package_windows
     assert {"planning","data_sources","selection"}.issubset(package_baota.MODULES)
-    assert package_windows.VERSION=="9.0.0"
+    assert package_windows.VERSION=="10.0.0"
     assert app.version==package_windows.VERSION
-    assert package_windows.OUTPUT.name=="V9"
+    assert package_windows.OUTPUT.name=="V10"
     assert package_baota.OUTPUT.parent==package_windows.OUTPUT
 
 def test_source_does_not_repeat_a_bearer_token_if_provider_echoes_it(monkeypatch):

@@ -63,9 +63,16 @@ def imported(browser, url, shots):
     expect(field(page,'开店需求')).not_to_have_attribute('aria-invalid','true')
     field(page,'开店需求').press('Enter')
     field(page,'月租预算（元）').fill('21000')
+    more=page.locator('.advanced-criteria > summary')
+    expect(more).to_contain_text('更多选址条件')
+    expect(field(page,'备选商圈')).to_be_hidden()
+    more.press('Enter')
     field(page,'备选商圈').fill('西溪，西溪商圈')
+    more.press('Enter')
+    expect(more).to_contain_text('西溪，西溪商圈')
     button(page,'比较商圈').click()
     expect(page.get_by_role('alert')).to_contain_text('不同的商圈')
+    expect(field(page,'备选商圈')).to_be_focused()
     field(page,'备选商圈').fill('')
     button(page,'导入商圈或招租资料').click()
     dlg=page.get_by_role('dialog')
@@ -145,7 +152,7 @@ def network(browser, url):
             route.abort()
             return
         sent.append((route.request.headers,body))
-        route.fulfill(json={'source':'model','intent':{'city':'杭州','industry':'bakery','cash':100000,'budget':18000}})
+        route.fulfill(json={'source':'model','intent':{'city':'杭州','industry':'bakery','cash':100000,'budget':18000,'areas':['乙街']}})
     def amap(route):
         req=route.request
         requests.append((req.headers,req.post_data_json))
@@ -173,6 +180,8 @@ def network(browser, url):
     expect(field(page,'业态')).to_have_value('bakery')
     expect(field(page,'月租预算（元）')).to_have_value('18000')
     expect(field(page,'可用资金（元）')).to_have_value('220000')
+    expect(field(page,'备选商圈')).to_be_visible()
+    expect(field(page,'备选商圈')).to_have_value('乙街')
     assert len(sent)==1 and sent[0][1]==dict(text=text,useModel=True)
     assert sent[0][0]['x-selection-consent']=='once' and sent[0][0]['x-llm-revision']=='v8-model'
     field(page,'备选商圈').fill('甲街')
@@ -196,6 +205,8 @@ def network(browser, url):
 
     # A locally intercepted data feed and POI lookup can enrich the same study.
     button(page,'修改条件').click()
+    expect(field(page,'备选商圈')).to_be_visible()
+    expect(field(page,'备选商圈')).to_have_value('甲街')
     field(page,'备选商圈').fill('')
     feed=[]
     def external(route):
@@ -264,7 +275,10 @@ def run(browser, url, shots):
     expect(field(page,'可用资金（元）')).to_have_value('300000')
     expect(field(page,'目标回本期（月）')).to_have_value('18')
     expect(field(page,'开店数量')).to_have_value('1')
+    expect(page.locator('.v8-fields :is(input,select)')).to_have_count(6)
+    expect(field(page,'备选商圈')).to_be_hidden()
     widths(page,shots,'criteria')
+    page.locator('.advanced-criteria > summary').click()
     field(page,'备选商圈').fill('西溪，武林广场，钱江新城')
     button(page,'比较商圈').click()
     expect(page.locator('.v8-area')).to_have_count(3)
